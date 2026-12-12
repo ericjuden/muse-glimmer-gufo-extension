@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "name": "muse_glimmer",
+  "version": "0.1.0",
+  "api_version": ">= 0.3.76",
+  "entry": "muse_glimmer_register",
+  "registration_target": "gufo_muse_glimmer",
+  "depends": [],
+  "platforms": [
+    "linux"
+  ],
+  "providers": [
+    {
+      "id": "muse_glimmer",
+      "capability": "text_generation",
+      "keys": [
+        "safetensors:MuseGlimmerForConditionalGeneration"
+      ],
+      "model_ids": [
+        "muse-glimmer-30b"
+      ],
+      "target": "gufo_muse_glimmer_hip",
+      "entry": "muse_glimmer_provider_register",
+      "serving": {
+        "hip": true
+      }
+    }
+  ],
+  "models": [
+    {
+      "id": "muse-glimmer-30b",
+      "provider": "muse_glimmer",
+      "license": "apache-2.0",
+      "description": "Meta Muse-Glimmer-30B, original BF16 dense text model with gated attention and sliding/global layers",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-30B",
+            "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+          },
+          "include": [
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "config.json",
+            "generation_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors.index.json",
+            "LICENSE",
+            "README.md",
+            "USAGE_POLICY.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "options": [],
+  "targets": {
+    "gufo_muse_glimmer": {
+      "requires": []
+    },
+    "gufo_muse_glimmer_hip": {
+      "requires": [
+        "hip",
+        "linux"
+      ]
+    },
+    "muse_glimmer_config_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_weight_map_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    }
+  },
+  "tests": [
+    {
+      "target": "muse_glimmer_config_test",
+      "ctest": "muse_glimmer\\.config"
+    },
+    {
+      "target": "muse_glimmer_weight_map_test",
+      "ctest": "muse_glimmer\\.weight_map"
+    }
+  ],
+  "test_labels": [
+    "muse_glimmer"
+  ],
+  "licenses": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "third_party/hymemory-granite-LICENSE-Apache-2.0",
+    "third_party/pytorch-LICENSE"
+  ],
+  "production_paths": {
+    "include": [
+      "src/",
+      "extension.*",
+      "models.lock.json"
+    ],
+    "exclude": [
+      "tests/",
+      "tools/",
+      "docs/"
+    ]
+  },
+  "docs": {
+    "title": "Muse-Glimmer-30B",
+    "inputs": "Original BF16 safetensors; text generation on the GPU",
+    "guide": "docs/STATUS.md"
+  }
+}

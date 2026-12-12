@@ -1,0 +1,51 @@
+# Third-party notices
+
+This extension's own code is licensed under MIT (`LICENSE`). Some files are
+adapted from Apache-2.0 sources (below) and keep a header naming their donor;
+the Apache-2.0 text is retained in `third_party/`. Model weights stay
+separately distributed by Meta under Apache-2.0; this repository contains no
+weights.
+
+Combined declared licence expression: `MIT AND Apache-2.0 AND BSD-3-Clause`.
+
+## Donor code
+
+| Project | Used for | Licence | Revision | Source |
+| --- | --- | --- | --- | --- |
+| hy-memory-gufo-extension | Safetensors loader and model-file discovery (`model_files.*`, `safetensors.*`), the tensor view (`tensor.hpp`), the loader test structure, and (in later packages) the BF16 kernels, session and runner structure | Apache-2.0 upstream (file headers say "adapted ... from the Apache-2.0 Granite extension"); the same author's own work, licensed here under MIT | `8f420caeadf1fde50fc90b9438e0e11a84f7713b` | [mecattaf/hy-memory-gufo-extension](https://github.com/mecattaf/hy-memory-gufo-extension) |
+| unlimited-svg-gufo-extension | `tools/dev/check.sh`, `.clang-format`, `docs/RELEASING.md` conventions; later: dense layer path, vision tower | MIT (same author) | `8770ca92` | [mecattaf/unlimited-svg-gufo-extension](https://github.com/mecattaf/unlimited-svg-gufo-extension) |
+| granite-gufo-extension | Origin of the loader and runner scaffolding via hy-memory; later: image prompt context | Apache-2.0 upstream; same author | via hy-memory | [mecattaf/granite-gufo-extension](https://github.com/mecattaf/granite-gufo-extension) |
+| PyTorch | RMS normalisation reduction order (later packages) | BSD-3-Clause | n/a | [pytorch/pytorch](https://github.com/pytorch/pytorch) |
+
+Donor file headers were checked on 2026-12-13. The adapted P1 files carry the
+Granite/hy-memory Apache-2.0 wording, which is why `Apache-2.0` is part of the
+expression even though the same author's own work is relicensed MIT here
+(unlimited_svg declares `MIT AND BSD-3-Clause` on the same basis; this
+extension keeps the Apache-2.0 term because the headers say so).
+
+| Licence text | Projects |
+| --- | --- |
+| [LICENSE](LICENSE) | this extension (MIT) |
+| [third_party/hymemory-granite-LICENSE-Apache-2.0](third_party/hymemory-granite-LICENSE-Apache-2.0) | hy-memory and granite donor files (Apache-2.0) |
+| [third_party/pytorch-LICENSE](third_party/pytorch-LICENSE) | PyTorch (BSD-3-Clause) |
+
+The Transformers `muse_glimmer` implementation (Apache-2.0) is the numerical
+specification; no code is copied from it.
+
+Gufo is distributed separately under its own MIT licence. HIP, hipBLAS and
+hipBLASLt come from the host ROCm installation and are found by the Gufo SDK's
+HIP build; `extension.cmake` stops at configure if `hip::host`,
+`roc::hipblas` or `roc::hipblaslt` is missing.
+
+## Model licence check
+
+At the pinned revision `1297fd7dfeac4598948a5d15886968435c81c2b7`,
+`meta-models/Muse-Glimmer-30B/LICENSE` is 11,358 bytes with SHA-256
+`cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
+(pinned in `models.lock.json` and installed with the weights). That hash is the
+unmodified Apache License 2.0 text. The model card declares
+`license: apache-2.0`, so `extension.json` lists `apache-2.0`. The repository
+also ships `USAGE_POLICY.md` (5,230 bytes, SHA-256
+`98a14dab9fd97de1666dc8589d399efab1e7fc3ba4e6230d037d6637ba9481d3`), a usage
+policy from the model's publisher; it is installed with the weights and is not
+part of the licence grant checked here. Checked 2026-12-13.
