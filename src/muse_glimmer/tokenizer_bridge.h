@@ -22,6 +22,10 @@ typedef struct {
 } MuseGlimmerIds;
 MuseGlimmerTokenizerHandle* muse_glimmer_tokenizer_open(const uint8_t*, size_t,
                                                         MuseGlimmerBytes*);
+MuseGlimmerTokenizerHandle* muse_glimmer_tokenizer_open_gguf(
+    const uint8_t* dir, size_t dir_len, const uint8_t* chat_template,
+    size_t chat_template_len, uint32_t bos_id, const uint32_t* eos_ids,
+    size_t eos_count, MuseGlimmerBytes* error);
 void muse_glimmer_tokenizer_close(MuseGlimmerTokenizerHandle*);
 void muse_glimmer_bytes_free(MuseGlimmerBytes);
 void muse_glimmer_ids_free(MuseGlimmerIds);

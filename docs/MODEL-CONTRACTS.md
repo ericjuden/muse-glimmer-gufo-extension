@@ -522,3 +522,59 @@ a short context, the window edge (query at 9 sees keys from 2), n = 1 to 3, and
 truncation. Negative controls (each must miss the capture by more than 100 times
 the 1e-5 gate): window ignored, causal mask inside the block, `enc.output_norm`
 skipped.
+
+## GGUF chat template (release 0.3.0, written by package Q5)
+
+The quantized model's main GGUF carries the chat template as
+`tokenizer.chat_template` (7,167 bytes, SHA-256
+`114f55ebdc1804c1af371197b9fdf2d6bb925966c9dfe46b73782a71bc07965e`; the
+DFlash drafter file carries the same string). The official
+`chat_template.jinja` of meta-models/Muse-Glimmer-30B @ `1297fd7d` is 10,621
+bytes (SHA-256 `a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99`).
+**They are not byte-identical.** Differences found by reading both:
+
+1. The official file starts with a `{# ... #}` comment block (template name,
+   ATEM protocol summary, whitespace note); the GGUF string has none.
+2. The official file is indented over many lines; the GGUF string is the same
+   macros and statements minified onto one line (every tag already uses the
+   `{%- -%}` stripping markers, so the indentation contributes nothing).
+3. The `raise_exception` text in `render_atem` names the template: "Muse
+   Glimmer ATEM chat template ..." (official) against "Onyx ATEM chat
+   template ..." (GGUF). Only an error message differs.
+4. **Two behaviours exist only in the official file (found by the golden
+   test, 2026-12-13): the GGUF string is an older revision.**
+   a. A system message that carries "Reasoning effort: X" (four casings) is
+      rewritten to "Reasoning strength: X" and the template then skips its own
+      `Reasoning strength:` line. The GGUF string never rewrites, and always
+      appends `Reasoning strength: <kwarg or high>.` after the system text.
+      Golden `system-effort-normalised`: official "...Reasoning strength:
+      medium.\n\n# Valid recipients", GGUF "...Reasoning effort:
+      medium.\n\nReasoning strength: high.\n\n# Valid recipients".
+   b. `render_response_format()` (the sentence that states a json_schema
+      `response_format` to the model) does not exist in the GGUF string, so a
+      `response_format` request renders without it. Golden `response-format`.
+   Everything else (the 20 other goldens: text, languages, system,
+   multi-turn, images, the three reasoning efforts, consecutive turns, tool
+   definitions and calls) renders identically to the captured strings and token
+   ids. `muse_glimmer.chat_template_gguf` asserts exactly that: those 20 match,
+   and the two named goldens still differ (so a corrected GGUF is noticed).
+   The extension serves the GGUF's string (the file the user installs is the
+   contract and llama.cpp-style runtimes behave the same); using the
+   official file instead would need the tokenizer component to also fetch
+   `chat_template.jinja` and is left to the integrator (plans/muse-q4.md,
+   Deviations). Effect today: a client that writes "Reasoning effort: X" into
+   its own system prompt gets a second, contradictory `Reasoning strength:
+   high.` line; requests through the `reasoning` field are unaffected.
+
+Reasoning control (both templates): `reasoning_strength` is read as
+`reasoning_strength if defined and truthy else 'high'` and printed as
+`Reasoning strength: <value>.` in the system block. Request mapping (shared
+with the BF16 provider): minimal, low -> `low`; medium -> `medium`; high,
+xhigh, max -> `high`; thinking explicitly off -> `low`; nothing asked -> the
+template default. The mapping beyond `low`/`medium`/`high` is this extension's
+choice (the card names no other values).
+
+Token ids: the bridge's ids were proven equal to transformers' for the BF16
+model; the GGUF vocabulary is the same 202,048 rows. That the GGUF's own
+tokenizer (`gpt2`/`llama4`) tokenizes the rendered prompts like the bridge is
+package Q1's check (Q-T1) and is not claimed here.

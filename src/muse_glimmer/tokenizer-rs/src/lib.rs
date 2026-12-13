@@ -172,11 +172,42 @@ fn parenthesise_namespace_kwargs(source: &str) -> String {
     out
 }
 
+/// What the GGUF container supplies in place of config.json,
+/// generation_config.json and chat_template.jinja (release 0.3.0).
+struct GgufSource { template: String, bos_id: u32, eos_ids: Vec<u32> }
+
 #[no_mangle]
 pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, error: *mut MuseGlimmerBytes) -> *mut MuseGlimmerTokenizerHandle {
     let mut result = ptr::null_mut();
     run(error, || {
-        let root = Path::new(input(p, len)?);
+        result = Box::into_raw(Box::new(open_root(Path::new(input(p, len)?), None)?));
+        Ok(())
+    });
+    result
+}
+
+/// Opens tokenizer.json and tokenizer_config.json from `p`; the chat template,
+/// the BOS id and the stop ids come from the caller (the main GGUF's
+/// tokenizer.chat_template, tokenizer.ggml.bos_token_id and the EOS ids).
+#[no_mangle]
+pub unsafe extern "C" fn muse_glimmer_tokenizer_open_gguf(p: *const u8, len: usize, template: *const u8, template_len: usize, bos_id: u32, eos: *const u32, eos_len: usize, error: *mut MuseGlimmerBytes) -> *mut MuseGlimmerTokenizerHandle {
+    let mut result = ptr::null_mut();
+    run(error, || {
+        if template_len == 0 { return Err("the GGUF has no chat template".into()); }
+        if eos_len == 0 || eos.is_null() { return Err("no stop ids given".into()); }
+        let source = GgufSource {
+            template: input(template, template_len)?.to_string(),
+            bos_id,
+            eos_ids: std::slice::from_raw_parts(eos, eos_len).to_vec(),
+        };
+        result = Box::into_raw(Box::new(open_root(Path::new(input(p, len)?), Some(source))?));
+        Ok(())
+    });
+    result
+}
+
+fn open_root(root: &Path, gguf: Option<GgufSource>) -> Result<MuseGlimmerTokenizerHandle, String> {
+    {
         let tokenizer_json = std::fs::read_to_string(root.join("tokenizer.json")).map_err(|e| e.to_string())?;
         let raw: Json = serde_json::from_str(&tokenizer_json).map_err(|e| e.to_string())?;
         if raw["decoder"]["type"] != "ByteLevel" {
@@ -200,8 +231,6 @@ pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, e
             }
         }
         let mut stops = HashSet::new();
-        let model_config: Json = serde_json::from_slice(&std::fs::read(root.join("config.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let generation: Json = serde_json::from_slice(&std::fs::read(root.join("generation_config.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let id_of = |v: &Json| -> Result<u32, String> {
             let n = v.as_u64().ok_or("token id is not an unsigned integer")?;
             u32::try_from(n).map_err(|e| e.to_string())
@@ -209,11 +238,20 @@ pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, e
         let ids_of = |v: &Json| -> Result<Vec<u32>, String> {
             match v { Json::Array(a) => a.iter().map(&id_of).collect(), other => Ok(vec![id_of(other)?]) }
         };
-        for id in ids_of(&generation["eos_token_id"])? { stops.insert(id); }
+        let bos_id;
+        if let Some(source) = &gguf {
+            for id in &source.eos_ids { stops.insert(*id); }
+            bos_id = source.bos_id;
+        } else {
+            let model_config: Json = serde_json::from_slice(&std::fs::read(root.join("config.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let generation: Json = serde_json::from_slice(&std::fs::read(root.join("generation_config.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            for id in ids_of(&generation["eos_token_id"])? { stops.insert(id); }
+            // The text config's EOS must be one of the generation stops.
+            let text_eos = id_of(&model_config["text_config"]["eos_token_id"])?;
+            if !stops.contains(&text_eos) { return Err("model config/generation config EOS disagree".into()); }
+            bos_id = id_of(&model_config["text_config"]["bos_token_id"])?;
+        }
         if stops.is_empty() { return Err("generation_config has no EOS ids".into()); }
-        // The text config's EOS must be one of the generation stops.
-        let text_eos = id_of(&model_config["text_config"]["eos_token_id"])?;
-        if !stops.contains(&text_eos) { return Err("model config/generation config EOS disagree".into()); }
         let special = |name: &str| -> Result<String, String> {
             let text = config[name].as_str().ok_or_else(|| format!("tokenizer_config has no {name}"))?;
             tokenizer.token_to_id(text).ok_or_else(|| format!("{name} {text:?} is not in the vocabulary"))?;
@@ -221,9 +259,11 @@ pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, e
         };
         let bos_token = special("bos_token")?;
         let eos_token = special("eos_token")?;
-        let bos_id = id_of(&model_config["text_config"]["bos_token_id"])?;
         if tokenizer.token_to_id(&bos_token) != Some(bos_id) { return Err("model config/tokenizer BOS disagree".into()); }
-        let source = std::fs::read_to_string(root.join("chat_template.jinja")).map_err(|e| e.to_string())?;
+        let source = match &gguf {
+            Some(g) => g.template.clone(),
+            None => std::fs::read_to_string(root.join("chat_template.jinja")).map_err(|e| e.to_string())?,
+        };
         let mut templates = Environment::new();
         templates.set_trim_blocks(true);
         templates.set_lstrip_blocks(true);
@@ -231,10 +271,8 @@ pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, e
         templates.add_filter("tojson", tojson);
         templates.add_function("raise_exception", |message: String| -> Result<String, TemplateError> { Err(TemplateError::new(ErrorKind::InvalidOperation, message)) });
         templates.add_template_owned("chat", parenthesise_namespace_kwargs(&source)).map_err(|e| e.to_string())?;
-        result = Box::into_raw(Box::new(MuseGlimmerTokenizerHandle { tokenizer, templates, vocab_size, added, stops, byte_decoder: byte_decoder(), bos_token, eos_token }));
-        Ok(())
-    });
-    result
+        Ok(MuseGlimmerTokenizerHandle { tokenizer, templates, vocab_size, added, stops, byte_decoder: byte_decoder(), bos_token, eos_token })
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn muse_glimmer_tokenizer_close(p: *mut MuseGlimmerTokenizerHandle) { if !p.is_null() { drop(Box::from_raw(p)); } }

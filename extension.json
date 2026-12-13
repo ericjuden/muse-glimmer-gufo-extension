@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api_version": ">= 0.3.76",
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
@@ -36,6 +36,27 @@
       ],
       "target": "gufo_muse_glimmer_jlens_hip",
       "entry": "muse_glimmer_jlens_provider_register"
+    },
+    {
+      "id": "muse_glimmer_gguf",
+      "capability": "text_generation",
+      "keys": [
+        "gguf:muse-glimmer"
+      ],
+      "model_ids": [
+        "muse-glimmer-30b-ud-q4-k-xl"
+      ],
+      "speculative": [
+        "dflash2"
+      ],
+      "target": "gufo_muse_glimmer_hip",
+      "entry": "muse_glimmer_gguf_provider_register",
+      "serving": {
+        "hip": true,
+        "draft_options": {
+          "dflash2": "--muse-dflash"
+        }
+      }
     }
   ],
   "models": [
@@ -117,6 +138,64 @@
           ]
         }
       ]
+    },
+    {
+      "id": "muse-glimmer-30b-ud-q4-k-xl",
+      "provider": "muse_glimmer_gguf",
+      "license": "apache-2.0",
+      "description": "Meta Muse-Glimmer-30B, unsloth UD-Q4_K_XL GGUF (Q4_K and Q5_K blocks), with the DFlash drafter head (dflash-kquant) and the K-quant vision projector. The projector is installed for the vision package; this release serves text",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
+          ]
+        },
+        {
+          "role": "dflash",
+          "option": "--muse-dflash",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "dflash-kquant.gguf"
+          ]
+        },
+        {
+          "role": "mmproj",
+          "option": "--muse-mmproj",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "mmproj-kquant.gguf"
+          ]
+        },
+        {
+          "role": "tokenizer",
+          "option": "--muse-tokenizer",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-30B",
+            "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+          },
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
     }
   ],
   "options": [
@@ -130,7 +209,8 @@
         "bench"
       ],
       "providers": [
-        "muse_glimmer"
+        "muse_glimmer",
+        "muse_glimmer_gguf"
       ],
       "help": "Context tokens for Muse-Glimmer-30B (default: 8192, maximum: 32768). The key and value cache takes 52 KiB per token"
     },
@@ -145,6 +225,62 @@
         "muse_glimmer_jlens"
       ],
       "help": "Muse-Glimmer-30B Jacobian lens: the folder holding Muse-Glimmer-30B_jacobian_lens.pt, or the file itself (default: the lens component of the model id muse-glimmer-30b-jlens)"
+    },
+    {
+      "name": "--muse-dflash",
+      "type": "path",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "DFlash drafter of the quantized Muse-Glimmer-30B: a GGUF file (default: the dflash component of the model id, or the drafter GGUF beside the model). Drafting is off without it"
+    },
+    {
+      "name": "--muse-mmproj",
+      "type": "path",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "Vision projector of the quantized Muse-Glimmer-30B: a GGUF file (default: the mmproj component of the model id, or the projector GGUF beside the model). Image input is not enabled in this release"
+    },
+    {
+      "name": "--muse-tokenizer",
+      "type": "path",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "Folder holding tokenizer.json and tokenizer_config.json of Muse-Glimmer-30B (default: the tokenizer component of the model id, or the folder of the model file)"
+    },
+    {
+      "name": "--muse-draft-max",
+      "type": "integer",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "Most draft tokens per round, 0 to 15 (default: the host's draft tokens with --speculative dflash2, else 4 when a drafter is present). 0 turns drafting off. Use 15 for tool-calling turns, 3 to 4 for prose"
     }
   ],
   "targets": {
@@ -354,6 +490,13 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_gguf_session_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -456,6 +599,14 @@
     {
       "target": "muse_glimmer_speculation_test",
       "ctest": "muse_glimmer\\.speculation"
+    },
+    {
+      "target": "muse_glimmer_tokenizer_test",
+      "ctest": "muse_glimmer\\.chat_template_gguf"
+    },
+    {
+      "target": "muse_glimmer_gguf_session_test",
+      "ctest": "muse_glimmer\\.gguf_session"
     }
   ],
   "test_labels": [

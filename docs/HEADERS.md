@@ -20,6 +20,9 @@ the reads bounded, keep the shards unmapped, and keep allocating everything
 before the first read.
 
 Public headers used (all under `<gufo/ext/...>`): `text.hpp`, `sampling.hpp`,
+`gguf_reader.hpp` (0.3.0: `GgufReader::OpenFile` and the metadata and tensor
+lookups, for the probe and component discovery; headers only are read, no
+tensor data),
 `registry.hpp`, `host_budget.hpp`, `component_cache_resources.hpp`,
 `crypto.hpp`, `json.hpp`, `safetensors.hpp`, `image.hpp` (image decoding),
 `platform/mapped_file.hpp` (`OpenReadFile`, `FileSizeBytes`, `CloseFile`;
