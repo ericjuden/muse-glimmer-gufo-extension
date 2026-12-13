@@ -324,7 +324,7 @@ from `origin/main` (0.2.0). No HIP code ran.
 | `vision/weights.*`, `vision.{hpp,hip}`: `VisionWeightSource` seam; the tower's constructor takes the official safetensors (unchanged behaviour) or any source | written, compiled (gfx1151); the released path's CPU tests pass |
 | `vision/tower_hook.hpp`, `gguf_hook.{hpp,cpp}`, `gguf_hook_none.cpp`: the gguf provider's image hook, shared with the released hook (`session_hook.cpp` now uses `TowerImageHook`) | written, compiled; not executed (needs the gguf provider of Q5/Q8 to call `CreateGgufImageHook(mmproj_path, &error)`) |
 | Switch `MUSE_GLIMMER_GGUF_IMAGE_INPUT` (default ON) | compiled ON and OFF (OFF links `gguf_hook_none.cpp`); also with `MUSE_GLIMMER_IMAGE_INPUT=OFF` |
-| `muse_glimmer.mmproj_map_synthetic`, `muse_glimmer.mmproj_map` | see the result file for the measured real-file table |
+| `muse_glimmer.mmproj_map_synthetic` (123 checks), `muse_glimmer.mmproj_map` (real files, 2,432 checks) | cpu-tested and measured on compute-host under `ref.lock`, 16G, runtime-test. All 809 tensors map; min cosine per class: 1.0 for every F32/BF16 tensor (relative L2 0, exact), Q4_K attn_q/k/out and ffn_up 0.9956 to 0.9971 (relative L2 mean 0.072 to 0.076, max 0.094), Q6_K attn_v and ffn_down 0.9992 (relative L2 mean 0.027 to 0.032, max 0.040), patch embedding cosine 0.9974 with either frame (frame-sum relative L2 0.002); peak host working set 33.6 MB |
 | `muse_glimmer.gpu.q4_vision` (V-Q: stage A features vs the official tower, stage B 16 greedy ids through the quantized engine) | written, compiled; not run. Stage B needs `-DMUSE_GLIMMER_GPU_Q4_ENGINE` and the one adaptation function `MakeQuantizedEngine` once Q2's seam lands |
 
 Integration notes (Q8): add the Q6 block of `extension.cmake` and the two
