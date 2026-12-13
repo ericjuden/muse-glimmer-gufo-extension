@@ -4,6 +4,13 @@
 
   python3 -I compare_reference.py --reference DIR_OR_capture.safetensors \\
       --device dump.safetensors [--report report.json] [--gates T2,T3,T5,V1,V2,V3,L1]
+      [--drift-vs v1 --v1 DIR_OR_capture.safetensors]
+
+Against the llama.cpp capture "q4v1" the same gates carry the plan's names Q-T1, Q-T2, Q-T3, Q-T5
+(accepted as aliases of T1, T2, T3, T5: `--gates Q-T2,Q-T3,Q-T5`). The thresholds are the same numbers.
+Q-T5 compares the last-position residual at the layers q4v1 captured (taps.<case> rows, layers 1, 13, 25,
+37, 49, 51 of capture.json) with the dump's rows of the same layers; it is "not run" when the reference or
+the dump has no taps.
 
 The device dump uses the capture's tensor names (ids/top1/logits_last/taps/
 greedy.<chat case>; pixel_values.image, image_features.image, greedy.image;
@@ -38,6 +45,45 @@ T3_MIN_IDENTICAL, T3_MARGIN = 6, 0.5
 V1_MAX, V1_MEAN = 2e-2, 2e-3
 L1_AGREE, L1_PROB = 0.95, 0.02
 ALL = ("T1", "T2", "T3", "T5", "V1", "V2", "V3", "L1")
+ALIASES = {"Q-" + g: g for g in ("T1", "T2", "T3", "T5")}
+
+
+def normalize_gates(text):
+    return [ALIASES.get(g, g) for g in text.split(",") if g]
+
+
+def drift(a, b, label):
+    """Information only: agreement of capture `a` with BF16 capture `b` on the shared chat cases.
+
+    top-1 agreement over all teacher-forced positions and over positions whose `b` margin is >= 1.0;
+    greedy ids: identical count and the first difference of each differing case."""
+    import torch
+    cases = [c for c in cases_of(b, "greedy") if c != "image" and f"top1.{c}" in a and f"top1.{c}" in b
+             and a[f"top1.{c}"].shape == b[f"top1.{c}"].shape]
+    out = {"label": label, "status": "information", "cases": {}}
+    pos = pos_same = conf = conf_same = identical = 0
+    for c in cases:
+        same = a[f"top1.{c}"].to(torch.int64) == b[f"top1.{c}"].to(torch.int64)
+        keep = b[f"margin.{c}"] >= T2_MARGIN
+        pos += same.numel()
+        pos_same += int(same.sum())
+        conf += int(keep.sum())
+        conf_same += int(same[keep].sum())
+        entry = {"top1_agree_all": float(same.float().mean()), "positions_margin_ge_1": int(keep.sum()),
+                 "top1_agree_margin_ge_1": float(same[keep].float().mean()) if int(keep.sum()) else None}
+        if f"greedy.{c}" in a and f"greedy.{c}" in b:
+            ga, gb = a[f"greedy.{c}"].to(torch.int64), b[f"greedy.{c}"].to(torch.int64)
+            n = min(len(ga), len(gb))
+            first = next((i for i in range(n) if ga[i] != gb[i]), None)
+            entry["greedy_identical"] = first is None and len(ga) >= len(gb)
+            entry["greedy_first_difference"] = first
+            identical += int(entry["greedy_identical"])
+        out["cases"][c] = entry
+    out["top1_agreement_all"] = pos_same / max(pos, 1)
+    out["top1_agreement_margin_ge_1"] = conf_same / max(conf, 1) if conf else None
+    out["greedy_identical_cases"] = identical
+    out["of"] = len(cases)
+    return out
 
 
 def rel_l2(a, b) -> float:
@@ -110,8 +156,12 @@ def score(ref, dev, gates):
                 identical=identical, of=len(chat), differing=differing)
 
     if "T5" in gates:
-        if not (chat and have("taps", chat)):
+        if not (chat and all(f"taps.{c}" in ref for c in chat)):
+            put("T5", "not run", reason="the reference has no taps (llama.cpp did not expose l_out-<n>)")
+        elif not have("taps", chat):
             put("T5", "not run", reason="dump lacks taps")
+        elif any(dev[f"taps.{c}"].shape != ref[f"taps.{c}"].shape for c in chat):
+            put("T5", "not run", reason="tap row count or width differs from the reference (different layer set)")
         else:
             worst, per_case = 0.0, {}
             for c in chat:
@@ -170,20 +220,29 @@ def main() -> None:
     parser.add_argument("--device", type=Path, required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--gates", default=",".join(ALL))
+    parser.add_argument("--drift-vs", choices=["v1"], help="also report agreement with the BF16 capture v1 (information only)")
+    parser.add_argument("--v1", type=Path, help="the v1 capture directory or capture.safetensors (with --drift-vs v1)")
     args = parser.parse_args()
     from safetensors.torch import load_file
     ref_path = args.reference / "capture.safetensors" if args.reference.is_dir() else args.reference
     ref, dev = load_file(str(ref_path)), load_file(str(args.device))
-    gates = [g for g in args.gates.split(",") if g]
+    gates = normalize_gates(args.gates)
     unknown = [g for g in gates if g not in ALL]
     if unknown:
         sys.exit("unknown gates: %s" % unknown)
     report = score(ref, dev, gates)
+    if args.drift_vs:
+        if not args.v1:
+            sys.exit("--drift-vs v1 needs --v1 DIR_OR_capture.safetensors")
+        v1_path = args.v1 / "capture.safetensors" if args.v1.is_dir() else args.v1
+        v1 = load_file(str(v1_path))
+        report["drift_vs_v1"] = {"reference_vs_v1": drift(ref, v1, "reference capture against v1"),
+                                 "device_vs_v1": drift(dev, v1, "device dump against v1")}
     text = json.dumps(report, indent=1)
     print(text)
     if args.report:
         args.report.write_text(text + "\n")
-    states = [report[g]["status"] for g in gates]
+    states = [report[g]["status"] for g in gates]  # drift_vs_v1 is information and never counts
     sys.exit(1 if "fail" in states else (2 if "not run" in states else 0))
 
 
