@@ -315,3 +315,108 @@ the measured difference of free device memory beside it.
 | Q-T2 fails, Q-T5 passes | head side: final norm weight, logit scale before the cap, Q5_K head | probe `--logits all`; K2's `output.weight` line |
 | decode far below about 10 tokens/s | the sixteen-row padding costs more than the weight reads at one row | GEMV bits column of q4_kernels; if equal, a GEMV decode route is safe |
 | amdgpu reset or page fault | an out-of-bounds read: a cache position past the context or a head-row slice past `output.weight` | the kit's `kernel.txt`; do not create STOP |
+
+## Q4 drafter: DFlash on the device (release 0.3.0, package Q7)
+
+State at package Q7: the device drafter (`src/muse_glimmer/draft/hip/`), the
+runner seam that creates it, a CPU test of its memory claim and two GPU tests
+are **written and compiled** for gfx1151. **No HIP code of the drafter has
+run.** The graph is [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "DFlash drafter";
+its CPU transcription is `draft/dflash_reference.cpp` (test only).
+
+### What runs where
+
+| Step | Where | Notes |
+| --- | --- | --- |
+| Load: 58 tensors allocated, then uploaded as stored (Q4_K, Q6_K blocks, F32 norms) | device | `WeightUpload::CopyMapped` from the drafter file's reader; the claim is printed first |
+| Target taps of layers 1, 13, 25, 37, 49 for every kept row | device to host | FP32 rows, `[n][5][6656]` (133 KB per position) |
+| `AppendContext`: `fc` (Q4_K, 33280 to 6656), `enc.output_norm`, per layer K = wk g (k norm, NEOX RoPE at the target position), V = wv g, into the K/V cache | host to device, device | chunks of 64 rows, each projection on 16-row groups |
+| `Propose`: input rows `[anchor, mask 201818 x n]` | host (target engine) | `GgufEngine::RawEmbedRows` (raw `token_embd`, llama.cpp `dflash.cpp:947`) by default; `DraftEmbedding::kHostContract` gives the normed rows |
+| Block pass: 5 layers, non-causal inside the block, window 2048 backwards over the context | device | the block's own K/V are written into the cache past the context (binary16, as llama.cpp's cache) and read back by the attention |
+| `output_norm` on rows 1..n, then the target's `output.weight` argmax | device to host to device | `DraftHost::HeadArgmax` (no scale, no cap: monotonic) |
+| Verification `[anchor, d1..dn]` | device (target engine) | one target append of at most 16 rows; sample-then-match on the host sampler |
+
+Every drafter projection runs through the vendored sixteen-row K-quant kernel
+(one launch per group of sixteen rows, `gguf_ops::KQuantMatmul`), so the same
+arithmetic serves 1 to 64 context rows and every block length; norms and
+attention are one work-group per row (and head) with a fixed order. A chunked
+context and a truncate-then-re-append therefore give the bits of one append
+(checked by `gpu.dflash_tiny`). No hipBLASLt.
+
+### Ordered device steps (for the GPU lane)
+
+Run after the Q4 engine steps (K1, G-inv and K2 should pass first: D1 rests
+on G-inv).
+
+1. `muse_glimmer.gpu.dflash_tiny` (seconds; `need_GiB` 2): part 1 compares the
+   device drafter with the FP32 CPU reference and the torch capture (FP32 K/V:
+   relative L2 <= 1e-4 and proposals equal; binary16: <= 1e-2, proposals
+   equal), state, chunking and truncation bitwise, misuse refused; part 2 is
+   D1 on the tiny pair (Q3's `tests/fixtures/tiny/tiny_q4.gguf` with the tiny
+   drafter) at draft maxima 1 to 3, plus equal counters for the FP32 device
+   drafter and the CPU reference drafter on the same engine. Exit 77 means
+   part 1 passed and Q3's fixture is not in the tree.
+
+       ctest --test-dir <build> -R '^muse_glimmer\.gpu\.dflash_tiny$' --output-on-failure
+
+2. `muse_glimmer.gpu.dflash` (gates; `max_s` 1800, `need_GiB` 22): needs
+   `GUFO_MUSE_GLIMMER_GGUF` (the directory with the main GGUF and
+   `dflash-kquant.gguf`), `GUFO_MUSE_GLIMMER_Q4_REFERENCE` (the `q4v1`
+   directory: `capture.safetensors` with the 8 frozen prompts' ids, and
+   `draft_llama.json` with the rendered draft prompts) and
+   `GUFO_MUSE_GLIMMER_TOKENIZER` (the model's tokenizer directory). D1: 8
+   prompts x 64 new tokens, drafted ids at maxima 4 and 15 equal to the
+   undrafted ids; prints rounds, drafted, accepted, tokens/s per maximum. D2:
+   tool-calling prompt at maximum 15, mean accepted draft tokens per round
+   >= 4.
+
+       muse_glimmer_gpu_dflash_test            # D1 + D2
+       muse_glimmer_gpu_dflash_test --bench    # prose and tool, maxima 0, 3, 4, 8, 15
+
+3. The bench table (`--bench`, 256 tokens per run, stop at end of turn):
+   tokens/s, rounds, drafted, accepted, accepted per round, ids equal to the
+   maximum-0 run. Rerun alone if the kit marks `overlap`.
+4. If D2 is below 4: rerun step 2 with `--embed normed` (one switch; record
+   which one the real file wants, and make it the default in
+   `HipDrafterOptions` if it is the normed row). Then see the table below.
+5. Served path: the runner (`gguf/runner_seams.cpp`) creates the drafter with
+   `CreateHipDrafter` when `--muse-dflash` is given or discovered and
+   `--muse-draft-max` is not 0; `tools/serving_check.py --draft-max 0`, then 4
+   and 15 with `--compare-with`, and `tools/bench_decode.py`.
+
+For reference (Q1, llama.cpp b11719 CPU, not our device): acceptance at
+maximum 15 was about 3.0 per round on the prose prompt and about 5.7 on the
+tool prompt; llama.cpp's own drafted ids differ from its undrafted ids
+(batch-width dependent arithmetic), ours must not.
+
+### Device memory (computed, `draft_plan::PlanMemory`; GB = 10^9 bytes)
+
+| Part | context 8192 | context 32768 |
+| --- | ---: | ---: |
+| weights (58 tensors as stored: Q4_K, Q6_K, F32) | 1.618 | 1.618 |
+| K/V cache, binary16 (5 x 2 x 1024 x 2 B = 20,480 B per position; context + 16 rows) | 0.168 | 0.671 |
+| RoPE cos/sin tables (FP32) | 0.004 | 0.017 |
+| activations (a 64-row context chunk and a 16-row block pass, FP32) | 0.016 | 0.016 |
+| **total** | **1.806** | **2.322** |
+
+Exact bytes at 8192: 1,618,131,968 + 168,099,840 + 4,202,496 + 15,958,016 =
+1,806,392,320 (cpu-tested arithmetic, `muse_glimmer.dflash_plan`). With the
+Q4 engine (16.341 GB at 8192) the pair claims 18.147 GB; the kit's
+`need_GiB` 22 holds both. FP32 drafter K/V doubles its cache. The drafter
+logs this claim before it allocates anything, then the free device memory
+before and after.
+
+### What a failure most likely means
+
+| Symptom | Most likely cause | First check |
+| --- | --- | --- |
+| `DFlash` refusal at open | a key, tensor, type or shape the binder does not know | the message; `muse_glimmer.dflash_files_real` |
+| `dflash_tiny` part 1: hidden rows far off with both K/V precisions | a graph step of the device drafter: NEOX pairing (i, i + 64), RoPE at the wrong position, k norm missing on context keys, enc norm, the window bound | compare scenario C (no window) with A (window engaged): only A wrong means the window |
+| part 1 passes with FP32 K/V only | binary16 rounding of K/V near a proposal tie; expected size about 1e-3 | both distances are printed; D2 decides for the real file |
+| chunked or truncated context differs in bits | a row-count dependence (padding rows read, a stale cache row) | `AppendContext` chunk offsets; the q4_kernels row-independence line |
+| `Propose changed the state` | the block K/V overwrote context rows (block written at the wrong start) | `StoreKv(l, rows, position)` |
+| part 2 or real D1 fails | **not the drafter**: drafted output equals undrafted output whatever the proposals, as long as the target's 2..16-row verification appends give the bits of single-row appends. A D1 failure means G-inv is broken in the engine, or the engine's `Truncate`/kept-row bookkeeping after a rejected suffix | `gpu.q4_tiny` G-inv and truncate lines first |
+| FP32 device drafter and CPU reference counters differ (part 2) | a device graph difference that shows only on real target features | part 1 must pass first; then dump `LastHidden` for the first differing round |
+| D2 below 4 (real file) | in order: (1) the input rows (rerun `--embed normed`); (2) the tap convention (`target_layers` are layer inputs, taps `index - 1`; an off-by-one gives plausible but weak drafts); (3) RoPE type (NEOX for the drafter, NORM for the target); (4) the anchor position (the next free target position) | the bench prose and tool rows; llama.cpp reached about 5.7 per round on the tool prompt |
+| D2 passes but drafted tokens/s is not above undrafted | the 16-row verification is compute-bound in the sixteen-row kernel, or the drafter's five host round trips per round dominate | compare maxima 3, 4 and 8 in the bench; the GEMV decode route of Q2 for the undrafted baseline |
+| amdgpu reset or page fault in a drafter kernel | a cache position past `context + 16` or a head slice past the vocabulary | the kit's `kernel.txt`; do not create STOP |

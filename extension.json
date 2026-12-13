@@ -497,6 +497,29 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_dflash_plan_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_dflash_tiny_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_dflash_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -607,6 +630,18 @@
     {
       "target": "muse_glimmer_gguf_session_test",
       "ctest": "muse_glimmer\\.gguf_session"
+    },
+    {
+      "target": "muse_glimmer_dflash_plan_test",
+      "ctest": "muse_glimmer\\.dflash_plan"
+    },
+    {
+      "target": "muse_glimmer_gpu_dflash_tiny_test",
+      "ctest": "muse_glimmer\\.gpu\\.dflash_tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_dflash_test",
+      "ctest": "muse_glimmer\\.gpu\\.dflash"
     }
   ],
   "test_labels": [

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <gufo/ext/gguf_reader.hpp>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,12 @@ public:
   const std::vector<DflashBlock>& blocks() const { return blocks_; }
   // Bytes of every bound tensor: what a device upload would claim.
   std::size_t tensor_bytes() const { return tensor_bytes_; }
+  // The reader's file mappings, for gufo::hip::WeightUpload::CopyMapped
+  // (the device drafter uploads every tensor as stored through them). Added by
+  // package Q7.
+  std::span<const gufo::core::GgufMappedRegion> mapped_regions() const {
+    return reader_->GetMappedRegions();
+  }
 
 private:
   DflashFiles() = default;

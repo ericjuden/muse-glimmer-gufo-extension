@@ -741,6 +741,89 @@ if(TARGET muse_glimmer_tokenizer_test)
 endif()
 # ---- end Q5 ----------------------------------------------------------------
 
+# ---- Q7 (muse-q4-draft-hip): the DFlash drafter on the device --------------
+# The device drafter (src/muse_glimmer/draft/hip/, CreateHipDrafter of
+# draft/drafter.hpp) and the drafter file binder go into the provider target;
+# the runner's seam (gguf/runner_seams.cpp, package Q5) calls them. The
+# projections run through the vendored kernels of package Q2 (gguf_ops); the
+# drafter's own kernels keep P4's options. dflash_reference.cpp,
+# dflash_dequant.cpp and speculation.cpp are TEST-ONLY sources below (the
+# provider has its own loop, gguf/spec_decoder.cpp).
+set(_muse_q7_draft "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft")
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${_muse_q7_draft}/dflash_files.cpp"
+    "${_muse_q7_draft}/hip/drafter_plan.cpp")
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES
+      src/muse_glimmer/draft/hip/draft_ops.hip
+      src/muse_glimmer/draft/hip/hip_drafter.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+endif()
+
+# CPU: the drafter's memory claim (20 KiB of binary16 K/V per position); with
+# --real the tensor bytes of the released file (GUFO_MUSE_GLIMMER_GGUF).
+gufo_extension_target(
+  NAME muse_glimmer_dflash_plan_test
+  SOURCES
+    tests/dflash_plan_test.cpp
+    "${_muse_q7_draft}/hip/drafter_plan.cpp"
+    "${_muse_q7_draft}/dflash_files.cpp"
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_dflash_plan_test)
+  target_include_directories(muse_glimmer_dflash_plan_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.dflash_plan COMMAND muse_glimmer_dflash_plan_test)
+  set_tests_properties(muse_glimmer.dflash_plan PROPERTIES
+    LABELS "muse_glimmer;cpu;draft")
+  add_test(NAME muse_glimmer.dflash_plan_real COMMAND muse_glimmer_dflash_plan_test --real)
+  set_tests_properties(muse_glimmer.dflash_plan_real PROPERTIES
+    LABELS "muse_glimmer;cpu;draft;real" SKIP_RETURN_CODE 77)
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_gpu_dflash_tiny_test
+  SOURCES
+    tests/gpu_dflash_tiny_test.cpp
+    src/muse_glimmer/draft/dflash_reference.cpp
+    src/muse_glimmer/draft/dflash_dequant.cpp
+    src/muse_glimmer/draft/speculation.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_dflash_tiny_test)
+  target_include_directories(muse_glimmer_gpu_dflash_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Part 2 (D1 on the tiny pair) needs package Q3's tiny target
+  # (tests/fixtures/tiny/tiny_q4.gguf); without it the test exits 77 after
+  # part 1 has passed.
+  add_test(NAME muse_glimmer.gpu.dflash_tiny COMMAND muse_glimmer_gpu_dflash_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny_dflash"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.gpu.dflash_tiny PROPERTIES
+    LABELS "muse_glimmer;gpu;draft;q4;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_dflash_test
+  SOURCES tests/gpu_dflash_test.cpp src/muse_glimmer/draft/speculation.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_dflash_test)
+  target_include_directories(muse_glimmer_gpu_dflash_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_GGUF, GUFO_MUSE_GLIMMER_Q4_REFERENCE and
+  # GUFO_MUSE_GLIMMER_TOKENIZER; exit 77 (skipped) when one is unset. The
+  # bench table is the same binary with --bench (payload muse-q4-dflash).
+  add_test(NAME muse_glimmer.gpu.dflash COMMAND muse_glimmer_gpu_dflash_test)
+  set_tests_properties(muse_glimmer.gpu.dflash PROPERTIES
+    LABELS "muse_glimmer;gpu;draft;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end Q7 (muse-q4-draft-hip) ---------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

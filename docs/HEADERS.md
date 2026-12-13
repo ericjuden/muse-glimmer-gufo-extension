@@ -11,6 +11,7 @@ this table change together.
 | --- | --- | --- | --- |
 | `<gufo/ext/experimental/weight_upload.hpp>` | `gufo::hip::WeightUpload`: bounded 16 MiB `pread`s into pinned staging buffers, then asynchronous copies to the device. No shard is mapped. | `src/muse_glimmer/hip/device_model.hip` | P4 |
 | `<gufo/ext/experimental/weight_upload.hpp>` | The same, for the GGUF engine: one descriptor-only region for the single `.gguf`, each tensor copied as stored at its absolute offset. | `src/muse_glimmer/gguf/hip/gguf_device_model.hip` | 0.3.0 (Q2) |
+| `<gufo/ext/experimental/weight_upload.hpp>` | The same, for the DFlash drafter: the regions of the drafter file's `GgufReader`, each tensor copied as stored with `CopyMapped` (the pointer is resolved to an offset; the mapped pages are not read). The reader closes when the load returns. | `src/muse_glimmer/draft/hip/hip_drafter.hip` | 0.3.0 (Q7) |
 
 No promised equivalent exists in Gufo 0.39.0-0.41.0. The same header and
 class are used by mecattaf/hy-memory-gufo-extension (8f420cae,

@@ -1,0 +1,74 @@
+// muse_glimmer.dflash_plan (own work, MIT): the device drafter's memory claim
+// (src/muse_glimmer/draft/hip/drafter_plan.hpp), CPU only. The released
+// drafter's numbers: 1,618,131,968 tensor bytes (dflash_files_real), 20 KiB
+// of binary16 K/V per context position (5 layers x K and V x 8 KV heads x
+// 128), and the line printed before any allocation. With --real the tensor
+// bytes come from the released file's header (GUFO_MUSE_GLIMMER_GGUF, the
+// directory holding dflash-kquant.gguf; exit 77 when it is unset).
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "muse_glimmer/draft/dflash_files.hpp"
+#include "muse_glimmer/draft/hip/drafter_plan.hpp"
+
+namespace {
+using namespace muse_glimmer;
+
+void Require(bool ok, const std::string& what) {
+  if (!ok)
+    throw std::runtime_error(what);
+}
+
+constexpr std::uint64_t kReleasedTensorBytes = 1'618'131'968ULL;
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    std::uint64_t weights = kReleasedTensorBytes;
+    if (argc > 1 && std::strcmp(argv[1], "--real") == 0) {
+      const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+      if (!dir || !*dir) {
+        std::cout << "GUFO_MUSE_GLIMMER_GGUF unset; skipped\n";
+        return 77;
+      }
+      std::string error;
+      const auto files =
+          DflashFiles::Open(std::filesystem::path(dir) / "dflash-kquant.gguf", &error);
+      Require(files != nullptr, "drafter file: " + error);
+      weights = files->tensor_bytes();
+      Require(weights == kReleasedTensorBytes, "tensor bytes of the released file");
+    }
+    const DflashConfig released;  // the released drafter's values
+    const auto f16 = draft_plan::PlanMemory(released, weights, 8192, false);
+    Require(f16.per_position == 20480, "binary16 K/V per position is not 20 KiB");
+    Require(f16.kv_cache == 20480ULL * (8192 + 16), "K/V cache bytes");
+    Require(f16.rope_tables == 2ULL * (8192 + 16) * 64 * 4, "RoPE table bytes");
+    // 64 x 33280 + 2 x 64 x 6656 + 2 x 64 x 1024 + 16 x 6656 + 2 x 16 x 4096
+    // + 2 x 16 x 19968 floats.
+    Require(f16.activations == 4ULL * 3'989'504, "activation bytes");
+    Require(f16.Total() == weights + f16.kv_cache + f16.rope_tables + f16.activations,
+            "total");
+    const auto f32 = draft_plan::PlanMemory(released, weights, 8192, true);
+    Require(f32.per_position == 2 * f16.per_position, "FP32 K/V per position");
+    const auto big = draft_plan::PlanMemory(released, weights, 32768, false);
+    Require(big.kv_cache - f16.kv_cache == 20480ULL * (32768 - 8192),
+            "K/V grows by 20 KiB per position");
+    std::cout << draft_plan::DescribeMemory(f16, 8192, false) << "\n";
+    std::cout << draft_plan::DescribeMemory(big, 32768, false) << "\n";
+    const DflashConfig c;
+    Require(c.TapLayers() == std::vector<std::uint32_t>({1, 13, 25, 37, 49}),
+            "tap layers");
+  } catch (const std::exception& e) {
+    std::cerr << "FAIL: " << e.what() << "\n";
+    return 1;
+  }
+  std::cout << "ok\n";
+  return 0;
+}
