@@ -8,6 +8,41 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Integration of 0.4.0 (package M8): what branch `q2-int` contains
+
+Labels as above. `q2-int` = `q2/ladder` (head 353a2c6) with `q2/ref`, `q2/reuse`, `q2/bisect`, `q2/vision`,
+`q2/verify` and `q2/prefill` merged in that order. **No package was left out**: every branch exists and its
+tests were green on its own tree. Version 0.4.0 (`extension.json`). Every new option defaults to off or exact.
+
+| Package | Branch head merged | Merge | Label |
+| --- | --- | --- | --- |
+| M1 ladder (Q5 and Q6 ids, pins, payloads, gates) | 353a2c6 | base | compiled, cpu-tested |
+| M2 ref (captures `q5v1`, `q6v1`) | 37bd593 | clean | reference-captured |
+| M5 reuse (fixtures, `session_reuse`, `gpu.q4_reuse`, `agent_turn.py`) | ff9d0c2 | clean | cpu-tested (CPU test), compiled (device test) |
+| M6 bisect (exact layers, `llama_capture_layers`, `bisect_layers.py`, replay hook) | 917591f | docs only | cpu-tested (CPU half), compiled (device half) |
+| M7 vision (`llama_vision`, V-L, `compare_image_features.py`) | a796897 | `gpu_q4_vision_test.cpp` (M1's file variables kept, M7's `--pixels`/`--dump-features` kept) | cpu-tested (llama.cpp distance), compiled |
+| M4 verify (narrow widths 4 and 8, round profile, drafter seam, adaptive) | 8f75436 | `extension.cmake` (both blocks), `gguf_kquant_cpu_test.cpp`, `gpu_dflash_test.cpp` (M1's `--d2`/`--ref-dir` and M4's `--narrow`/`--profile`/`--loop`/`--adaptive`, D2 gate honours `--d2 report`), `gpu_q4_kernels_test.cpp` | compiled, cpu-tested (mirrors) |
+| M3 prefill (`--muse-prefill`, fast route, stage timers) | 7e8c320 | `extension.cmake`, `extension.json` (both options kept), `gguf_engine_hip.{hip,hpp}`, probe | compiled, cpu-tested (BF16 rounding) |
+
+Integration decisions: in `GgufEngineOptions` M3's stage-timer flag `profile` collided with M4's `RoundProfile* profile`;
+M3's became `stage_timers` (the probe's `--profile` still sets it). Attention in `Layer` is wrapped by both M3's stage
+timer and M4's event span. Projection dispatch (`Project`) is in the order of plan 1.2: (1) fast prefill chunk, (2) one
+row and `gemv_decode`: GEMV, (3) `narrow_rows`: widths 4 and 8, (4) sixteen-row groups. The payloads' defaults now name
+the tree `muse-q2-int`; `muse-q2-parity.sh` runs D1 with `--narrow off` unless `MUSE_Q2_NARROW` says otherwise, so a
+narrow-kernel difference cannot fail the Q5/Q6 parity gate; new payloads `muse-q2-prefill.sh` (S4) and
+`muse-q2-narrow.sh` (S1, S2, round profile, adaptive).
+
+Build and tests, compute host, tree `muse-q2-int` (the commit in `staged-head.txt`):
+
+| Check | Result | Label |
+| --- | --- | --- |
+| In-tree build of every manifest target (`tools/dev/build.sh`, `build.lock`, `-j24`) | exit 0, no warnings | compiled |
+| All CPU tests (`cpu-tests.sh`, `ref.lock`, no GPU visible), Q4 file, drafter, projector and the tokenizer directory given | 100% of 34 passed, 1 skipped (`lens_file_real`: no lens given), 0 failed | cpu-tested |
+| `gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_files_real`, `dflash_plan_real`, `prefill_fast_cpu_real` with the Q5 file | 5 of 5 pass | cpu-tested |
+| the same with the Q6 file | 5 of 5 pass | cpu-tested |
+| SDK-route install into an empty store (`tools/dev/sdk-install.sh`) and `gufo diagnose` | see the result file `muse-quant-2-integrate.md` and "SDK install" below | compiled |
+| Device execution of anything | not run | |
+
 ## Package M1 (ladder: Q5 and Q6 model ids, pins, tests, payloads; branch `q2/ladder`, on `q4-int` 4d65e12)
 
 Labels as above. Version is unchanged (0.3.0); only package M8 changes it.

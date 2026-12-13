@@ -7,18 +7,30 @@ vision projector. The original BF16 safetensors model (0.1.0) and the Jacobian
 lens (0.2.0) are still in the extension, unchanged. There is no CPU provider:
 the CPU code in this repository is for tests and references only.
 
-**Status of 0.3.0: measured on the device (gfx1151, Gufo 0.41.0).** Decode
-12.3 tokens/s undrafted and up to 24.6 tokens/s served with the drafter on a
-tool-calling turn (20.9 on prose); 17.0 GB of device memory for the model, 1.9
-GB more for the drafter. Drafted and undrafted greedy ids are identical. Two
-parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
-25) and are reported with their numbers; prefill is slow (about 108 tokens/s at
-512 tokens). Details: [docs/QUALITY.md](docs/QUALITY.md),
-[docs/STATUS.md](docs/STATUS.md).
+**Status of 0.4.0 (this tree, branch `q2-int`): written, compiled and
+cpu-tested; none of the new code has run on a device.** The measured results
+below are those of 0.3.0 (gfx1151, Gufo 0.41.0): decode 12.3 tokens/s
+undrafted and up to 24.6 tokens/s served with the drafter on a tool-calling turn
+(20.9 on prose); 17.0 GB of device memory for the model, 1.9 GB more for the
+drafter; drafted and undrafted greedy ids identical; two parity gates against
+llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer 25); prefill about 108
+tokens/s at 512 tokens. 0.4.0 adds the Q5 and Q6 files, an optional fast prompt
+route, narrow launch widths for drafted rounds, adaptive draft length, prefix
+reuse evidence and the checks that decide them; every new option is off (exact
+route) until a device run says otherwise. Details:
+[docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
-- **0.3.0** (this tree): provider `muse_glimmer_gguf` (capability
+- **0.4.0** (this tree, `q2-int`): model ids `muse-glimmer-30b-ud-q5-k-xl` and
+  `muse-glimmer-30b-ud-q6-k-xl` beside the Q4 one; options `--muse-prefill
+  exact|fast` and `--muse-draft-adaptive` (both off by default); narrow launch
+  widths 4 and 8 for rounds of 2 to 8 rows (code switch `kNarrowRowsDefault`,
+  off); image features checked against llama.cpp; a layer-by-layer bisect of the
+  distance to llama.cpp (CPU half). Defaults reproduce the 0.3.0 arithmetic.
+- **0.3.1** (only if filed before 0.4.0 is ready; branch `q2/ladder`): the Q5
+  and Q6 model ids alone.
+- **0.3.0**: provider `muse_glimmer_gguf` (capability
   `text_generation`, model id `muse-glimmer-30b-ud-q4-k-xl`). Four components:
   the main GGUF, the DFlash drafter (`--muse-dflash`), the vision projector
   (`--muse-mmproj`) and the tokenizer (`--muse-tokenizer`). The engine runs the
@@ -89,6 +101,31 @@ Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets)
 | UD-Q5_K_XL | not run | not run | not run | not run | not run |
 | UD-Q6_K_XL | not run | not run | not run | not run | not run |
 
+
+## Agent settings and the two prompt routes
+
+For tool-calling agents (long system prompt with tool schemas, then short
+turns), the settings to try are:
+
+    --muse-prefill fast --muse-draft-max 15
+
+`--muse-draft-max 15` lets a round verify up to 15 draft tokens (the 0.3.0
+figure of 24.6 tokens/s on a tool turn was taken at 15); `--muse-prefill fast`
+reads long prompts faster. Prefix reuse (the longest shared prefix of the
+previous request is kept on the device, one conversation) needs no option.
+The kit step `muse-q2-agent` measures time to first token of turn 1 and turn 2
+for each setting. **Nothing below is measured in 0.4.0.**
+
+| Route | Option | What it does | Arithmetic | Status |
+| --- | --- | --- | --- | --- |
+| exact (**default**) | `--muse-prefill exact` | every prompt row through the same exact K-quant kernels as decoding (FP32 accumulation in the order of the sixteen-row kernel) | the 0.3.0 arithmetic; prompt rows equal decoded rows bit for bit | measured in 0.3.0: 107.6 tokens/s at 512 tokens (probe), 32.2 s to the first token of a 1,925-token prompt (the exact kernel is compute bound) |
+| fast | `--muse-prefill fast` | prompts of 96 tokens or more are read in chunks of up to 1,024 rows; each weight matrix is dequantized once per chunk to BF16 and multiplied by hipBLASLt (WMMA); attention, norms, K/V, decode and drafted rounds stay exact; 0.74 GB of extra device memory | BF16 operands: a different rounding from the exact route | written, compiled, cpu-tested (the BF16 rounding of every weight class against the CPU oracle); not run on a device; estimate 340 to 550 tokens/s at 512 tokens (not measured), target at least 300 and 8 s or less for 1,925 tokens |
+
+Why exact stays the default: a route that changes arithmetic is off until the
+gates F-1 and F-4 pass on the device (docs/QUALITY.md), and bit identity
+between prefilled and decoded rows is what makes a reused-prefix run equal a
+fresh run (gate R-1, a hard gate in exact mode only). With `fast` the same
+comparison is reported, not gated.
 
 ## Results
 

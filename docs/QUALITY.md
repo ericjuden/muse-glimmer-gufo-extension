@@ -1,5 +1,38 @@
 # Quality
 
+## Release 0.4.0 (integrated branch `q2-int`): gates written before the runs
+
+Source: plan `muse-quant-2`, section 1.1, copied as written. Nothing here is
+measured on a device: every line carries one label, **written** (stated, nothing
+built for it), **compiled** (the code that evaluates it is built for gfx1151),
+**cpu-tested** (the part that runs on the CPU has passed) or **measured**. No
+line is measured in this release round; "device" columns read `not run`.
+
+| Gate | Statement (as written) | Label | Device result |
+| --- | --- | --- | --- |
+| K2 | per (type, shape) class of each of the three files, kernel against the CPU oracle: 1e-5; grouped, GEMV and narrow bits equal | compiled (`gpu.q4_kernels`); the CPU mirrors of the sixteen-row and the 11 narrow shapes agree bit for bit (45 cases) and every class of the three files passes the CPU file tests: cpu-tested | not run |
+| L-T2 | teacher-forced top-1 against llama.cpp on the same file: 100% where llama.cpp's margin is at least 1.0, and at least 97% over all positions | compiled (`gpu.q4_parity`); the rule is cpu-tested on synthetic captures (`tools/test_compare_reference.py`); captures `q5v1`, `q6v1` exist (reference-captured) | not run |
+| L-T3 | greedy ids against llama.cpp, 32 tokens, at least 2 prompts (`short`, `toolcall`; all 8 if captured): a prompt passes if identical or if the first difference is at a position where llama.cpp's own margin is below 0.5; all measured prompts must pass. For Q4 the 0.3.0 result (5 of 8, failed as written) stays reported | as L-T2. The captures have no prompts named `short` and `toolcall`: stage A (system, arithmetic, factual) stands for them (plan Deviations, M2) | not run |
+| L-T5 | residual distance to llama.cpp at the taps: reported, **not gated**, until the bisect names the cause | compiled; the CPU half of the bisect is cpu-tested (below) | not run |
+| D1 (hard) | drafted ids equal undrafted ids, 8 prompts x 64 tokens at maxima 4 and 15 | compiled (`gpu.dflash`, per route with `--narrow`) ; the loops are cpu-tested (`speculation`, `gguf_session`) | not run |
+| F-1 | with `--muse-prefill fast`: L-T2 | compiled (`gpu.q4_prefill`) | not run |
+| F-2 | greedy ids of fast-prefill runs equal exact runs on at least 6 of 8 prompts, every difference at an exact-route margin below 0.5 (reported) | compiled | not run |
+| F-3 | residual distance fast to exact at the taps reported (expected below 3e-2) | compiled | not run |
+| F-4 | no NaN or Inf on the 8 prompts and the agent fixture | compiled (the fixture is `tests/fixtures/agent`; the probe runs it) | not run |
+| (ship rule) | the fast option ships if F-1 and F-4 pass; its default stays `exact` either way | written | |
+| R-1 (hard, exact mode) | second-turn ids with a reused prefix equal the ids of a fresh server given the same second-turn prompt; logits of the first new token equal bitwise in the engine test | engine test on the tiny file: cpu-tested (`session_reuse`: 67 of 77 positions reused, ids and first-token logits equal); real file `gpu.q4_reuse` and served `agent_turn.py --fresh-compare`: compiled | not run |
+| V-L | device projector features against llama.cpp's for the same file and the same pixels: 5e-2; the 0.138 against the BF16 tower is reported, not gated. Verdict: if llama.cpp-to-BF16 is 0.138 +/- 0.03 and V-L passes, the distance is the projector file's quantization | llama.cpp-to-BF16 = 0.1432 (inside the band): cpu-tested (llama.cpp b11719 on the CPU); `gpu.q4_vision` V-L: compiled | not run |
+| Flip rule, `narrow_rows` | on iff K2 prints "narrow bits same" for every class of all three files and D1 passes with it | written | not run |
+| Flip rule, adaptive drafting | on iff D1 passes with it, tool-turn tokens/s at maximum 15 is at least 0.97x non-adaptive, and prose at 15 is at least 0.97x prose at 4 non-adaptive | written | not run |
+| Prefill default | `--muse-prefill` stays `exact` | written | |
+
+The ladder, the bisect (CPU half: exact-to-llama.cpp distance grows from 8.4e-3
+after layer 0 to 0.159 after layer 49; the quantized file accounts for the
+distance to BF16; reading, not the rule's verdict: llama.cpp's CPU arithmetic
+and the file, not this engine's kernels) and the vision numbers are in the
+sections below. The rule's device half (device-to-exact at most 1e-3 at every
+layer) is not run.
+
 ## Q5 and Q6 (UD-Q5_K_XL and UD-Q6_K_XL; package M1, branch `q2/ladder`)
 
 Nothing in this section is measured on the device: every measured cell is `not run`.

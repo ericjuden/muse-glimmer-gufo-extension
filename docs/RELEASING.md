@@ -51,6 +51,39 @@ stays empty and the manifest's `speculative` entry and `--muse-dflash` stay as
 a documented option that is off by default). If the lens filing is not yet
 public when this is read, 0.3.0 carries the lens too (it is in the tree).
 
+### Releases 0.3.1 and 0.4.0 (plan `muse-quant-2`)
+
+Both go into the one registry pull request (PR 92, fork branch `add-muse_glimmer-0.1.0`), each as one public commit on
+the newest public tag. **0.3.1** is the Q5 and Q6 model ids alone (dev branch `q2/ladder`); it is filed only if the
+integrated branch is not ready when the ladder unit reaches its filing step. **0.4.0** is everything that passed
+(dev branch `q2-int`); if `/tmp`-side result `muse-quant-2-integrate.md` says done, only 0.4.0 is filed.
+
+Steps, for either:
+
+1. Fill README, QUALITY and STATUS from the kit output directories (every number traces to one); apply the flip
+   rules of QUALITY (`kNarrowRowsDefault`, adaptive drafting) only as the rules say, in a commit on the dev branch;
+   leave `--muse-prefill` at `exact`.
+2. `git fetch public --tags`; the parent is the newest public tag (`v0.3.0` for 0.3.1; `v0.3.1` if it was filed,
+   else `v0.3.0`, for 0.4.0). The tree is that branch's tree (`git rev-parse <branch>^{tree}`); check the version in
+   `extension.json` is the release's.
+3. Scrub the tree **and** the author identities: the dev history carries a personal-domain author address, so it is
+   never published. Publish one commit: `git commit-tree <tree> -p <tag commit> -F <message>`, author and committer
+   only the numeric noreply identity, the message plain with the attribution trailer. `git log --format=%ae` over
+   the new commit must show only that identity. Push it to the public `main`, tag `v<version>` (annotated), check with
+   an unauthenticated `git ls-remote`.
+4. `muse-q2-url-smoke` (kit, `max_s` 900): install by URL from the tagged commit into an empty store and HOME, then
+   one drafted request, for each model id that passed.
+5. Digest from a clean clone (`tools/registry.py digest`), update `extensions/muse_glimmer.json` on the pull request
+   branch (`quantization` `["BF16", ...]` with only the K-quant files that passed on the device, `drafting`
+   `["dflash2"]`, `image_input` true), `index`, `check`, `verify muse_glimmer`.
+6. **Registry worktree rule.** Make a fresh worktree from the fork head (`git fetch` the fork, then `git worktree add
+   <dir> origin/add-muse_glimmer-0.1.0` under `${TMPDIR:-/tmp}`), never reuse an old one. Before pushing,
+   `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address. **Never push from
+   `/tmp/extension-work/wt/registry-muse`**: its local history still has the 0.2.0 commit with a personal-domain
+   author. Use `gh api user --jq .login` (must print the owner) before every write and verify the author after.
+7. Edit the pull request title and body: the ladder table (measured cells filled), the new speeds beside the 0.3.0
+   ones, both prefill routes with their parity numbers, and what was not run.
+
 ## Checks before tagging
 
 1. `tools/dev/check.sh lint` is clean; new and changed C++ is formatted with
