@@ -6,6 +6,14 @@
       --device dump.safetensors [--report report.json] [--gates T2,T3,T5,V1,V2,V3,L1]
       [--drift-vs v1 --v1 DIR_OR_capture.safetensors]
 
+Muse quantization round 2 (llama.cpp captures q4v1, q6v1 of the same file as the device run):
+  L-T2  teacher-forced top-1 equal at 100% of positions where llama.cpp's margin is >= 1.0 and at >= 97% of
+        all positions (cases pooled; the cases the dump holds)
+  L-T3  greedy ids, the first 32 per prompt: a prompt passes when identical, or when the first difference
+        is at a position where llama.cpp's own margin is < 0.5; every measured prompt must pass, and at
+        least 2 prompts must be measured (`short` and `toolcall` first; all 8 when captured)
+  Cases are those present in both the capture and the dump. `--gates L-T2,L-T3`.
+
 Against the llama.cpp capture "q4v1" the same gates carry the plan's names Q-T1, Q-T2, Q-T3, Q-T5
 (accepted as aliases of T1, T2, T3, T5: `--gates Q-T2,Q-T3,Q-T5`). The thresholds are the same numbers.
 Q-T5 compares the last-position residual at the layers q4v1 captured (taps.<case> rows, layers 1, 13, 25,
@@ -44,12 +52,66 @@ T2_AGREE, T2_MARGIN, REL_L2 = 0.99, 1.0, 5e-2
 T3_MIN_IDENTICAL, T3_MARGIN = 6, 0.5
 V1_MAX, V1_MEAN = 2e-2, 2e-3
 L1_AGREE, L1_PROB = 0.95, 0.02
+LT2_ALL, LT2_CONFIDENT = 0.97, 1.0
+LT3_TOKENS, LT3_MARGIN, LT3_MIN_PROMPTS = 32, 0.5, 2
 ALL = ("T1", "T2", "T3", "T5", "V1", "V2", "V3", "L1")
+LLAMA_GATES = ("L-T2", "L-T3")
 ALIASES = {"Q-" + g: g for g in ("T1", "T2", "T3", "T5")}
 
 
 def normalize_gates(text):
     return [ALIASES.get(g, g) for g in text.split(",") if g]
+
+
+def shared_cases(ref, dev, kinds):
+    """Chat cases present in the capture and in the dump for every tensor kind in `kinds`."""
+    return [c for c in cases_of(ref, "greedy") if c != "image"
+            and all(f"{k}.{c}" in ref and f"{k}.{c}" in dev for k in kinds)]
+
+
+def llama_gates(ref, dev, gates, put):
+    import torch
+    if "L-T2" in gates:
+        cs = shared_cases(ref, dev, ("top1",))
+        cs = [c for c in cs if f"margin.{c}" in ref]
+        if not cs:
+            put("L-T2", "not run", reason="no case has top1 in the dump and top1/margin in the capture")
+        else:
+            conf = conf_same = pos = pos_same = 0
+            per_case = {}
+            for c in cs:
+                same = ref[f"top1.{c}"].to(torch.int64) == dev[f"top1.{c}"].to(torch.int64)
+                keep = ref[f"margin.{c}"] >= LT2_CONFIDENT
+                conf += int(keep.sum())
+                conf_same += int(same[keep].sum())
+                pos += same.numel()
+                pos_same += int(same.sum())
+                per_case[c] = {"positions": same.numel(), "agree": int(same.sum()),
+                               "confident": int(keep.sum()), "confident_agree": int(same[keep].sum())}
+            all_frac = pos_same / max(pos, 1)
+            ok = conf_same == conf and all_frac >= LT2_ALL
+            put("L-T2", "pass" if ok else "fail", agreement_all=all_frac, positions=pos,
+                confident_positions=conf, confident_agree=conf_same, per_case=per_case)
+    if "L-T3" in gates:
+        cs = shared_cases(ref, dev, ("greedy",))
+        if len(cs) < LT3_MIN_PROMPTS:
+            put("L-T3", "not run", reason="fewer than %d prompts in both the capture and the dump" % LT3_MIN_PROMPTS)
+        else:
+            results, passed = {}, True
+            for c in cs:
+                r = ref[f"greedy.{c}"].to(torch.int64)[:LT3_TOKENS]
+                d = dev[f"greedy.{c}"].to(torch.int64)[:LT3_TOKENS]
+                if torch.equal(r, d[: len(r)]) and len(d) >= len(r):
+                    results[c] = {"identical": True}
+                    continue
+                n = min(len(r), len(d))
+                first = next((i for i in range(n) if r[i] != d[i]), n)
+                margin = float(ref[f"greedy_margin.{c}"][first]) if first < len(r) and f"greedy_margin.{c}" in ref else None
+                ok = margin is not None and margin < LT3_MARGIN
+                results[c] = {"identical": False, "first_difference": first, "llama_margin_there": margin, "pass": ok}
+                passed = passed and ok
+            put("L-T3", "pass" if passed else "fail", prompts=len(cs), identical=sum(v["identical"] for v in results.values()),
+                cases=results)
 
 
 def drift(a, b, label):
@@ -106,6 +168,8 @@ def score(ref, dev, gates):
 
     def have(kind, cases):
         return all(f"{kind}.{c}" in dev for c in cases)
+
+    llama_gates(ref, dev, gates, put)
 
     if "T1" in gates:
         cs = [c for c in chat + ["image"] if f"ids.{c}" in dev and f"ids.{c}" in ref]
@@ -227,7 +291,7 @@ def main() -> None:
     ref_path = args.reference / "capture.safetensors" if args.reference.is_dir() else args.reference
     ref, dev = load_file(str(ref_path)), load_file(str(args.device))
     gates = normalize_gates(args.gates)
-    unknown = [g for g in gates if g not in ALL]
+    unknown = [g for g in gates if g not in ALL and g not in LLAMA_GATES]
     if unknown:
         sys.exit("unknown gates: %s" % unknown)
     report = score(ref, dev, gates)

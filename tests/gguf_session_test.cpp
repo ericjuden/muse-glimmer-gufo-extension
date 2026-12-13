@@ -156,8 +156,22 @@ void WriteSet(const fs::path& dir, bool drafter, bool projector, bool tokenizer,
   }
 }
 
+// The model id follows the file's tensor types, never a fixed Q4 choice.
+void TestModelIds() {
+  namespace g = gguf;
+  const auto id = [](std::size_t q4, std::size_t q5, std::size_t q6) {
+    return std::string(g::ModelIdFor({q4, q5, q6}));
+  };
+  Require(id(410, 8, 0) == "muse-glimmer-30b-ud-q4-k-xl", "Q4_K file is Q4");
+  Require(id(0, 104, 150) == g::kModelIdOther,
+          "Q5_K file without Q4_K: not a released file, neutral id");
+  Require(id(0, 0, 104) == "muse-glimmer-30b-ud-q6-k-xl", "Q6_K file is Q6");
+  Require(id(0, 0, 0) == g::kModelIdOther, "no K-quant: neutral id");
+}
+
 void TestDiscovery() {
   namespace g = gguf;
+  TestModelIds();
   {  // A directory with everything beside the model.
     Dir dir("all");
     WriteSet(dir.path, true, true, true);

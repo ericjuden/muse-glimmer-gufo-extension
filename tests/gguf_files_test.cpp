@@ -24,6 +24,7 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "tests/support/gguf_builder.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -288,11 +289,14 @@ void Plan() {
 }
 
 int Real() {
-  const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  if (!dir || !*dir)
+  if (!muse_test::AnyMainConfigured())
     return 77;
-  const auto main = FindMainGguf(dir);
-  Expect(main.has_value(), "a muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+  auto main = muse_test::MainFileVariable();
+  if (!main)
+    main = FindMainGguf(*muse_test::DirectoryVariable());
+  Expect(main.has_value(),
+         "a muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE or "
+         "GUFO_MUSE_GLIMMER_GGUF");
   if (!main)
     return 1;
   const auto files = OpenGgufFiles(*main);
@@ -313,7 +317,14 @@ int Real() {
   for (const auto& t : files.tensors)
     Expect(IsVectorRole(t.role) == (t.type == QuantType::kF32),
            t.name + ": vectors F32, matrices blocks");
+  // Accounting follows the file: the claim's weights are the sum of this
+  // file's tensors, and the model id follows its tensor types.
+  std::uint64_t summed = 0;
+  for (const auto& t : files.tensors)
+    summed += t.bytes;
+  Expect(summed == files.weight_bytes, "weight bytes are the sum of the tensors");
   const auto m = plan::PlanMemory(c, files.weight_bytes, 8192, false, false);
+  Expect(m.weights == files.weight_bytes, "the claim holds this file's weights");
   std::cout << plan::DescribeMemory(m, 8192, false) << "\n";
   return 0;
 }
@@ -332,7 +343,7 @@ int main(int argc, char** argv) {
       Plan();
       const int real = Real();
       if (real == 77)
-        std::cout << "real GGUF part skipped (GUFO_MUSE_GLIMMER_GGUF unset)\n";
+        std::cout << "real GGUF part skipped (GUFO_MUSE_GLIMMER_GGUF_FILE and GUFO_MUSE_GLIMMER_GGUF unset)\n";
     }
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << "\n";

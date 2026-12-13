@@ -1,8 +1,9 @@
-// muse_glimmer.gpu.q4_parity (own work, MIT): the GGUF engine on the real
-// UD-Q4_K_XL file (GUFO_MUSE_GLIMMER_GGUF: the directory holding the three
-// GGUF files) against the llama.cpp capture q4v1
-// (GUFO_MUSE_GLIMMER_Q4_REFERENCE: the capture directory or its
-// capture.safetensors). Written and compiled in the code round; it runs only
+// muse_glimmer.gpu.q4_parity (own work, MIT): the GGUF engine on a real
+// unsloth file (GUFO_MUSE_GLIMMER_GGUF_FILE: UD-Q4_K_XL or
+// UD-Q6_K_XL; or GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory) against the
+// llama.cpp capture of the same file (q4v1, q6v1:
+// --ref-dir DIR, else GUFO_MUSE_GLIMMER_Q4_REFERENCE; the capture directory
+// or its capture.safetensors). Written and compiled in the code round; it runs only
 // on a gfx1151 device with about 18 GB free (labels gpu, RESOURCE_LOCK
 // muse_glimmer_gpu). Exit 77 when either variable is unset. Adapted from
 // tests/gpu_parity_test.cpp (same author).
@@ -35,6 +36,7 @@
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/hip/numerics.hpp"
 #include "tests/support/capture_io.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -103,12 +105,20 @@ CaseResult RunCase(GgufEngine& engine, std::span<const std::int32_t> ids,
   return result;
 }
 
-int Main() {
-  const char* gguf = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+int Main(int argc, char** argv) {
   const char* reference = std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
-  if (!gguf || !*gguf || !reference || !*reference) {
-    std::cout << "GUFO_MUSE_GLIMMER_GGUF and GUFO_MUSE_GLIMMER_Q4_REFERENCE "
-                 "are not both set; skipped\n";
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "--ref-dir" && i + 1 < argc)
+      reference = argv[++i];
+    else
+      throw std::invalid_argument("usage: muse_glimmer_gpu_q4_parity_test "
+                                  "[--ref-dir CAPTURE_DIR]");
+  }
+  if (!muse_test::AnyMainConfigured() || !reference || !*reference) {
+    std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE (or GUFO_MUSE_GLIMMER_GGUF) and "
+                 "--ref-dir (or GUFO_MUSE_GLIMMER_Q4_REFERENCE) are not both "
+                 "set; skipped\n";
     return 77;
   }
   fs::path capture = reference;
@@ -131,10 +141,17 @@ int Main() {
   if (cases.empty())
     throw std::runtime_error("the capture holds no chat case");
 
-  const auto main = muse_glimmer::FindMainGguf(gguf);
+  auto main = muse_test::MainFileVariable();
   if (!main)
-    throw std::runtime_error("no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+    main = muse_glimmer::FindMainGguf(*muse_test::DirectoryVariable());
+  if (!main)
+    throw std::runtime_error(
+        "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE or "
+        "GUFO_MUSE_GLIMMER_GGUF");
   const auto files = muse_glimmer::OpenGgufFiles(*main);
+  std::cout << "file: " << main->filename().string() << " ("
+            << files.TypeSummary() << ", " << files.weight_bytes
+            << " weight bytes)\n";
   muse_glimmer::GgufEngineOptions options;
   options.keep_all_rows = true;
   // Diagnostics (never a served path): GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1
@@ -203,6 +220,8 @@ int Main() {
     writer.Ints("greedy_repeat." + c, {second.greedy.size()}, second.greedy);
   }
   writer.Metadata("producer", "muse_glimmer.gpu.q4_parity");
+  writer.Metadata("gguf_file", main->filename().string());
+  writer.Metadata("tensor_types", files.TypeSummary());
   writer.Metadata("context", std::to_string(engine->ContextLimit()));
   writer.Metadata("kv_cache", "binary16");
   writer.Metadata("grouped", options.grouped ? "1" : "0");
@@ -214,7 +233,7 @@ int Main() {
   writer.Write(dump);
   std::cout << "device dump: " << dump.string() << "\n"
             << "score: tools/compare_reference.py --reference <q4v1 dir> "
-               "--device <dump> --gates Q-T2,Q-T3,Q-T5\n";
+               "--device <dump> --gates L-T2,L-T3 (the llama.cpp gates)\n";
   if (failures) {
     std::cout << "muse_glimmer.gpu.q4_parity: Q-T4 FAILED on " << failures
               << " case(s)\n";
@@ -226,9 +245,9 @@ int Main() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
-    return Main();
+    return Main(argc, argv);
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gpu.q4_parity: " << error.what() << "\n";
     return 1;

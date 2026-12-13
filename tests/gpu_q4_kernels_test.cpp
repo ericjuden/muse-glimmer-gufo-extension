@@ -1,7 +1,8 @@
 // muse_glimmer.gpu.q4_kernels (own work, MIT): gate K2 and the per-row
 // invariance of the vendored K-quant kernels, on the real GGUF
-// (GUFO_MUSE_GLIMMER_GGUF: the directory holding the three GGUF files; exit
-// 77 when unset). Written and compiled in the code round; it runs only on a
+// (GUFO_MUSE_GLIMMER_GGUF_FILE: the main GGUF, any of UD-Q4_K_XL
+// and UD-Q6_K_XL; or GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory; exit 77 when
+// neither is set). Written and compiled in the code round; it runs only on a
 // gfx1151 device (labels gpu, RESOURCE_LOCK muse_glimmer_gpu), with under
 // 1 GB of device memory.
 //
@@ -12,10 +13,13 @@
 //           dequantization (vendored ggml_dequant), relative L2 <= 1e-5;
 //   G-inv   the same input row placed at another position of the group,
 //           among other rows, gives the same bits;
-//   info    the four-group launch of all 64 rows against four single-group
-//           launches (bit equality is the condition for turning on
-//           GgufEngineOptions::grouped), and the single-row GEMV against the
-//           batch kernel (bit equality would allow a GEMV decode route).
+//   grouped the four-group launch of all 64 rows against four single-group
+//           launches: bits equal (the condition of GgufEngineOptions::grouped);
+//   GEMV    the single-row GEMV against row 0 of the sixteen-row kernel: bits
+//           equal (the condition of GgufEngineOptions::gemv_decode), and K2
+//           against the oracle. These two are gates (plan 1.1, "K2"), and the
+//           class list printed at the end names every (type, shape) class
+//           the file holds and whether each ran in all three routes.
 // 64 rows of token_embd: the device dequantization equals the CPU's (K2,
 // relative L2 <= 1e-5; bit equality reported) and the device embedding
 // (dequantization + weightless norm) is within 1e-6 of a double norm.
@@ -38,6 +42,7 @@
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -197,11 +202,19 @@ void Matrix(const std::string& label, const GgufTensor& t,
   gguf_ops::Gemv(t.type, w.data(), dx.f(), gemv_y.f(), m, k, nullptr);
   const auto gemv = gemv_y.Get<float>(m);
   const bool gemv_same = std::memcmp(gemv.data(), got.data(), m * 4) == 0;
+  const bool grouped_same = SameBits(single, grouped);
+  // K2 of the GEMV route against the same double-precision oracle (row 0).
+  const std::vector<double> want_row0(want.begin(), want.begin() + m);
+  const double gemv_k2 = RelL2(gemv, want_row0);
+  Expect(gemv_k2 <= kK2, label + ": GEMV K2 relative L2 " +
+                             std::to_string(gemv_k2));
+  Expect(grouped_same, label + ": grouped bits differ from single launches");
+  Expect(gemv_same, label + ": GEMV bits differ from the sixteen-row kernel");
   std::printf(
       "%-40s %6zu x %5zu %s: K2 %.3e, row independent %s, grouped bits %s, "
       "GEMV bits %s\n",
       label.c_str(), m, k, std::string(QuantTypeName(t.type)).c_str(), k2,
-      independent ? "yes" : "NO", SameBits(single, grouped) ? "same" : "differ",
+      independent ? "yes" : "NO", grouped_same ? "same" : "differ",
       gemv_same ? "same" : "differ");
 }
 
@@ -249,14 +262,19 @@ void Embedding(const GgufTextConfig& c, const GgufTensor& t,
 }
 
 int Main() {
-  const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  if (!dir || !*dir) {
-    std::cout << "GUFO_MUSE_GLIMMER_GGUF is not set; skipped\n";
+  if (!muse_test::AnyMainConfigured()) {
+    std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE is not set; skipped\n";
     return 77;
   }
-  const auto main = FindMainGguf(dir);
+  auto main = muse_test::MainFileVariable();
   if (!main)
-    throw std::runtime_error("no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+    main = FindMainGguf(*muse_test::DirectoryVariable());
+  if (!main)
+    throw std::runtime_error(
+        "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE or "
+        "GUFO_MUSE_GLIMMER_GGUF");
+  std::cout << "file: " << main->filename().string() << " ("
+            << OpenGgufFiles(*main).TypeSummary() << ")\n";
   const auto files = OpenGgufFiles(*main);
   std::ifstream input(*main, std::ios::binary);
   if (!input)
@@ -271,6 +289,8 @@ int Main() {
                         std::to_string(t.rows()),
                     &t);
   }
+  std::cout << "classes: " << classes.size() + 2
+            << " (type, shape) matrix classes plus output.weight and token_embd\n";
   for (const auto& [key, t] : classes)
     Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
   const auto& head = files.Find(GgufRole::kOutput);

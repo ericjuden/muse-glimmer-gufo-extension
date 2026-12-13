@@ -5,6 +5,7 @@
 // header of the released dflash-kquant.gguf; without the variable the real
 // part exits 77 (skipped).
 #include "muse_glimmer/draft/dflash_files.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -150,12 +151,13 @@ void TestTiny(const std::filesystem::path& directory) {
 }
 
 void TestReal() {
-  const char* directory = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  if (directory == nullptr || *directory == '\0') {
-    std::cout << "GUFO_MUSE_GLIMMER_GGUF is not set: skipped\n";
+  const auto drafter = muse_test::DflashFile();
+  if (!drafter) {
+    std::cout << "GUFO_MUSE_GLIMMER_DFLASH (or GUFO_MUSE_GLIMMER_GGUF) is not "
+                 "set: skipped\n";
     std::exit(77);
   }
-  const auto file = std::filesystem::path(directory) / "dflash-kquant.gguf";
+  const auto& file = *drafter;
   std::string error;
   const auto files = DflashFiles::Open(file, &error);
   Require(files != nullptr, "released drafter file refused: " + error);

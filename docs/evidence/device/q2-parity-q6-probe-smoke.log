@@ -1,0 +1,12 @@
+Muse-Glimmer-30B-UD-Q6_K_XL.gguf: 731 tensors (F32 313, Q8_0 314, Q6_K 104)
+options: kv f16, grouped 1, gemv_decode 1
+Muse-Glimmer GGUF engine: device memory claim 26.728 GB (26728028480 bytes): weights 26.252 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 26252249088 device bytes for 731 tensors as stored (F32 313, Q8_0 314, Q6_K 104); uploading
+Muse-Glimmer GGUF: uploaded 26252249088 weight bytes in 4.581541 s
+Muse-Glimmer GGUF: device reports 103409500160 bytes free after weights, caches and scratch
+load: 5.04 s total, weights 4.58 s (5.73 GB/s), 26252249088 weight bytes resident
+device memory: 130586374144 free of 137438953472 before loading, 103409500160 free after (claim 26728028480 bytes, measured 27176873984)
+case probe: 3 tokens prefill 0.166 s (18.0 tok/s); 8 greedy in 0.856 s (8.18 tok/s)
+wrote <work>/gpu-kit/out/muse-q2-parity-20261213T105606Z/smoke.safetensors
+probe rc=0

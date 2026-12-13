@@ -722,7 +722,7 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
                                    ? "Muse-Glimmer engine could not be created"
                                    : seam_error);
     RunnerSetup setup;
-    setup.model_id = gguf::kModelId;
+    setup.model_id = components.model.model_id;
     setup.state_abi = "muse-glimmer-gguf-f16kv-v1";
     setup.vocabulary = components.model.vocabulary;
     setup.stop_ids = components.model.stop_ids;

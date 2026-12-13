@@ -5,10 +5,16 @@
 // muse_glimmer_gpu).
 //
 // Inputs (tests only; exit 77 when one is unset or missing):
-//   GUFO_MUSE_GLIMMER_GGUF          directory with the main GGUF and
-//                                   dflash-kquant.gguf
-//   GUFO_MUSE_GLIMMER_Q4_REFERENCE  the q4v1 capture directory (ids.<case> of
-//                                   the 8 frozen prompts; draft_llama.json)
+//   GUFO_MUSE_GLIMMER_GGUF_FILE     the main GGUF (UD-Q4_K_XL or
+//                                   UD-Q6_K_XL)
+//   GUFO_MUSE_GLIMMER_DFLASH        the drafter, dflash-kquant.gguf (the same
+//                                   file for all three)
+//   (GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory holding the three files,
+//    still works for both)
+//   --ref-dir DIR  or  GUFO_MUSE_GLIMMER_Q4_REFERENCE
+//                                   the capture directory of the same file
+//                                   (q4v1, q6v1: ids.<case> of the 8
+//                                   frozen prompts; draft_llama.json)
 //   GUFO_MUSE_GLIMMER_TOKENIZER     the model's tokenizer directory (encodes
 //                                   the rendered draft prompts)
 //   GUFO_MUSE_GLIMMER_DRAFT_PROMPTS optional: draft prompt file (default
@@ -36,6 +42,11 @@
 //                    when acceptance is low; docs/HARDWARE.md).
 //   --kv f32         FP32 drafter K/V instead of binary16.
 //   --tokens N       new tokens per D1 run (default 64).
+//   --d2 report      print the D2 figure without gating on it (the ladder
+//                    payload uses it for the Q6 file: D2 is a statement
+//                    about the drafter's acceptance, and is not one of the
+//                    per-file gates of the quantization ladder; default gate).
+//   --ref-dir DIR    the capture directory (else GUFO_MUSE_GLIMMER_Q4_REFERENCE).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -58,6 +69,7 @@
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/tokenizer.hpp"
 #include "tests/support/capture_io.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -80,7 +92,9 @@ void Log(std::string_view line) {
 }
 
 struct Args {
+  std::string ref_dir;  // --ref-dir: the llama.cpp capture of the file under test
   bool bench = false;
+  bool d2_gate = true;  // --d2 report: print the D2 figure without gating on it
   DraftEmbedding embedding = DraftEmbedding::kRaw;
   bool kv_fp32 = false;
   std::size_t tokens = 64;
@@ -112,6 +126,13 @@ Args Parse(int argc, char** argv) {
       a.kv_fp32 = v == "f32";
     } else if (arg == "--tokens") {
       a.tokens = std::stoul(value());
+    } else if (arg == "--d2") {
+      const auto v = value();
+      if (v != "gate" && v != "report")
+        throw std::invalid_argument("--d2 gate|report");
+      a.d2_gate = v == "gate";
+    } else if (arg == "--ref-dir") {
+      a.ref_dir = value();
     } else {
       throw std::invalid_argument("unknown argument " + arg);
     }
@@ -208,17 +229,18 @@ std::vector<std::int32_t> DraftPrompt(const gufo::json::Value& root,
 
 int Main(int argc, char** argv) {
   const auto args = Parse(argc, argv);
-  const char* gguf_env = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  const char* ref_env = std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
+  const char* ref_env = !args.ref_dir.empty()
+                            ? args.ref_dir.c_str()
+                            : std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
   const char* tok_env = std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
   const char* prompts_env = std::getenv("GUFO_MUSE_GLIMMER_DRAFT_PROMPTS");
-  if (!gguf_env || !*gguf_env || !ref_env || !*ref_env || !tok_env ||
+  if (!muse_test::AnyMainConfigured() || !ref_env || !*ref_env || !tok_env ||
       !*tok_env) {
-    std::cout << "GUFO_MUSE_GLIMMER_GGUF, GUFO_MUSE_GLIMMER_Q4_REFERENCE and "
+    std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE (or GUFO_MUSE_GLIMMER_GGUF), "
+                 "--ref-dir (or GUFO_MUSE_GLIMMER_Q4_REFERENCE) and "
                  "GUFO_MUSE_GLIMMER_TOKENIZER must be set; skipped\n";
     return 77;
   }
-  const fs::path gguf_dir = gguf_env;
   fs::path reference = ref_env;
   if (!fs::is_directory(reference))
     reference = reference.parent_path();
@@ -226,8 +248,16 @@ int Main(int argc, char** argv) {
   const fs::path prompts_path = prompts_env && *prompts_env
                                     ? fs::path(prompts_env)
                                     : reference / "draft_llama.json";
-  const auto main_file = FindMainGguf(gguf_dir);
-  const auto draft_file = gguf_dir / "dflash-kquant.gguf";
+  auto main_file = muse_test::MainFileVariable();
+  if (!main_file)
+    main_file = FindMainGguf(*muse_test::DirectoryVariable());
+  const auto draft_variable = muse_test::DflashFile(main_file);
+  if (!draft_variable) {
+    std::cout << "dflash-kquant.gguf is missing (GUFO_MUSE_GLIMMER_DFLASH); "
+                 "skipped\n";
+    return 77;
+  }
+  const fs::path draft_file = *draft_variable;
   for (const auto& needed : {capture_path, prompts_path, draft_file})
     if (!fs::exists(needed)) {
       std::cout << needed.filename().string() << " is missing; skipped\n";
@@ -356,7 +386,7 @@ int Main(int argc, char** argv) {
       "D2: mean accepted draft tokens per round %.2f (gate >= %.1f) "
       "-> %s\n",
       per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
-  Expect(per_round >= kD2Gate,
+  Expect(!args.d2_gate || per_round >= kD2Gate,
          "D2: mean accepted per round below the gate (docs/HARDWARE.md, "
          "drafter section: try --embed normed first)");
   if (failures) {

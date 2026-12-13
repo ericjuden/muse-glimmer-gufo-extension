@@ -1,24 +1,36 @@
 # muse_glimmer
 
 Gufo extension for Meta's Muse-Glimmer-30B on the GPU (HIP, gfx1151). Release
-0.3.0 leads with the **quantized model**: unsloth's UD-Q4_K_XL GGUF (15.9 GB)
-with the **DFlash drafter** (1.6 GB) for speculative decoding and the K-quant
-vision projector. The original BF16 safetensors model (0.1.0) and the Jacobian
-lens (0.2.0) are still in the extension, unchanged. There is no CPU provider:
-the CPU code in this repository is for tests and references only.
+0.3.1 adds unsloth's **UD-Q6_K_XL** GGUF (26.3 GB) beside the UD-Q4_K_XL file
+of 0.3.0 (15.9 GB). Both run with the **DFlash drafter** (1.6 GB) for
+speculative decoding and the K-quant vision projector. The original BF16
+safetensors model (0.1.0) and the Jacobian lens (0.2.0) are still in the
+extension, unchanged. There is no CPU provider: the CPU code in this repository
+is for tests and references only.
 
-**Status of 0.3.0: measured on the device (gfx1151, Gufo 0.41.0).** Decode
-12.3 tokens/s undrafted and up to 24.6 tokens/s served with the drafter on a
-tool-calling turn (20.9 on prose); 17.0 GB of device memory for the model, 1.9
-GB more for the drafter. Drafted and undrafted greedy ids are identical. Two
-parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
-25) and are reported with their numbers; prefill is slow (about 108 tokens/s at
-512 tokens). Details: [docs/QUALITY.md](docs/QUALITY.md),
-[docs/STATUS.md](docs/STATUS.md).
+**Status of 0.3.1: measured on the device (gfx1151, Gufo 0.41.0).**
+
+- **UD-Q6_K_XL:** passes every parity gate written for it against llama.cpp
+  (section "UD-Q6_K_XL" below). Decode is 8.1 tokens/s undrafted and up to
+  20.4 tokens/s with the drafter on a tool-calling turn. The model takes
+  27.2 GB of device memory.
+- **UD-Q4_K_XL (0.3.0):** decode is 12.3 tokens/s undrafted and up to
+  24.6 tokens/s served with the drafter on a tool-calling turn (20.9 on prose).
+  The model takes 17.0 GB of device memory, and the drafter 1.9 GB more. Two
+  of its 0.3.0 parity gates fail as written (Q-T3 5 of 8, Q-T5 from layer 25)
+  and are reported with their numbers.
+- **Both files:** drafted and undrafted greedy ids are identical. Prefill is
+  slow (about 100 to 108 tokens/s at 512 tokens).
+
+Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
-- **0.3.0** (this tree): provider `muse_glimmer_gguf` (capability
+- **0.3.1** (this tree): model id `muse-glimmer-30b-ud-q6-k-xl` (UD-Q6_K_XL)
+  in the same provider, with the same drafter, projector and tokenizer as the
+  Q4 model. The one-row Q8_0 product now uses the sixteen-row kernel's
+  accumulation order, so its bits match the drafted rows.
+- **0.3.0**: provider `muse_glimmer_gguf` (capability
   `text_generation`, model id `muse-glimmer-30b-ud-q4-k-xl`). Four components:
   the main GGUF, the DFlash drafter (`--muse-dflash`), the vision projector
   (`--muse-mmproj`) and the tokenizer (`--muse-tokenizer`). The engine runs the
@@ -31,6 +43,69 @@ parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
   `--muse-lens`).
 - **0.1.0**: Muse-Glimmer-30B BF16 text generation with image input on the GPU
   (`muse_glimmer`, model id `muse-glimmer-30b`).
+
+## UD-Q6_K_XL
+
+A second file of the same unsloth release is served by the same provider
+(`muse_glimmer_gguf`, key `gguf:muse-glimmer`): `muse-glimmer-30b-ud-q6-k-xl`
+(UD-Q6_K_XL, 26.27 GB), at the same revision as the Q4 file (`faa5b025c584`).
+
+- **Components.** The model id has the same four components as the Q4 one: its
+  own main GGUF; the same `dflash-kquant.gguf` and `mmproj-kquant.gguf`; the
+  tokenizer.
+- **Model id.** The id a loaded file is served under follows from its tensor
+  types, not from a fixed choice.
+- **Tensor types.** The file holds only types the engine already runs
+  ([docs/artifacts/gguf-types-q6.md](docs/artifacts/gguf-types-q6.md)): F32
+  313, Q8_0 314, Q6_K 104.
+
+**Status: measured on the device; every gate written for it passes** (gates
+written before the run, [docs/QUALITY.md](docs/QUALITY.md)):
+
+- **Kernels (K2):** pass, with the same bits from the one-row, sixteen-row and
+  grouped launches.
+- **Against llama.cpp b11719 on the same file:**
+  - teacher-forced top-1: 98.17%, and 401 of 401 where llama.cpp's margin is
+    at least 1.0;
+  - greedy ids: 8 of 8 prompts identical over 32 tokens.
+- **Drafting:** drafted and undrafted ids are identical on 8 of 8 prompts at
+  draft maxima 4 and 15.
+
+| File | Device memory at context 8192: claim / measured | Load | `need_GiB` of a kit job |
+| --- | ---: | ---: | ---: |
+| UD-Q4_K_XL | 16.34 GB / 16.96 GB | 3.1 s | 22 |
+| UD-Q6_K_XL | 26.73 GB / 27.18 GB | 5.0 to 5.4 s | 32 |
+
+The drafter adds 1.87 GB and the image tower 3.84 GB on the first image. The
+claim line printed at load is computed from the file in use: its weights are
+the sum of that file's tensors.
+
+The ladder (Q4 from the clean 0.3.0 speed job, whose Q4 arithmetic is unchanged in 0.3.1; Q6 from
+`muse-q2-ladder-20261213T110234Z`). The llama.cpp column is the article's decode figure at depth 0, not our
+measurement. Drafted rows are 256-token runs at draft maxima 0 to 15; every drafted run's ids equal the undrafted
+ones.
+
+| Quant | File size (GB) | llama.cpp decode (tok/s, article) | Load (s) | Decode, no drafter, GEMV (tok/s) | Prefill 512 (tok/s) | Peak GTT (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 15.88 | 11.65 | 3.1 | 12.28 | 107.6 | 18.7 |
+| UD-Q6_K_XL | 26.27 | 7.30 | 5.4 | 8.11 | 100.4 | 28.9 |
+
+Drafted decode, prose (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 11.38 | 14.93 (1.82) | 15.55 (1.95) | 16.21 (2.22) | 18.12 (2.91) |
+| UD-Q6_K_XL | 7.77 | 12.77 (1.89) | 14.09 (2.22) | 14.92 (2.53) | 16.99 (3.31) |
+
+Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 9.37 | 13.52 (2.22) | 14.68 (2.53) | 17.95 (3.81) | 24.36 (6.97) |
+| UD-Q6_K_XL | 6.71 | 11.45 (2.17) | 12.43 (2.48) | 15.22 (3.70) | 20.37 (6.47) |
+
+Served with the drafter at 4 (`gufo serve llm`, `muse-q2-serve-20261213T112122Z`): 13.2 tokens/s end to end on a
+64-token answer (7.5 with the drafter off). Greedy texts are equal with and without the drafter.
 
 ## Results
 
@@ -206,8 +281,8 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   quantized model is on by default (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`): its
   answer on the test image matches llama.cpp's 16 tokens as text, and the
   K-quant projector's features are 0.138 from the official BF16 tower.
-  UD-Q5_K_XL and UD-Q6_K_XL files open and decode correctly on the CPU, but this
-  release names no model id for them.
+  UD-Q6_K_XL (0.3.1): every gate written for it passes; drafted speeds are
+  lower than Q4's (section "UD-Q6_K_XL").
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
 - **Slow dense decode (BF16).** All 30 billion parameters are read for every
   token: 3.4 to 3.5 tokens/s measured.

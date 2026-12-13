@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api_version": ">= 0.3.76",
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
@@ -44,7 +44,8 @@
         "gguf:muse-glimmer"
       ],
       "model_ids": [
-        "muse-glimmer-30b-ud-q4-k-xl"
+        "muse-glimmer-30b-ud-q4-k-xl",
+        "muse-glimmer-30b-ud-q6-k-xl"
       ],
       "speculative": [
         "dflash2"
@@ -143,7 +144,7 @@
       "id": "muse-glimmer-30b-ud-q4-k-xl",
       "provider": "muse_glimmer_gguf",
       "license": "apache-2.0",
-      "description": "Meta Muse-Glimmer-30B, unsloth UD-Q4_K_XL GGUF (Q4_K and Q5_K blocks), with the DFlash drafter head (dflash-kquant) and the K-quant vision projector. The projector is installed for the vision package; this release serves text",
+      "description": "Meta Muse-Glimmer-30B, unsloth UD-Q4_K_XL GGUF (Q4_K and Q5_K blocks), with the DFlash drafter head (dflash-kquant) and the K-quant vision projector (mmproj-kquant): text and image input, drafted decoding",
       "components": [
         {
           "role": "weights",
@@ -155,6 +156,64 @@
           },
           "include": [
             "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
+          ]
+        },
+        {
+          "role": "dflash",
+          "option": "--muse-dflash",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "dflash-kquant.gguf"
+          ]
+        },
+        {
+          "role": "mmproj",
+          "option": "--muse-mmproj",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "mmproj-kquant.gguf"
+          ]
+        },
+        {
+          "role": "tokenizer",
+          "option": "--muse-tokenizer",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-30B",
+            "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+          },
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "muse-glimmer-30b-ud-q6-k-xl",
+      "provider": "muse_glimmer_gguf",
+      "license": "apache-2.0",
+      "description": "Meta Muse-Glimmer-30B, unsloth UD-Q6_K_XL GGUF (Q6_K and Q8_0 blocks), with the same DFlash drafter head (dflash-kquant) and K-quant vision projector (mmproj-kquant) as the Q4 model: text and image input, drafted decoding",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
+            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
+          },
+          "include": [
+            "Muse-Glimmer-30B-UD-Q6_K_XL.gguf"
           ]
         },
         {
@@ -252,7 +311,7 @@
       "providers": [
         "muse_glimmer_gguf"
       ],
-      "help": "Vision projector of the quantized Muse-Glimmer-30B: a GGUF file (default: the mmproj component of the model id, or the projector GGUF beside the model). Image input is not enabled in this release"
+      "help": "Vision projector of the quantized Muse-Glimmer-30B: a GGUF file (default: the mmproj component of the model id, or the projector GGUF beside the model). Without it the model serves text only"
     },
     {
       "name": "--muse-tokenizer",
@@ -702,7 +761,7 @@
   },
   "docs": {
     "title": "Muse-Glimmer-30B",
-    "inputs": "Original BF16 safetensors; text generation on the GPU",
+    "inputs": "Original BF16 safetensors, or the unsloth UD-Q4_K_XL and UD-Q6_K_XL GGUF files; text and image input, generation on the GPU",
     "guide": "docs/STATUS.md"
   }
 }

@@ -1,0 +1,43 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-ladder.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-ladder.build/DartConfiguration.tcl
+Test project <work>/muse-q2-ladder.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 247
+    Start 247: muse_glimmer.gpu.q4_kernels
+
+247: Test command: <work>/muse-q2-ladder.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_kernels_test
+247: Working Directory: <work>/muse-q2-ladder.build/extensions/build/muse_glimmer/build
+247: Test timeout computed to be: 1500
+247: file: Muse-Glimmer-30B-UD-Q4_K_XL.gguf (F32 313, Q4_K 410, Q5_K 8)
+247: classes: 8 (type, shape) matrix classes plus output.weight and token_embd
+247: blk.0.ffn_down.weight                      6656 x 19968 Q4_K: K2 2.674e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_output.weight                   6656 x  4096 Q4_K: K2 2.469e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.ffn_gate.weight                     19968 x  6656 Q4_K: K2 2.712e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_k.weight                         256 x  6656 Q4_K: K2 2.625e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_q.weight                        4096 x  6656 Q4_K: K2 2.642e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.45.attn_output.weight                  6656 x  4096 Q5_K: K2 2.517e-07, row independent yes, grouped bits same, GEMV bits same
+247: output.weight rows 1000..1063                64 x  6656 Q5_K: K2 2.949e-07, row independent yes, grouped bits same, GEMV bits same
+247: token_embd rows 1000..1063: dequantization K2 0.000e+00 (bits equal), embedding norm 4.739e-08
+247: muse_glimmer.gpu.q4_kernels: K2 pass (8 classes)
+1/1 Test #247: muse_glimmer.gpu.q4_kernels ......   Passed    4.09 sec
+
+The following tests passed:
+	muse_glimmer.gpu.q4_kernels
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =   4.09 sec*proc (1 test)
+gpu             =   4.09 sec*proc (1 test)
+kernels         =   4.09 sec*proc (1 test)
+muse_glimmer    =   4.09 sec*proc (1 test)
+q4              =   4.09 sec*proc (1 test)
+real            =   4.09 sec*proc (1 test)
+
+Total Test time (real) =   4.10 sec
+ctest rc=0
