@@ -245,6 +245,21 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_mmproj_map_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_vision_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "gufo_muse_glimmer_jlens_hip": {
       "requires": [
         "hip",
@@ -339,6 +354,14 @@
       "ctest": "muse_glimmer\\.gpu\\.vision"
     },
     {
+      "target": "muse_glimmer_mmproj_map_test",
+      "ctest": "muse_glimmer\\.mmproj_map"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_vision_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_vision"
+    },
+    {
       "target": "muse_glimmer_lens_file_test",
       "ctest": "muse_glimmer\\.lens_file"
     },
@@ -366,7 +389,8 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "third_party/hymemory-granite-LICENSE-Apache-2.0",
-    "third_party/pytorch-LICENSE"
+    "third_party/pytorch-LICENSE",
+    "third_party/gufo-LICENSE-MIT"
   ],
   "production_paths": {
     "include": [

@@ -23,7 +23,7 @@
 #include "../image_hook.hpp"
 #include "geometry.hpp"
 #include "image.hpp"
-#include "image_prompt.hpp"
+#include "tower_hook.hpp"
 #include "vision.hpp"
 #include "weights.hpp"
 
@@ -45,67 +45,20 @@ v::ImageProcessorConfig ReadProcessorConfig(const ModelFiles& files) {
 class VisionImageHook final : public ImageHook {
 public:
   explicit VisionImageHook(const ModelFiles& files)
-      : files_(files),
-        processor_(ReadProcessorConfig(files)),
-        geometry_(v::GeometryFromConfig(files.config())) {
-    v::ValidateGeometry(geometry_);
-    if (processor_.patch != geometry_.patch ||
-        processor_.merge != geometry_.merge ||
-        processor_.temporal_patch != geometry_.temporal_patch)
-      throw std::runtime_error(
-          "Muse-Glimmer: processor_config.json and config.json disagree on the "
-          "patch geometry");
-  }
+      : inner_(ReadProcessorConfig(files), v::GeometryFromConfig(files.config()),
+               [&files] {
+                 return std::make_unique<v::DeviceVisionEncoder>(
+                     v::RecordsFromModel(files),
+                     v::GeometryFromConfig(files.config()));
+               }) {}
 
   Prompt Prepare(const gufo::ext::ChatRequest& request,
                  std::span<const std::int32_t> rendered) const override {
-    // Images in the order the template renders them: messages in order, each
-    // message's images in order (the tokenizer requires ascending offsets).
-    std::vector<v::PreparedImage> images;
-    for (const auto& message : request.messages)
-      for (const auto& part : message.images) {
-        if (!part.bytes || part.bytes->empty())
-          throw std::invalid_argument(
-              "Muse-Glimmer: an image part has no bytes");
-        images.push_back(v::PrepareEncodedImage(*part.bytes, processor_));
-      }
-    std::vector<std::size_t> tokens;
-    tokens.reserve(images.size());
-    for (const auto& image : images)
-      tokens.push_back(image.image_tokens(processor_.merge));
-    auto expanded = v::ExpandImagePlaceholders(rendered, tokens);
-
-    Prompt prompt;
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!encoder_)
-      encoder_ = std::make_unique<v::DeviceVisionEncoder>(
-          v::RecordsFromModel(files_), geometry_);
-    for (std::size_t i = 0; i < images.size(); ++i) {
-      const auto features = encoder_->Encode(images[i]);
-      const auto& span = expanded.images[i];
-      if (features.tokens != span.count ||
-          features.width != geometry_.text_hidden ||
-          features.rows.size() != features.tokens * features.width)
-        throw std::runtime_error(
-            "Muse-Glimmer: image features do not match the prompt");
-      for (std::size_t t = 0; t < span.count; ++t) {
-        const auto* row = features.rows.data() + t * features.width;
-        prompt.rows.push_back(PromptRow{
-            span.first + t, std::vector<float>(row, row + features.width)});
-      }
-    }
-    prompt.ids = std::move(expanded.ids);
-    return prompt;
+    return inner_.Prepare(request, rendered);
   }
 
 private:
-  const ModelFiles& files_;
-  v::ImageProcessorConfig processor_;
-  v::VisionGeometry geometry_;
-  // The tower (about 3.8 GB BF16) is uploaded on the first image request, so
-  // text-only use never holds it. One image at a time.
-  mutable std::mutex mutex_;
-  mutable std::unique_ptr<v::DeviceVisionEncoder> encoder_;
+  v::TowerImageHook inner_;
 };
 
 }  // namespace

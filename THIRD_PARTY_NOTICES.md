@@ -19,6 +19,7 @@ Combined declared licence expression: `MIT AND Apache-2.0 AND BSD-3-Clause`.
 | Rust crates of `tokenizer-rs` | `tokenizers` 0.23.1 (Apache-2.0), `minijinja` and `minijinja-contrib` 2.12.0 (Apache-2.0), `serde_json` 1.0.145 (MIT OR Apache-2.0) and their locked dependency tree in `Cargo.lock` | permissive (per crate; see each crate's own licence in the crates.io source) | locked in `src/muse_glimmer/tokenizer-rs/Cargo.lock` | fetched at build time with `cargo fetch --locked`; not vendored |
 | PyTorch | RMS normalisation reduction order; numerical behaviour matched, not code: CPU torch rounding points (BF16 casts, `rsqrt`/`pow(-0.5)` as `1/sqrt`, softmax `exp(x - max) * (1 / sum)`), checked against `tests/fixtures/engine_tables.safetensors`; the uint8 antialiased Lanczos resize of `aten/src/ATen/native/cpu/UpSampleKernel.cpp` v2.14.1, reimplemented from its behaviour in `src/muse_glimmer/vision/image.cpp` (no code copied) | BSD-3-Clause | 2.14.1 | [pytorch/pytorch](https://github.com/pytorch/pytorch) |
 | granite-gufo-extension | Origin of the loader and runner scaffolding via hy-memory; the torchvision-path two-pass uint8 resize with int16 coefficients (`src/muse_glimmer/vision/image.cpp`, bicubic there, Lanczos-3 here) and the image prompt context (`vision/session_hook.cpp`) at `bbb2157d` | Apache-2.0 upstream; same author | via hy-memory | [mecattaf/granite-gufo-extension](https://github.com/mecattaf/granite-gufo-extension) |
+| Gufo v0.41.0 | `src/muse_glimmer/vision/kquant_dequant.{hpp,cpp}`: Q4_K and Q6_K CPU dequantization (`Fp16ToFloat`, `GetQ4ScaleMin`, `Q4Value`, `Q6Value`) and the block layouts, adapted from `src/runtime/quant/ggml_dequant.{cpp,hpp}`; own namespace, two formats, no Gufo-internal includes. A private copy until the release's `third_party/gufo-qwen-kernels` copy replaces it | MIT (Copyright (c) 2026 gufo contributors) | `06aea4c` (v0.41.0) | [gufo-org/gufo](https://github.com/gufo-org/gufo) |
 | qwen38-jlens-gufo-extension | The torch zip and restricted pickle reader of the lens file (`src/muse_glimmer/lens/pt_reader.*`, `half.hpp`); namespace and one accessor changed | Apache-2.0 (same author; relicensed MIT here with this header, the file headers keep "Apache-2.0") | `19012d1` (branch `jlens-core`) | [mecattaf/qwen38-jlens-gufo-extension](https://github.com/mecattaf/qwen38-jlens-gufo-extension) |
 
 Donor file headers were checked on 2026-12-13. The adapted P1 files carry the
@@ -32,6 +33,7 @@ extension keeps the Apache-2.0 term because the headers say so).
 | [LICENSE](LICENSE) | this extension (MIT) |
 | [third_party/hymemory-granite-LICENSE-Apache-2.0](third_party/hymemory-granite-LICENSE-Apache-2.0) | hy-memory and granite donor files (Apache-2.0) |
 | [third_party/pytorch-LICENSE](third_party/pytorch-LICENSE) | PyTorch (BSD-3-Clause) |
+| [third_party/gufo-LICENSE-MIT](third_party/gufo-LICENSE-MIT) | Gufo v0.41.0 (MIT) |
 
 The Transformers `muse_glimmer` implementation (Apache-2.0) is the numerical
 specification; no code is copied from it.
