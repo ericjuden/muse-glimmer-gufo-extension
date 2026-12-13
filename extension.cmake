@@ -1,0 +1,359 @@
+# muse_glimmer: Muse-Glimmer-30B text generation on the GPU (HIP, gfx1151).
+# No CPU provider exists in this extension; CPU code is test-only.
+
+# ---- P1: scaffold ----------------------------------------------------------
+gufo_extension_target(
+  NAME gufo_muse_glimmer
+  SOURCES src/muse_glimmer/provider.cpp
+  LINK_LIBRARIES gufo_ext_runtime
+)
+
+gufo_extension_target(
+  NAME gufo_muse_glimmer_hip
+  SOURCES
+    src/muse_glimmer/provider.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+    # P4/P5 sources are added in their own blocks below.
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas roc::hipblaslt
+)
+# The Gufo SDK's HIP build finds these ROCm CMake packages (find_package
+# hip/hipblas/hipblaslt); the manifest's packages field names only pkg-config
+# modules, so the imported targets are checked here at configure. A missing one
+# would otherwise fail only at generate time, with a generic CMake error.
+if(TARGET gufo_muse_glimmer_hip)
+  foreach(_muse_glimmer_rocm IN ITEMS hip::host roc::hipblas roc::hipblaslt)
+    if(NOT TARGET ${_muse_glimmer_rocm})
+      message(FATAL_ERROR "muse_glimmer: gufo_muse_glimmer_hip links ${_muse_glimmer_rocm}, "
+        "which this Gufo SDK did not provide. Install ROCm HIP, hipBLAS and "
+        "hipBLASLt and use a Gufo SDK whose HIP build found them.")
+    endif()
+  endforeach()
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_PROVIDER_RUNTIME=1)
+  target_include_directories(gufo_muse_glimmer_hip PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_target_properties(gufo_muse_glimmer_hip PROPERTIES HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_config_test
+  SOURCES tests/config_test.cpp src/muse_glimmer/config.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_config_test)
+  target_include_directories(muse_glimmer_config_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.config COMMAND muse_glimmer_config_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/config.json"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/generation_config.json")
+  set_tests_properties(muse_glimmer.config PROPERTIES LABELS "muse_glimmer;cpu;metadata")
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_weight_map_test
+  SOURCES
+    tests/weight_map_test.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_weight_map_test)
+  target_include_directories(muse_glimmer_weight_map_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.weight_map COMMAND muse_glimmer_weight_map_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.weight_map PROPERTIES
+    LABELS "muse_glimmer;cpu;metadata")
+  # The same binary checks the real shard headers when the model directory is
+  # given (tests read GUFO_MUSE_GLIMMER_MODEL); without it, exit 77 = skipped.
+  add_test(NAME muse_glimmer.weight_map_real COMMAND muse_glimmer_weight_map_test --real)
+  set_tests_properties(muse_glimmer.weight_map_real PROPERTIES
+    LABELS "muse_glimmer;cpu;metadata;real" SKIP_RETURN_CODE 77)
+endif()
+# ---- end P1 ----------------------------------------------------------------
+
+# ---- P2: reference tooling and tokenizer -----------------------------------
+# The tokenizer bridge (HF tokenizers + MiniJinja, Rust, locked crates, built
+# offline by cargo --frozen) is a static library, muse_glimmer_hf_tokenizer.
+# The provider links it with src/muse_glimmer/tokenizer.cpp (integration, P8).
+gufo_extension_target(
+  NAME muse_glimmer_tokenizer_test
+  SOURCES tests/tokenizer_test.cpp src/muse_glimmer/tokenizer.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_tokenizer_test OR TARGET gufo_muse_glimmer_hip)
+  add_subdirectory("${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer-rs"
+                   "${CMAKE_CURRENT_BINARY_DIR}/tokenizer-rs")
+endif()
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer.cpp")
+  target_link_libraries(gufo_muse_glimmer_hip PRIVATE muse_glimmer_hf_tokenizer)
+endif()
+if(TARGET muse_glimmer_tokenizer_test)
+  target_include_directories(muse_glimmer_tokenizer_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_link_libraries(muse_glimmer_tokenizer_test PRIVATE muse_glimmer_hf_tokenizer)
+  # Both tests read the model's small tokenizer files from
+  # GUFO_MUSE_GLIMMER_TOKENIZER or GUFO_MUSE_GLIMMER_MODEL; unset is exit 77.
+  add_test(NAME muse_glimmer.tokenizer COMMAND muse_glimmer_tokenizer_test tokenizer
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tokenizer_goldens.json")
+  set_tests_properties(muse_glimmer.tokenizer PROPERTIES
+    LABELS "muse_glimmer;cpu;tokenizer" SKIP_RETURN_CODE 77)
+  add_test(NAME muse_glimmer.chat_template COMMAND muse_glimmer_tokenizer_test chat
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/chat_goldens.json")
+  set_tests_properties(muse_glimmer.chat_template PROPERTIES
+    LABELS "muse_glimmer;cpu;tokenizer" SKIP_RETURN_CODE 77)
+endif()
+# ---- end P2 ----------------------------------------------------------------
+
+# ---- P3: CPU reference graph (test-only targets added by P3) ---------------
+# TEST-ONLY: reference.cpp is never a source of any provider target.
+gufo_extension_target(
+  NAME muse_glimmer_reference_tiny_test
+  SOURCES
+    tests/reference_tiny_test.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_reference_tiny_test)
+  target_include_directories(muse_glimmer_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.reference_tiny COMMAND muse_glimmer_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.reference_tiny PROPERTIES LABELS "muse_glimmer;cpu;reference")
+endif()
+# ---- end P3 ----------------------------------------------------------------
+
+# ---- P4: HIP text engine (sources, probe and GPU tests added by P4) --------
+# The device code is compiled with FP contraction off (no fused multiply-add
+# the CPU torch graph does not have) and correctly rounded FP32 division and
+# square root, so the norms and the elementwise BF16 steps round as the
+# reference does (docs/HARDWARE.md, "Numerics").
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/hip/upload_plan.cpp")
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES
+      src/muse_glimmer/hip/native_ops.hip
+      src/muse_glimmer/hip/device_model.hip
+      src/muse_glimmer/hip/engine_hip.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+  # The runner's engine factory (P5) calls CreateHipEngine (hip/hip_engine.hpp)
+  # when this is defined.
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_HAVE_HIP_ENGINE=1)
+endif()
+
+# CPU: upload plan, memory table, key ranges, chunking, cache arithmetic and
+# the BF16 rounding points against CPU torch tables. No HIP header, no device.
+gufo_extension_target(
+  NAME muse_glimmer_engine_cpu_test
+  SOURCES
+    tests/engine_cpu_test.cpp
+    src/muse_glimmer/hip/upload_plan.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_engine_cpu_test)
+  target_include_directories(muse_glimmer_engine_cpu_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.engine_plan COMMAND muse_glimmer_engine_cpu_test
+    plan "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.engine_plan PROPERTIES
+    LABELS "muse_glimmer;cpu;engine-plan")
+  add_test(NAME muse_glimmer.engine_numerics COMMAND muse_glimmer_engine_cpu_test
+    numerics "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.engine_numerics PROPERTIES
+    LABELS "muse_glimmer;cpu;numerics")
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_gpu_tiny_test
+  SOURCES tests/gpu_tiny_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_tiny_test)
+  target_include_directories(muse_glimmer_gpu_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.gpu.tiny COMMAND muse_glimmer_gpu_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.gpu.tiny PROPERTIES
+    LABELS "muse_glimmer;gpu;engine;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_parity_test
+  SOURCES tests/gpu_parity_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_parity_test)
+  target_include_directories(muse_glimmer_gpu_parity_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_MODEL and GUFO_MUSE_GLIMMER_REFERENCE; exit 77
+  # (skipped) when either is unset.
+  add_test(NAME muse_glimmer.gpu.parity COMMAND muse_glimmer_gpu_parity_test)
+  set_tests_properties(muse_glimmer.gpu.parity PROPERTIES
+    LABELS "muse_glimmer;gpu;parity;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_probe
+  SOURCES tools/muse_glimmer_probe.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_probe)
+  target_include_directories(muse_glimmer_probe PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+endif()
+# ---- end P4 ----------------------------------------------------------------
+
+# ---- P5: provider, runner and session (added by P5) ------------------------
+# The shipped target gains the runner, session, generation, the engine factory
+# (fails clearly without the HIP engine; there is no CPU engine), the image
+# hook seam. image_hook_none.cpp is the text-only image hook; P6's block swaps
+# it for the vision hook when MUSE_GLIMMER_IMAGE_INPUT is ON. The tokenizer is
+# linked in P2's block and MUSE_GLIMMER_HAVE_HIP_ENGINE is defined in P4's.
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/runner.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/engine_factory.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/image_hook_none.cpp"
+  )
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_session_test
+  SOURCES
+    tests/session_test.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    src/muse_glimmer/config.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_session_test)
+  target_include_directories(muse_glimmer_session_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.session COMMAND muse_glimmer_session_test)
+  set_tests_properties(muse_glimmer.session PROPERTIES LABELS "muse_glimmer;cpu;session")
+endif()
+# ---- end P5 ----------------------------------------------------------------
+
+# ---- P6: vision (added by P6) ----------------------------------------------
+# Image input for the HIP provider: CPU preprocessing (vision/image.cpp), the
+# BF16 vision tower on the device (vision/vision.hip) and the session hook
+# (vision/session_hook.cpp, P5's ImageHook seam). Switch it off with
+# -DMUSE_GLIMMER_IMAGE_INPUT=OFF (or by changing the default below for an SDK
+# install): the provider then links none of these sources, reports
+# supports_vision = false and refuses image parts; text is unchanged
+# (docs/RECIPES.md, "Text-only build"). The vision tests below are built either
+# way: every target extension.json declares must be defined.
+option(MUSE_GLIMMER_IMAGE_INPUT "Muse-Glimmer image input (vision tower on the GPU)" ON)
+set(_muse_glimmer_root "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer")
+set(_muse_glimmer_vision_cpu
+  "${_muse_glimmer_root}/vision/geometry.cpp"
+  "${_muse_glimmer_root}/vision/plan.cpp"
+  "${_muse_glimmer_root}/vision/image.cpp"
+  "${_muse_glimmer_root}/vision/image_prompt.cpp"
+  "${_muse_glimmer_root}/vision/weights.cpp")
+set(_muse_glimmer_vision_device
+  "${_muse_glimmer_root}/vision/vision_ops.hip"
+  "${_muse_glimmer_root}/vision/vision.hip")
+set(_muse_glimmer_model_cpu
+  "${_muse_glimmer_root}/config.cpp"
+  "${_muse_glimmer_root}/safetensors.cpp"
+  "${_muse_glimmer_root}/model_files.cpp")
+
+if(TARGET gufo_muse_glimmer_hip AND MUSE_GLIMMER_IMAGE_INPUT)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    ${_muse_glimmer_vision_cpu} ${_muse_glimmer_vision_device})
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_IMAGE_INPUT=1)
+  # With P5's seam present (after integration) the vision hook replaces P5's
+  # link stand-in image_hook_none.cpp; before it, nothing calls the hook.
+  if(EXISTS "${_muse_glimmer_root}/image_hook.hpp")
+    get_target_property(_muse_glimmer_hip_sources gufo_muse_glimmer_hip SOURCES)
+    list(REMOVE_ITEM _muse_glimmer_hip_sources "${_muse_glimmer_root}/image_hook_none.cpp")
+    set_property(TARGET gufo_muse_glimmer_hip PROPERTY SOURCES ${_muse_glimmer_hip_sources})
+    target_sources(gufo_muse_glimmer_hip PRIVATE "${_muse_glimmer_root}/vision/session_hook.cpp")
+  endif()
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_image_test
+  SOURCES
+    tests/vision/image_test.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_image_test)
+  target_include_directories(muse_glimmer_image_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.image COMMAND muse_glimmer_image_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.image PROPERTIES LABELS "muse_glimmer;cpu;vision")
+endif()
+
+# Test-only FP32 CPU reference of the tower (tests/vision/vision_reference.cpp):
+# never part of a shipped target.
+gufo_extension_target(
+  NAME muse_glimmer_vision_reference_tiny_test
+  SOURCES
+    tests/vision/vision_reference_tiny_test.cpp
+    tests/vision/vision_reference.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_vision_reference_tiny_test)
+  target_include_directories(muse_glimmer_vision_reference_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.vision_reference_tiny COMMAND muse_glimmer_vision_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.vision_reference_tiny PROPERTIES
+    LABELS "muse_glimmer;cpu;vision")
+endif()
+
+# Device tower tests (docs/RECIPES.md, "Vision tests"). V3 needs the text engine,
+# which comes from the provider target (engine factory, HIP engine). The option
+# is ON after integration; turn it off only to build the tower tests alone.
+option(MUSE_GLIMMER_GPU_VISION_ENGINE "Link the text engine into muse_glimmer.gpu.vision_v3" ON)
+gufo_extension_target(
+  NAME muse_glimmer_gpu_vision_test
+  SOURCES
+    tests/vision/gpu_vision_test.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_vision_device}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET muse_glimmer_gpu_vision_test)
+  target_include_directories(muse_glimmer_gpu_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_target_properties(muse_glimmer_gpu_vision_test PROPERTIES
+    HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
+  if(MUSE_GLIMMER_GPU_VISION_ENGINE AND TARGET gufo_muse_glimmer_hip)
+    target_compile_definitions(muse_glimmer_gpu_vision_test PRIVATE MUSE_GLIMMER_GPU_VISION_ENGINE=1)
+    target_link_libraries(muse_glimmer_gpu_vision_test PRIVATE gufo_muse_glimmer_hip)
+  endif()
+  add_test(NAME muse_glimmer.gpu.vision_tiny COMMAND muse_glimmer_gpu_vision_test tiny
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  add_test(NAME muse_glimmer.gpu.vision COMMAND muse_glimmer_gpu_vision_test v2)
+  add_test(NAME muse_glimmer.gpu.vision_v3 COMMAND muse_glimmer_gpu_vision_test v3)
+  set_tests_properties(muse_glimmer.gpu.vision_tiny muse_glimmer.gpu.vision
+    muse_glimmer.gpu.vision_v3 PROPERTIES
+    LABELS "muse_glimmer;gpu;vision;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end P6 ----------------------------------------------------------------
+
+# ---- P7: Jacobian lens, branch `lens` only (added by P7) -------------------
+# ---- end P7 ----------------------------------------------------------------
+
+install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
+  "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
+  "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"
+  DESTINATION share/licenses/gufo/extensions/muse_glimmer)

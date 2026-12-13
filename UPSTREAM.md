@@ -1,0 +1,89 @@
+# Source provenance
+
+Gufo 0.41.0 (API 0.3.76, commit `06aea4c2a05a199eb053e10a14ec6ee4b858673f`)
+supplies the public extension API. This extension includes Gufo only through
+`<gufo/ext/...>` headers and declares `api_version >= 0.3.76`.
+
+Adapted files, all by the same author:
+
+- `src/muse_glimmer/model_files.*`, `safetensors.*`, `tensor.hpp`: adapted and
+  modified from `mecattaf/hy-memory-gufo-extension` at
+  `8f420caeadf1fde50fc90b9438e0e11a84f7713b` (v0.1.2, Apache-2.0), itself from
+  `mecattaf/granite-gufo-extension`. Changes: Muse-Glimmer tensor roles and
+  shapes for all 1,436 tensors, header-only reads (shards are never mapped
+  whole), index/shard cross-checks.
+- `src/muse_glimmer/runner.*`, `session.*`, `generation.*`, `provider.cpp`,
+  `tokenizer.hpp`, `tools/serving_check.py`, `tests/session_test.cpp`:
+  structure adapted and modified from `mecattaf/hy-memory-gufo-extension` at
+  `8f420caeadf1fde50fc90b9438e0e11a84f7713b` (`runner.*`, `session.*`,
+  `provider.cpp`, `tokenizer.hpp`, `tools/serving_check.py`, Apache-2.0); the
+  image prompt context follows `mecattaf/granite-gufo-extension` at
+  `bbb2157d` (`runner.cpp`, Apache-2.0). Changes: the device calls go through
+  `muse_glimmer::Engine`; prefix reuse by truncation replaces restored cache
+  rows; the host's sampler and the model's own sampling defaults; the serving
+  check no longer needs the Gufo bench harness.
+- `tools/dev/check.sh`, `.clang-format`: from
+  `mecattaf/unlimited-svg-gufo-extension` at `8770ca92` (MIT).
+- `tools/dev/intree.sh`: the in-tree build helper of the Gufo extension
+  conformance run (it follows Gufo's `checked` derivation), with the Cargo
+  home taken from the environment; `tools/dev/{build,cpu-tests,sdk-install}.sh`
+  and the kit payloads are own work.
+- `src/muse_glimmer/tokenizer.{hpp,cpp}`, `tokenizer_bridge.h`,
+  `tokenizer-rs/`: adapted from `mecattaf/hy-memory-gufo-extension` at
+  `8f420cae` (Apache-2.0, same author): HF tokenizers and MiniJinja behind a C
+  ABI. Changes: Muse stop ids, the chat context (image placeholders, reasoning
+  strength, current date), one MiniJinja syntax shim for `namespace(...)`.
+- `src/muse_glimmer/hip/native_ops.*`, `launch_geometry.hpp`: adapted and
+  modified from `mecattaf/hy-memory-gufo-extension` at `8f420cae`
+  (`src/hymemory/native_ops.*`, `launch_geometry.hpp`). Kept: device buffer,
+  BF16 elementwise kernels, hipBLASLt Linear and eager attention plans (the
+  one-query repeated-value PV of hymemory 0.1.1). Changed: RMS norms (FP32,
+  one rounding, centered `1 + w`, plain `w`, weightless), RoPE from host
+  tables, masks by absolute key range and sliding window, FP32 softmax in
+  CPU torch's order, bounded plan caches. Added: sigmoid gate, softcap,
+  FP32 row softmax. Removed: MoE, layer norm, GELU.
+- `src/muse_glimmer/hip/device_model.*`: the per-layer weight owner and the
+  drain-before-unwind rule follow hymemory `text_internal.hpp` / `text.hip`;
+  loading uses Gufo's `WeightUpload` (docs/HEADERS.md) with no mapping, as
+  `mecattaf/unlimited-svg-gufo-extension` `docs/QUALITY.md` section 6 requires.
+- `src/muse_glimmer/hip/engine_hip.*`: the decoder call sequence is adapted
+  from hymemory `text.hip` and unlimited_svg `text.hip` (dense path); the tap
+  sink follows the design of `mecattaf/gemmascope-gufo-extension` at
+  `c4443ed` (`src/hip/executor.hpp`), written here.
+- `src/muse_glimmer/hip/numerics.hpp`, `kv_layout.hpp`, `upload_plan.*`, the
+  probe and the P4 tests: own work.
+
+- `src/muse_glimmer/vision/vision.{hip,hpp}`, `vision_ops.{hip,hpp}`: structure
+  from `mecattaf/unlimited-svg-gufo-extension` at `8770ca92`
+  (`src/unlimited_svg/vision.{hip,hpp}`, `vision_ops.{hip,hpp}`, MIT); the code
+  is new. Changes: Muse-Glimmer's
+  tower (learned position table resampled bilinearly, 448-pixel window
+  attention with full layers every fourth and last, axial 2-D RoPE, 2 x 2
+  merge, two-layer GELU adapter, projection and weightless RMS norm), its own
+  kernels on hipBLAS instead of the text engine's ops, bounded `pread`
+  upload.
+- `src/muse_glimmer/vision/image.{hpp,cpp}`: the two-pass uint8 resize with
+  int16 coefficients follows the torchvision path of
+  `mecattaf/granite-gufo-extension` at `bbb2157d` (`src/granite/image.cpp`,
+  Apache-2.0, same author; MIT here) and decodes through Gufo's public
+  `<gufo/ext/image.hpp>` as granite does. Changes: Lanczos-3 instead of
+  bicubic, the processor's size rule, normalisation and patch layout. No
+  Pillow code is used.
+- `src/muse_glimmer/vision/session_hook.cpp`: the image prompt context
+  (placeholder ids plus FP32 rows) follows granite `bbb2157d`.
+
+Reference implementation (specification only, no code copied):
+`transformers` 5.17.0, `models/muse_glimmer/modeling_muse_glimmer.py`, and for
+image input `image_processing_muse_glimmer.py`, `processing_muse_glimmer.py`,
+`vision_utils.py`, `modeling_rope_utils.py`; PyTorch 2.14.1
+`aten/src/ATen/native/cpu/UpSampleKernel.cpp` (the uint8 antialiased Lanczos
+resize, reimplemented from its behaviour).
+
+The model files are immutable inputs pinned by revision and hash in
+`models.lock.json`; none are copied into this repository. Test fixtures are
+the pinned `config.json`, `generation_config.json`, `processor_config.json`,
+`model.safetensors.index.json` and the two safetensors headers, plus
+`engine_tables.safetensors` (generated from CPU torch by
+`tools/reference/capture_engine_tables.py`); hashes and sources are in
+`tests/fixtures/PROVENANCE.md`, which also records how the generated tokenizer,
+tiny-model and vision fixtures were made.

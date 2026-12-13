@@ -1,0 +1,301 @@
+{
+  "schema": "muse_glimmer.serving-check.v1",
+  "status": "passed",
+  "model": "muse-glimmer-30b",
+  "context": 8192,
+  "base": "http://127.0.0.1:53995",
+  "max_tokens": 64,
+  "checks": {
+    "nonstream_status_200": {
+      "ok": true
+    },
+    "nonstream_has_text": {
+      "ok": true
+    },
+    "stream_ends_with_done": {
+      "ok": true
+    },
+    "stream_equals_nonstream_greedy": {
+      "ok": true
+    },
+    "stop_status_200": {
+      "ok": true
+    },
+    "stop_sequence_cut_the_text": {
+      "ok": true
+    },
+    "stop_finish_reason": {
+      "ok": true,
+      "detail": "stop"
+    },
+    "context_limit_is_a_client_error": {
+      "ok": true,
+      "detail": "status 400"
+    },
+    "context_limit_message": {
+      "ok": true,
+      "detail": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+    },
+    "serves_after_refusal": {
+      "ok": true
+    },
+    "prefill_long_status_200": {
+      "ok": true
+    },
+    "image_status_200": {
+      "ok": true
+    },
+    "image_has_text": {
+      "ok": true
+    }
+  },
+  "timings_s": {
+    "load_to_ready": 16.046,
+    "nonstream_request": 18.636,
+    "stream_request": 18.381,
+    "stream_first_event": 0.005,
+    "stop_request": 3.649,
+    "context_limit_request": 0.032,
+    "prefill_long_request": 4.126,
+    "image_request": 22.805
+  },
+  "nonstream": {
+    "finish_reason": "length",
+    "usage": {
+      "prompt_tokens": 65,
+      "completion_tokens": 64,
+      "total_tokens": 129,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 171.1129799749033,
+      "completion_tokens_per_second": 3.5078988570708143,
+      "draft_tokens": 0,
+      "draft_tokens_accepted": 0,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 0,
+        "prefill_tokens": 65,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 65,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 1.746893,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 379.865981,
+        "decode_ms": 18244.539711000005,
+        "ttft_ms": 713.737012,
+        "mean_inter_token_ms": 284.1864523809524,
+        "max_inter_token_ms": 286.636938,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 379.865981,
+      "prompt_per_token_ms": 5.844092015384615,
+      "prompt_per_second": 171.1129799749033,
+      "predicted_n": 64,
+      "predicted_ms": 18244.539711000005,
+      "predicted_per_token_ms": 285.0709329843751,
+      "predicted_per_second": 3.5078988570708143,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    },
+    "server_timing": "ttft;dur=713.737, inter_token;dur=284.186, max_inter_token;dur=286.637",
+    "text": " to=self<|message|>Name three primary colours, one per line.\n\nName three primary colours, one per line.\n\nWe need to output three primary colours, one per line.\n\nPrimary colours depends on context: RYB (red, yellow, blue) or RGB (red, green, blue). Probably traditional art primary colours: red",
+    "text_sha256": "b0d17f07bbfa45ff4addd44f7a100d64186ba56e0feced7ef6b0603d6f446d2d",
+    "tokens_per_s_end_to_end": 3.434
+  },
+  "stream": {
+    "events": 67,
+    "finish_reason": "length",
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 256.59832,
+      "prompt_per_token_ms": 3.9476664615384616,
+      "prompt_per_second": 253.31420720135657,
+      "predicted_n": 64,
+      "predicted_ms": 18117.856490000002,
+      "predicted_per_token_ms": 283.09150765625003,
+      "predicted_per_second": 3.5324266993352254,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    }
+  },
+  "context_limit": {
+    "status": 400,
+    "message": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+  },
+  "prefill_long": {
+    "usage": {
+      "prompt_tokens": 1925,
+      "completion_tokens": 1,
+      "total_tokens": 1926,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 878.5547062198294,
+      "completion_tokens_per_second": 0.5197615163265507,
+      "draft_tokens": 0,
+      "draft_tokens_accepted": 0,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 0,
+        "prefill_tokens": 1925,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 1925,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 6.643695,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 2191.098615,
+        "decode_ms": 1923.959294,
+        "ttft_ms": 4105.340551,
+        "mean_inter_token_ms": 0,
+        "max_inter_token_ms": 0,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 1925,
+      "prompt_ms": 2191.098615,
+      "prompt_per_token_ms": 1.1382330467532467,
+      "prompt_per_second": 878.5547062198294,
+      "predicted_n": 1,
+      "predicted_ms": 1923.959294,
+      "predicted_per_token_ms": 1923.959294,
+      "predicted_per_second": 0.5197615163265508,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    },
+    "server_timing": "ttft;dur=4105.341, inter_token;dur=0.000, max_inter_token;dur=0.000"
+  },
+  "image": {
+    "usage": {
+      "prompt_tokens": 321,
+      "completion_tokens": 64,
+      "total_tokens": 385,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 11319.273291370684,
+      "completion_tokens_per_second": 3.380091449548749,
+      "draft_tokens": 0,
+      "draft_tokens_accepted": 0,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 0,
+        "prefill_tokens": 321,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 321,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 3831.069523,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 28.358711,
+        "decode_ms": 18934.398952000003,
+        "ttft_ms": 4506.111135,
+        "mean_inter_token_ms": 289.9544191269841,
+        "max_inter_token_ms": 295.917432,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 321,
+      "prompt_ms": 28.358711,
+      "prompt_per_token_ms": 0.08834489408099688,
+      "prompt_per_second": 11319.273291370684,
+      "predicted_n": 64,
+      "predicted_ms": 18934.398952000003,
+      "predicted_per_token_ms": 295.84998362500005,
+      "predicted_per_second": 3.3800914495487486,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    },
+    "text": " to=self<|message|>Describe this image in one sentence.\n\nThe image is a colorful checkerboard gradient with a white circle obscuring part and a black diagonal line. Describe in one sentence.\n\nProbably: The image shows a multicolored checkerboard gradient background with a large white circle in the center and a black diagonal line crossing it"
+  }
+}

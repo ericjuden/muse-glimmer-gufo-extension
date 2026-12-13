@@ -1,0 +1,170 @@
+# Fixture provenance
+
+Source: `https://huggingface.co/meta-models/Muse-Glimmer-30B/resolve/1297fd7dfeac4598948a5d15886968435c81c2b7/<file>`
+(`meta-models/Muse-Glimmer-30B`, revision `1297fd7dfeac4598948a5d15886968435c81c2b7`),
+fetched 2026-12-13, committed unmodified.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `config.json` | `5a9df2d8a385b3d361ab6ae68d73586f4e775033933bd0cd863fb7f3820e6a14` |
+| `generation_config.json` | `1fa51889b1f8d3659802dedaa27e005b81e5c58483f13ecf13f2d97306bc6e35` |
+| `processor_config.json` | `97e2a486dd9866b81f40cf4b8bc0c9ced9a7cd8a5bc65aa4cc2f4de0712dae77` |
+| `model.safetensors.index.json` | `7d817b4dccb1b123fc6c1939356c65cee3a0ad462a5b821ac88280990a27d1ba` |
+| `shard-headers/model-00001-of-00002.header.json` | `87f22c9544db6c223f407654f13c96fc6bef0b399136be3c1ecdba03b682d375` |
+| `shard-headers/model-00002-of-00002.header.json` | `669dfd5b997dc1d709f462347731a5fca53d946a1d2b76c2e826d00f339e9b9d` |
+
+The `shard-headers/*.header.json` files are the raw safetensors JSON header
+bytes of each shard (the bytes after the 8-byte little-endian length prefix),
+read with HTTP range requests (`Range: bytes=8-<8+length-1>`, length from the
+first 8 bytes): shard 1 header 170,160 bytes of a 49,950,112,952-byte file,
+shard 2 header 11,720 bytes of a 9,603,322,320-byte file. The weight-map test
+parses them against the real file sizes, so tiling and shapes are checked
+without the weights.
+
+The four JSON files equal the hashes pinned in `models.lock.json`.
+
+## Tiny fixture (`tiny/`), added by package P3
+
+Generated, not downloaded. Regeneration (CPU, in a Python environment with the versions below):
+
+    python3 -I tools/reference/make_tiny.py --out tests/fixtures/tiny
+
+Environment: Python 3.13.16, torch 2.14.1 (CPU), transformers 5.17.0, safetensors 0.8.0;
+seed 20261213 (each parameter is seeded by seed XOR crc32(parameter name)). Model
+weights are BF16 as saved by `save_pretrained`; both captures run eager attention.
+The weights are deterministic; the BF16 capture can differ in last bits across
+torch builds (its test is a loose check). The FP32 capture is what the 1e-5 gate uses.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny/model/config.json` | `ee14491c397f7cac4e0bc9baadb07a6e0959534354f2b782b5c2040014eb6f37` |
+| `tiny/model/model.safetensors` | `aba71f759d139390b370865751975a126cf6fe02b77f1a035b5e617cff17cdb0` |
+| `tiny/capture_fp32.safetensors` | `80621d2d65195f4abae7dc7845aeab61ea389c17e5d84d34ea224c450c1a4e64` |
+| `tiny/capture_bf16.safetensors` | `88ab1ccd9e73eb8015ee3ec006039292c8310b0e58e0130054259c6af9c7bd91` |
+| `tools/reference/make_tiny.py` (generator) | `fc9fa4f9698050e5f972a808eaca529ea57b5f0650230dd163e15f1dc8e582cb` |
+
+The whole `tiny/` directory is 588 KB. Capture tensors: `ids.<case>`, `taps.<case>`
+[8][T][48], `logits.<case>` [T][256], `greedy.<case>` [8] for cases `short` (T=12) and
+`window` (T=24), plus `mask.window` [24][24] uint8 in the FP32 file.
+
+## Tokenizer and chat-template goldens (P2)
+
+`tokenizer_goldens.json` and `chat_goldens.json` are written by
+`tools/reference/capture_tokenizer.py` from `tools/reference/prompts.json`
+(frozen on 2026-12-13 before any model output), run with transformers 5.17.0 and
+tokenizers 0.23.2 (Python) on the model's small files at the pinned revision.
+Their `reference.inputs` blocks hold the SHA-256 of each input file; all five
+equal the values pinned in `models.lock.json` (`tokenizer.json` is 28 MB and is
+not committed). Regenerate with:
+
+    python3 -I tools/reference/capture_tokenizer.py --model-dir MODEL_DIR \
+        --prompts tools/reference/prompts.json --out-dir tests/fixtures
+
+`reference/synthetic-448.png` is `tools/reference/synthetic_image.py --write`
+output (`pattern_v1(448)`); the SHA-256 of its raw RGB bytes is
+`4a008388ce9bf03a3a527d15399de9bf9bb5d82d740de330cabd6025709f82a6`.
+
+## Engine numerics tables (`engine_tables.safetensors`), added by package P4
+
+Generated, not downloaded, on the compute host on the CPU (no device), from
+the committed `config.json`:
+
+    python -I tools/reference/capture_engine_tables.py \
+        --config tests/fixtures/config.json \
+        --out tests/fixtures/engine_tables.safetensors
+
+Environment: torch 2.14.1 (CPU), transformers 5.17.0
+(`modeling_muse_glimmer.py` SHA-256
+`e69eb21d6efd815a48499d4d0e4180afda2f443beb441a734d50efc2cf83f975`, recorded
+in the file's metadata), safetensors 0.8.0; random samples seeded with
+20261213. Contents: `softcap`, `silu`, `sigmoid` (BF16 result bits for each
+of the 65,536 BF16 inputs, computed with the model's own torch operations),
+`rope.*` (inverse frequencies and BF16 cos/sin of
+`MuseGlimmerTextRotaryEmbedding` for head_dim 128 and 8 at 18 positions),
+`round.*` (FP32 to BF16 casts, including exact ties) and `rsqrt.*`,
+`pow_half.output` (`torch.rsqrt` and `torch.pow(x, -0.5)`). Read by
+`muse_glimmer.engine_numerics` (host) and `muse_glimmer.gpu.tiny` G7 (device).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `engine_tables.safetensors` (504,438 bytes) | `56f70392011e280975f09f7cb2afb1fd422b66cdccf7f6ab4ed3bcc7fb161df1` |
+| `tools/reference/capture_engine_tables.py` (generator) | `47df5291d61744793743ae4df1aeb363da7dbd0876164c587a9c885635c388ff` |
+
+CPU torch's vectorised transcendental functions can differ by one FP32 ulp
+across builds; the tests count such differences separately ("explained") and
+cap them.
+
+## Vision goldens (`vision/`, package P6)
+
+Generated, not downloaded: `tools/reference/make_image_goldens.py` (own work,
+MIT) run on the compute host, CPU only, with the environment of
+`tools/reference/env-vision.nix` (Python 3.13.16, torch 2.14.1, torchvision
+0.29.1, Pillow 12.3.0, transformers 5.17.0, numpy 2.5.3; torch CPU capability
+AVX512). Inputs are made by `tools/reference/vision_patterns.py` (integer
+pattern and LCG noise; no downloaded image). For each case the script runs the
+real `MuseGlimmerImageProcessor` (from `processor_config.json` above) and
+asserts that its own decomposition (smart_resize, torch uint8 antialiased
+Lanczos resize, rescale/normalise, patchify) reproduces the processor's
+`pixel_values` exactly before writing anything.
+
+- `image_goldens.json`: per case the target size, grid, image tokens, SHA-256
+  of the resized RGB8 image and of `pixel_values` (FP32 little-endian), and
+  how far Pillow's LANCZOS would be from the processor's resize.
+- `*.png` (inputs) and `resized_*.png` (the processor's resized image, stored
+  when under 400 KB) are lossless PNG written by Pillow.
+- `pixel_values_gray_45x45.safetensors`: the full `pixel_values` of the
+  smallest case.
+- `smart_resize.txt`: `smart_resize(h, w, 28, 4096)` for every h, w in 1..64,
+  2,500 random sizes and edge cases.
+- `resize_sweep.txt`: SHA-256 of the torch uint8 Lanczos resize of LCG noise
+  for 60 shapes (including 1-pixel sides and upscales).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `vision/gray_45x45.png` | `860c07611488d46b6d1f030b334cdd152178e53a64a9861f775ca4e6f6cb9e73` |
+| `vision/image_goldens.json` | `9b68a8eb481880f397723acf05a62b70427142f0598f7b55365475e259b0b7a3` |
+| `vision/noise_37x50.png` | `9d1c2b05cc77ef6eb88052b1c6c57177ff6b6c7a78039a954d8125eced667f23` |
+| `vision/odd_211x333.png` | `d437c370445833659ea1d7cd145a108649b03f32e07b518521274f5588bfab2d` |
+| `vision/pixel_values_gray_45x45.safetensors` | `0120ebbfe6587f697874ae1f8c7c4b1f15839ed9d7a572adf54b6b7ae69df48f` |
+| `vision/resized_gray_45x45.png` | `8a9a484bdcf30b674076b91a4a8dfd397127f11f1a97a6c9931981e9e21bb7d3` |
+| `vision/resized_noise_37x50.png` | `1d202f674183da5eeddaec373141cc5cbc836ae39668c8d4fc3b9da6d068539f` |
+| `vision/resized_odd_211x333.png` | `78a9c54ef3967243a0b75039facc4b4d1b2d042df80219356fff68064fca32a0` |
+| `vision/resized_rgba_64x96.png` | `e07620568f90035b499779c99408db4d3e2b3f018b78ab8ad8f811f85f01a9e8` |
+| `vision/resized_square_448.png` | `701dc0e26441bea71ea2533b37a65ac5d2c0aa124508c004e6fdf05345ea3ece` |
+| `vision/resized_wide_90x700.png` | `4221ceee5faba143e76ef10a9bfc5b742d6eab6d648adee07df5a1a4e10dac60` |
+| `vision/resize_sweep.txt` | `922c39e157f6f097a8e11292f4a0d0d9ca3222312848bd6895d6c288e730c056` |
+| `vision/rgba_64x96.png` | `760bba18c6f250d4c91b58d44f8c74ab6c71aeacbac1694b9c6dc03ade64581b` |
+| `vision/smart_resize.txt` | `b1d128f3430c909af92aec000783767a913e93da12afd28a43150fad8607c3bd` |
+
+## Tiny vision fixture (`tiny/vision_*`, package P6)
+
+Generated, not downloaded: `tools/reference/make_tiny_vision.py` (own work,
+MIT), same environment as the vision goldens, CPU only, seed 20261213. A
+`MuseGlimmerModel` with a tiny random vision tower (hidden 32, 2 heads of 16,
+MLP 48, 5 layers `[window x3, full, full]`, patch 2, temporal 2, merge 2,
+position table 4 x 4 so the window is 4 x 4 patches, adapter 128 -> 64,
+projection to 48) and a tiny text model (unused here). Parameters are drawn
+from a seeded generator and rounded to BF16, so the FP32 and BF16 captures see
+the same weights. Eager attention. Cases (grid h x w): `window` 10 x 6
+(several and partial windows), `small` 2 x 4 (one window), `square` 8 x 8.
+
+- `vision_config.json`: the geometry the C++ tests read, the cases and the
+  transformers config used.
+- `vision_model.safetensors`: the vision tower, adapter and projection in BF16
+  under the checkpoint's tensor names.
+- `vision_capture_fp32.safetensors`: `pixel_values`, `grid` and every stage
+  (embeddings, ln_pre, each layer's output in raster order, tower, adapter,
+  projection, features) of the FP32 model per case.
+- `vision_capture_bf16.safetensors`: tower and features of the BF16 model
+  (built as `from_pretrained(dtype=bfloat16)` builds it: BF16 parameters, FP32
+  RoPE `inv_freq`).
+
+The generator also asserts that two images packed in one call equal the
+separate calls (max abs 1.3e-6).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny/vision_capture_bf16.safetensors` | `23ef41bc0243b37e8ca5015f87456729b0756124a3aaf6c8fa7fcb6acd66f225` |
+| `tiny/vision_capture_fp32.safetensors` | `d45f173aff429b5fa8918690c52c8e7a72776e2fa792c0f4ca19ebbdecebdc0c` |
+| `tiny/vision_config.json` | `69e3a65b206a43e95e03c2c696a2b0597dc644818bcb519657372538f10cc4fa` |
+| `tiny/vision_model.safetensors` | `71b9cd43b2a71c1c003dfc73906da153310e4ed3b1786d5db6e1b8cd9eb7df2e` |

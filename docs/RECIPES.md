@@ -1,0 +1,270 @@
+# Recipes
+
+Exact commands for the compute host, from staging to a served request, for
+hardware units U1 (text, release 0.1.0) and U2 (lens, release 0.2.0, branch
+`lens`). Paths are placeholders:
+
+| Placeholder | Meaning |
+| --- | --- |
+| `W` | work root on the compute host, outside any directory cleared at boot |
+| `HOST` | the compute host (an ssh name) |
+| `LIB` | the weights library directory on the compute host (holds `gufoext-muse-glimmer-30b` and `gufoext-muse-glimmer-30b-jacobian-lens`) |
+| `K` | the GPU kit directory, `$W/gpu-kit` (its README describes `gpu_job.sh`, the lanes and exit codes 75/76) |
+| `SRC` | this checkout on the machine you edit on |
+
+`$W/sdk` holds the Gufo SDK material (`checked-profile`, `gufo-0.41.0`,
+`gufo-0.41.0-sdk`, `gufo-src`), `$W/locks` the build and reference locks, and
+`$W/muse-glimmer-gufo-extension.cargo-home` the fetched Rust crates.
+
+## 1. Stage, build, CPU tests
+
+Stage (no `.git`; the build directory is a sibling, so `--delete` keeps it):
+
+```sh
+ssh HOST "test ! -e $W/gpu-kit/STOP"        # STOP present: start nothing
+rsync -a --delete --exclude .git/ SRC/ HOST:$W/muse-glimmer-gufo-extension/
+```
+
+Prepare the Rust crates once (the only network step; the build itself is
+`cargo --frozen`):
+
+```sh
+ssh HOST "cd $W/muse-glimmer-gufo-extension && CARGO_HOME=$W/muse-glimmer-gufo-extension.cargo-home \
+  nix develop $W/sdk/checked-profile --command cargo fetch --locked \
+  --manifest-path src/muse_glimmer/tokenizer-rs/Cargo.toml"
+```
+
+Build every manifest target (under `build.lock`, 32 GiB cap, 24 jobs). Add
+`CMAKE_ARGS=-DMUSE_GLIMMER_IMAGE_INPUT=OFF` for the text-only build:
+
+```sh
+ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W sh tools/dev/build.sh"
+```
+
+All CPU tests in one `ctest -L cpu` run (under `ref.lock`, inside
+`runtime-test`, no GPU visible, 16 GiB cap). The tokenizer tests read the
+model's small files from `GUFO_MUSE_GLIMMER_TOKENIZER` (or `..._MODEL`) and
+skip without them:
+
+```sh
+ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W \
+  GUFO_MUSE_GLIMMER_MODEL=$LIB/gufoext-muse-glimmer-30b \
+  sh tools/dev/cpu-tests.sh"
+```
+
+Expected: 11 tests, all passing; `muse_glimmer.weight_map_real` is skipped
+when no model directory is given (the `lens` branch adds `lens_file`,
+`lens_contract`, `lens_reference_tiny` and `lens_file_real`). Lint, and the SDK-route install into an empty store and
+an empty HOME (it prints the store directory, called `M` below):
+
+```sh
+sh tools/dev/check.sh lint
+ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W sh tools/dev/sdk-install.sh"
+```
+
+After a fix, restage with the same `rsync` and rerun `build.sh`; the build
+directory is reused, so only changed files recompile. Rerun `cpu-tests.sh`
+before any device step.
+
+## 2. Install the kit payloads
+
+```sh
+ssh HOST "cp $W/muse-glimmer-gufo-extension/tools/dev/payloads/{_common.inc,muse-*.sh} $W/gpu-kit/payloads/"
+```
+
+Every device step is one kit job from the machine that holds the ssh session:
+
+```sh
+K=$W/gpu-kit
+ssh HOST "cd $W && ~/.local/bin/runtime-test --allow-gpu /dev/dri/renderD128 -- \
+  env WAIT=3600 bash --noprofile --norc $K/gpu_job.sh <step-id> $K/payloads/<payload>.sh <max_s> <need_GiB>"
+```
+
+The payloads read the weights from `$MUSE_LIBRARY/gufoext-muse-glimmer-30b`
+(and the lens from `$MUSE_LIBRARY/gufoext-muse-glimmer-30b-jacobian-lens`); set
+`MUSE_LIBRARY` in the `env` of the job command. Run it in the background and wait for the completion notice. Exit 75 or 76
+means the lane was busy or production loaded a model: wait a few minutes and
+retry. Output is `$K/out/<step-id>-<utc>/`.
+
+| Step | Payload | max_s | need_GiB | Notes |
+| --- | --- | ---: | ---: | --- |
+| reference capture (CPU lane) | `muse-ref-v1.sh` | 4500 | 16 | launch with `LANE=cpu`, see 3. The weights are mapped, not counted: the process held 59.8 GB resident including the mapping, and free memory fell by about 1.5 GiB |
+| FP32 calibration (CPU lane) | `muse-ref-fp32.sh` | 2400 | 16 | ran under a 16 GiB memory cap (37.6 GB resident counting the mapped weights); 199 s for the 10 cases. Run it under `ref.lock` instead, see 3 |
+| `muse-gpu-tiny` | `muse-gpu-tiny.sh` | 300 | 8 | G1-G7 |
+| `muse-gpu-parity` | `muse-gpu-parity.sh` | 2400 | 60 | T4, then T1/T2/T3/T5 through `compare_reference.py`; GTT peak 57.2 GB |
+| `muse-gpu-bisect` | `muse-gpu-bisect.sh` | 1800 | 60 | every layer of the lens cases; `MUSE_CASE=<cases>`; then `tools/bisect_taps.py` |
+| `muse-gpu-serve` | `muse-gpu-serve.sh` | 1500 | 60 | `MUSE_MODULES=<M>`; with `MUSE_IMAGE=<png>` also one image request (64) |
+| `muse-gpu-vision` | `muse-gpu-vision.sh` | 1500 | 64 | V1, V2 (dumps the device features to `vision-features.f32`), V3 |
+| `muse-gpu-u1` | `muse-gpu-u1.sh` | 4200 | 60 | one lane acquisition: tiny; parity (if the capture exists); the all-tap bisect if parity failed, vision if it passed; serve (with the image request if vision passed). Stops after a tiny failure; `MUSE_MODULES=<M>` |
+| `muse-gpu-u2` | `muse-gpu-u2.sh` | 3000 | 60 | bisect, vision, serve |
+| `muse-gpu-u3` | `muse-gpu-u3.sh` | 2400 | 64 | vision (with the feature dump), serve with the image request |
+
+A payload exits 3 when a precondition is missing (nothing ran) and 4 when its
+ctest skipped (also nothing ran). Neither is a pass.
+
+Read the weights once before a device job, outside the lane, so the job does
+not hold the GPU while it reads from the network:
+
+```sh
+ssh HOST "cat $LIB/gufoext-muse-glimmer-30b/*.safetensors > /dev/null"
+```
+
+## 3. Unit U1 (`main`, release 0.1.0)
+
+1. **Reference capture** (if `$W/muse-glimmer-gufo-extension.ref/v1/DONE` does
+   not exist; the night's job may have produced it). CPU lane, about 64 GiB,
+   no device:
+
+   ```sh
+   ssh HOST "cd $W && ~/.local/bin/runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
+     $K/gpu_job.sh muse-ref-v1 $K/payloads/muse-ref-v1.sh 4500 76"
+   ```
+
+   The capture uses `$W/muse-glimmer-gufo-extension.pyenv/bin/python3`
+   (transformers 5.17.0, torch 2.14.1, torchvision, Pillow; built from
+   `tools/reference/env-vision.nix`). Without Pillow and torchvision the image
+   part fails and V1 to V3 have no reference. Then copy the scrubbed record:
+   `python3 -I tools/reference/publish_capture_json.py $W/muse-glimmer-gufo-extension.ref/v1/capture.json docs/artifacts/reference-v1.json`.
+2. `muse-gpu-tiny`. A failure is a kernel or graph error: fix against the CPU
+   reference (`muse_glimmer.reference_tiny`), not against the fixture.
+3. `muse-gpu-parity`. On failure run `muse-gpu-bisect`, find the first layer
+   over 5e-2 (docs/HARDWARE.md, "tap bisect"), fix, restage, rebuild, rerun.
+   At most three fix rounds; then restate the gate with the measured numbers
+   or cut (docs/QUALITY.md).
+
+   When T5 or V2 fails by smooth drift with depth (the bisect finds no step),
+   measure how far transformers' own BF16 run is from FP32: the FP32 run on the
+   CPU, under the reference lock, no device, within a 16 GiB memory cap
+   (199 s for the text cases, 4 s for the image):
+
+   ```sh
+   ssh HOST "cd $W && flock -w 3600 locks/ref.lock systemd-run --user --scope -q -p MemoryMax=16G -- \
+     ~/.local/bin/runtime-test -- env HIP_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+     muse-glimmer-gufo-extension.pyenv/bin/python3 -I muse-glimmer-gufo-extension/tools/reference/capture_fp32_taps.py \
+     --model-dir $LIB/gufoext-muse-glimmer-30b --reference muse-glimmer-gufo-extension.ref/v1 \
+     --out muse-glimmer-gufo-extension.ref/fp32-taps.safetensors"
+   # the same with --image --out muse-glimmer-gufo-extension.ref/fp32-image.safetensors
+   python3 -I tools/calibrate_t5.py --reference <ref>/v1 --fp32 <ref>/fp32-taps.safetensors \
+     --device <parity out>/parity-dump.safetensors --bisect <bisect out>/probe-all-taps.safetensors \
+     --image-fp32 <ref>/fp32-image.safetensors --image-device <vision out>/vision-features.f32 \
+     --report t5-fp32.json
+   ```
+
+   The restated gates (T5-fp32, V2-fp32: the device no more than twice as far
+   from FP32 as transformers BF16) are in docs/QUALITY.md.
+4. End to end: install the module (`sdk-install.sh`, no GPU needed), then
+   `muse-gpu-serve` with `MUSE_MODULES=<M>`. Record load time, time to first
+   token, decode tokens/s after the first token, prefill tokens/s and peak
+   device memory (the `gtt_peak.txt` and fdinfo) against the claim printed at
+   load. Interactive equivalent:
+
+   ```sh
+   GUFO_EXTENSIONS_DIR=$M/store HOME=$M/home gufo serve llm \
+     --model $LIB/gufoext-muse-glimmer-30b --sessions 1 --cache-ram-bytes off \
+     --muse-ctx 8192 --host 127.0.0.1 --port 18747
+   ```
+5. Vision, only if step 3 passed and at least 40 lane minutes remain:
+   `muse-gpu-vision`, then `muse-gpu-serve` with `MUSE_IMAGE=tests/fixtures/reference/synthetic-448.png`.
+   One fix round. If it does not pass, build text-only (below), set
+   `image_input: false` in the catalogue entry and list vision as failed with the
+   numbers.
+6. Fill README, QUALITY ("In short" leads with the weakest result) and STATUS;
+   put scrubbed evidence JSON under `docs/artifacts/`; push; file
+   (docs/RELEASING.md).
+
+## 4. Unit U2 (`lens`, release 0.2.0)
+
+Starts after U1 step 3 has passed. Rebase `lens` on `main` at U1's head,
+restage the `lens` checkout to its own directory name, rebuild, run the CPU
+tests (three more: `lens_file`, `lens_contract`, `lens_reference_tiny`). The
+lens file is `$LIB/gufoext-muse-glimmer-30b-jacobian-lens`; the
+v1 capture needs its lens part (rerun the capture payload otherwise). Lens
+payloads are on the `lens` branch (`tools/dev/payloads/muse-lens-*.sh`):
+`muse-lens-tiny` (300 s, 8 GiB), `muse-lens-parity` (2400 s, 76 GiB, gate L1),
+`muse-lens-serve` (1500 s, 76 GiB, `gufo serve decision`, `POST /v1/systemone`).
+See `docs/LENS.md` on that branch.
+
+## 5. Text-only build (image input off)
+
+Image input is one CMake option in `extension.cmake` (P6 block):
+
+```cmake
+option(MUSE_GLIMMER_IMAGE_INPUT "Muse-Glimmer image input (vision tower on the GPU)" ON)
+```
+
+- In-tree build: configure with `-DMUSE_GLIMMER_IMAGE_INPUT=OFF`.
+- SDK install (`gufo extension install`, which passes no CMake flags):
+  change the `ON` above to `OFF` before installing.
+
+With it off the HIP provider compiles none of `src/muse_glimmer/vision/`.
+It keeps P5's `image_hook_none.cpp`, whose `CreateImageHook` returns null, so
+the runner reports `supports_vision = false` and refuses a request with an
+image part ("Muse-Glimmer image input is not available in this build"). The
+text path is untouched: the same sources, the same tests. The vision test
+targets are still built, because every target `extension.json` declares must
+be defined; they never link into the provider.
+
+With it on (the default) the provider gains the image processor, the device
+tower and `vision/session_hook.cpp`, which replaces `image_hook_none.cpp`.
+The tower (about 3.8 GB BF16) is uploaded on the first image request, so
+text-only use of an image-enabled build holds no vision memory.
+
+Checked: the provider and the text targets build with the option on and off
+(docs/STATUS.md).
+
+## 6. Vision tests
+
+CPU, no GPU visible (both read only committed fixtures):
+
+```sh
+HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
+  ctest --test-dir BUILD -L cpu -R '^muse_glimmer\.(image|vision_reference_tiny)$' --output-on-failure
+```
+
+Device (hardware round; one GPU job at a time, `RESOURCE_LOCK muse_glimmer_gpu`):
+
+```sh
+# 1. The device tower on the tiny fixture (no model needed).
+ctest --test-dir BUILD -R '^muse_glimmer\.gpu\.vision_tiny$' --output-on-failure
+# 2. V1 and V2 on the real model and the reference capture.
+GUFO_MUSE_GLIMMER_MODEL=MODEL_DIR GUFO_MUSE_GLIMMER_REFERENCE=CAPTURE_DIR \
+  ctest --test-dir BUILD -R '^muse_glimmer\.gpu\.vision$' --output-on-failure
+# 3. V3 through the text engine (the integrated build links the provider's
+#    engine: MUSE_GLIMMER_GPU_VISION_ENGINE is ON by default; with it OFF the
+#    test exits 77, skipped).
+GUFO_MUSE_GLIMMER_MODEL=MODEL_DIR GUFO_MUSE_GLIMMER_REFERENCE=CAPTURE_DIR \
+  ctest --test-dir BUILD -R '^muse_glimmer\.gpu\.vision_v3$' --output-on-failure
+```
+
+`CAPTURE_DIR` holds `capture.safetensors` from
+`tools/reference/capture_reference.py` (package P2) with its image part
+(`pixel_values.image`, `grid.image`, `image_features.image`, `ids.image`,
+`greedy.image`, `greedy_margin.image`). Without the variables, tests 2 and 3
+exit 77 (skipped); without a visible GPU all three do.
+
+## 7. Reference Python for the image part
+
+`MuseGlimmerImageProcessor` is a torchvision backend: a Python with torch and
+transformers but without torchvision and Pillow cannot run the image part of
+the reference capture or the vision fixture generators. Build the CPU-only
+environment pinned to the nixpkgs revision Gufo v0.41.0 locks:
+
+```sh
+nix build --impure --expr 'import ./tools/reference/env-vision.nix' -o SCRATCH/vision-python
+```
+
+It provides Python 3.13, torch 2.14.1, torchvision 0.29.1, Pillow 12.3.0 and
+transformers 5.17.0. The goldens pin torchvision >= 0.27: older torchvision
+makes the processor resize with BICUBIC instead of Lanczos
+(docs/MODEL-CONTRACTS.md, "Vision input").
+
+Regenerate the fixtures (CPU only, deterministic, a few minutes):
+
+```sh
+SCRATCH/vision-python/bin/python3 -I tools/reference/make_image_goldens.py \
+  --processor-config tests/fixtures/processor_config.json --out tests/fixtures/vision
+SCRATCH/vision-python/bin/python3 -I tools/reference/make_tiny_vision.py \
+  --out tests/fixtures/tiny
+```
+
+Then update the hashes in `tests/fixtures/PROVENANCE.md`.

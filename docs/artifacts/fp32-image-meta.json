@@ -1,0 +1,10 @@
+{
+ "schema": "muse-glimmer-fp32-image-v1",
+ "shape": [
+  256,
+  6656
+ ],
+ "seconds": 4.3,
+ "torch": "2.14.1",
+ "max_rss_bytes": 12302925824
+}

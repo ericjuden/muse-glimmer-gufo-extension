@@ -1,0 +1,312 @@
+# Status
+
+Labels used on every claim: **written** (in the tree, not built), **compiled**
+(built for gfx1151 in the in-tree build and through the SDK route; nothing
+executed on a device), **cpu-tested** (ran on the compute host's CPU with every
+device hidden), **reference-captured** (taken from transformers on the real
+weights), **measured** (run on the device), **assumed** (not checked). The
+package sections further down were written before the device round and keep
+their labels as they were then; the device round below supersedes them.
+
+## Device round (unit U1, 2026-12-13): measured
+
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 (API 0.3.76). Every device step ran as a
+job of the shared GPU kit; "kit" names its output directory. A job marked
+`overlap` had a CPU-only job of another unit running beside it, so its speeds
+are not clean.
+
+| Step | Result | Kit |
+| --- | --- | --- |
+| Real-weights reference capture `v1` (transformers 5.17.0, BF16, CPU) | reference-captured: 8 chat cases, 2 lens cases, the image case; 1537 s (`docs/artifacts/reference-v1.json`) | `muse-ref-v1-20261213T023113Z` |
+| `muse_glimmer.gpu.tiny` G1 to G7 | measured, pass | `muse-gpu-tiny-20261213T022950Z`; again in `muse-gpu-u1-20261213T034220Z/tiny` |
+| `muse_glimmer.gpu.parity` (T4) and `compare_reference.py` (T1, T2, T3, T5) | measured: T1, T2, T3, T4 pass; T5 fails as written (0.107 against 5e-2) (`docs/artifacts/parity-report.json`) | `muse-gpu-u1-20261213T034220Z/parity` (overlap) |
+| All-layer bisect of the lens cases (`tools/bisect_taps.py`) | measured: no layer over 5e-2, no step (`docs/artifacts/bisect-taps.json`) | `muse-gpu-u2-20261213T035702Z/bisect` |
+| FP32 run of the same inputs (CPU, `capture_fp32_taps.py`), T5-fp32 | reference-captured, 199 s; T5-fp32 passes, worst ratio 1.76 against 2 (`docs/artifacts/t5-fp32.json`) | run under the reference lock, outside the kit |
+| `gpu.vision_tiny`, `gpu.vision` (V1, V2), `gpu.vision_v3` | measured: vision_tiny 6 of 6, V1 exact, V2 0.0557 (fails as written), V3 16 of 16 ids | `muse-gpu-u2-20261213T035702Z/vision`; `muse-gpu-u3-20261213T042249Z`/vision (V2 again, features dumped; V2-fp32 passes, ratio 1.25) |
+| `gufo serve llm` with `tools/serving_check.py` | measured: pass (all 13 checks, image request included); `gufo prompt` with Gufo's defaults also passes | `muse-gpu-u1-20261213T034220Z/serve` (refused: RAM cache), `muse-gpu-u2-20261213T035702Z/serve` (500: reconcile), `muse-gpu-u3-20261213T042249Z`/serve and /prompt (pass) |
+
+Fixes made in this round, each found by a device run:
+
+1. The bisect payload pointed at the probe's old path (rc 127 in u1).
+2. `gufo serve llm` refused the load: Gufo 0.41.0's RAM prompt cache gets a
+   zero grant from a runner with no restorable state and refuses the load.
+   `--cache-ram-bytes off` is now part of the documented command
+   (docs/RUNNER.md) and of `tools/serving_check.py`.
+3. Every chat request failed with 500 "Muse-Glimmer keeps no restorable cache
+   state": Gufo calls `ReconcileComponentState` after every cold start with
+   position 0, and the runner threw unconditionally. It now accepts position
+   0 and refuses any other (`src/muse_glimmer/runner.cpp`).
+4. `gufo prompt` and `gufo chat` cannot turn the RAM cache off, so with a zero
+   snapshot claim they could not load the model at all. The runner now claims
+   a fixed 16 MiB RAM cache that nothing fills (Gufo commits about 11 MB of
+   host pages for it); `gufo prompt` with Gufo's defaults then loads and
+   answers (measured).
+
+The code the u3 job measured (vision, serve, prompt) is the released code:
+the commits after it changed only documents, evidence files and comments in
+the development tools.
+
+No GPU reset, ring timeout or page fault appeared in any job's `kernel.txt`.
+
+## Integration (package P8): what `main` contains
+
+All five work packages were merged into `main`; the floor (P1 + P3 + P4 + P5 +
+the tokenizer of P2) and the vision package (P6) are both in. Nothing was left
+out.
+
+| Package | Content | In `main` | Acceptance on the CPU side |
+| --- | --- | --- | --- |
+| P1 scaffold | manifest, config and weight-map contract, engine interface | yes | met |
+| P2 reference and tokenizer | tokenizer bridge, chat template, goldens, capture and compare scripts | yes | met except the real-weights capture (see below) |
+| P3 CPU reference | FP32 graph, tiny fixture, `muse_glimmer.reference_tiny` | yes (test-only) | met |
+| P4 HIP engine | upload plan, native ops, `HipEngine`, probe, GPU tests | yes | met (compiled; CPU parts tested) |
+| P5 runner | provider, runner, session, generation, serving check | yes | met |
+| P6 vision | image preparation, device tower, session hook, switch | yes, **image input ON by default** | met (CPU); device not run |
+| P7 lens | Jacobian lens | branch `lens` only | see that branch's STATUS |
+
+Integration changes: P5's tokenizer stand-in (`tokenizer_unavailable.cpp`) is
+removed and the provider links P2's `tokenizer.cpp` and the Rust static
+library; P2's `tokenizer.hpp` replaced P5's copy (same shape); the V3 vision
+test links the provider's engine (`MUSE_GLIMMER_GPU_VISION_ENGINE` is ON by
+default); `extension.json` and `extension.cmake` are the union of the package
+blocks (one `--muse-ctx` option); all C++ was formatted with `.clang-format`;
+`tools/dev/{build,cpu-tests,sdk-install}.sh` and the device payloads
+(`tools/dev/payloads/`) were added; `tools/serving_check.py` gained an optional
+image request.
+
+**Vision default.** The documented switch is the CMake option
+`MUSE_GLIMMER_IMAGE_INPUT` (docs/RECIPES.md, "Text-only build"). It stays ON:
+the tower is uploaded lazily on the first image request, so text-only use
+holds no vision memory, and the CPU parts of P6 are exact. Device round
+decision: image input stays on. V1 and V3 pass; V2 fails as written (0.0557)
+and passes restated against FP32 (ratio 1.25), and the serve check's image
+request answered (docs/QUALITY.md). The release is filed with
+`image_input: true`.
+
+### Integrated build and tests (compute host, commit of this tree)
+
+| Check | State |
+| --- | --- |
+| In-tree build of all 14 manifest targets (provider, probe, four GPU test binaries, CPU tests) with the checked profile, 24 jobs, 32 GiB cap | compiled; no warning in this extension's files (`docs/evidence/build-main.log`) |
+| `ctest -L cpu -R '^muse_glimmer\.'`, one run under `ref.lock` in `runtime-test`, devices hidden: 11 of 11 passed with the model directory given (`weight_map_real` then checks the real shard headers); 10 passed and `weight_map_real` skipped without it | cpu-tested (`docs/evidence/ctest-main.log`, `ctest-main-no-model.log`) |
+| SDK-route `gufo extension install` into an empty store and empty HOME, no GPU visible | compiled: `Installed muse_glimmer 0.1.0`; `gufo diagnose --section extensions` lists provider `muse_glimmer` as available (`docs/evidence/sdk-install-main.log`, `diagnose-main.json`) |
+| `tools/dev/check.sh lint`; `clang-format --dry-run --Werror` over every C++ source | written; both clean (`docs/evidence/lint-main.log`) |
+| Real-weights reference capture (`v1`) | not run at the time of writing; run in the device round (above) |
+| Every device step (gpu.tiny, gpu.parity, gpu.vision*, serve, speed, memory) | not run at the time of writing; see the device round (above) |
+
+### Scrub check
+
+No host names, home paths, notes or journal paths, or personal names appear in
+the tree (checked with a pattern search over every tracked file before the
+push; the author name in `LICENSE` is the maintainer's public GitHub login).
+Paths of the compute host in this repository are placeholders (`W`, `HOST`,
+`K`); evidence logs carry `<work>`, `<nix-store>`, `<user>` and `<host>`.
+**History:** commits are authored by the maintainer's GitHub login and no
+commit message or file names a host. Earlier revisions of some files named the
+compute host in comments before they were scrubbed, so the history is not
+guaranteed clean: **publish from a fresh single-commit history at filing**
+(docs/RELEASING.md, check 4).
+
+## Package P1 (scaffold)
+
+| Item | State |
+| --- | --- |
+| `extension.json`, `models.lock.json` (`tools/models/lock.py --check` passes) | written |
+| `src/muse_glimmer/config.*` (every field of config.json and generation_config.json; unknown keys refused) | written, compiled, cpu-tested (`muse_glimmer.config`: official config accepted, 39 config and 5 generation mutations refused) |
+| `src/muse_glimmer/safetensors.*`, `model_files.*` (1,436-tensor inventory: 627 text, 806 vision tower, 3 adapter/projection; BF16; shapes; shard and absolute offset; header-only reads) | written, compiled, cpu-tested (`muse_glimmer.weight_map`: committed index and the real shard headers map completely, mutations refused, sparse-file directory discovery) |
+| `muse_glimmer.weight_map_real` (real model directory, `GUFO_MUSE_GLIMMER_MODEL`) | written; exits 77 (skipped) when unset |
+| `src/muse_glimmer/engine.hpp` (HIP-free engine interface, tap contract) | written, compiled (header only, no implementation yet) |
+| `extension.cmake` (ROCm configure checks, targets for P1; delimited blocks for P2-P7) | written, compiled |
+| `src/muse_glimmer/provider.cpp` | scaffold: declares the provider; the text provider is added by P5 |
+| `tools/dev/check.sh lint | configure | syntax` | written |
+
+## Package P2 (reference tooling and tokenizer)
+
+| Item | State |
+| --- | --- |
+| `src/muse_glimmer/tokenizer-rs/` (Rust C ABI over HF tokenizers 0.23.1 and MiniJinja 2.12.0, locked crates, `cargo --frozen`, file-only configure check), `tokenizer.{hpp,cpp}`, `tokenizer_bridge.h` | written, compiled, cpu-tested |
+| `muse_glimmer.tokenizer`: 40 encode/decode cases (plain, multilingual, emoji, whitespace, special-token spellings) plus ids, decode and raw-byte pieces equal transformers | written, compiled, cpu-tested (passed on the compute host, GPU hidden, `GUFO_MUSE_GLIMMER_TOKENIZER` pointing at the small tokenizer files) |
+| `muse_glimmer.chat_template`: 22 conversations (the 8 frozen prompts and 14 extra, with image parts, tools, tool calls, reasoning strength, response format) render byte-identically to transformers, ids equal; request-to-template mapping and refusals | written, compiled, cpu-tested (same run) |
+| `tools/reference/prompts.json`, `capture_tokenizer.py`, `synthetic_image.py`, goldens | written, run (transformers 5.17.0) |
+| `tools/reference/capture_reference.py` | written; dry run on a random 8-layer model it builds itself (text, image and lens parts, 1.8 GiB RSS) passed; real run see below |
+| `tools/compare_reference.py`, `tools/reference/selftest_compare.py` | written, cpu-tested on the dry-run capture: self comparison passes T1, T3, T5, V1-V3, L1; one negative control per gate fails as required (T2 controls are skipped on the random model, whose margins are all below 1.0: T2 is "not run" there) |
+| `tools/dev/payloads/muse-ref-v1.sh` | written, staged in the kit |
+
+Real capture (v1): **not run when this was written**. The weights were
+complete on the Library at 02:02 on 2026-12-13, the payload was staged in the
+kit and launched as a CPU-lane job (`need_GiB` 76, `max_s` 4500, retried on exit
+75/76), but the CPU lane was held by other 44-64 GiB reference jobs and the job
+was still waiting for it (the lane budget is 104 GiB shared with the device
+lane). The launcher keeps retrying in the background; the payload is idempotent
+(a present `v1/DONE` is kept unless `MUSE_REF_FORCE=1`). Hardware unit U1 step 1
+runs it if it has not finished:
+
+    runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
+      <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 76
+
+When `<parity>/muse-glimmer-gufo-extension.ref/v1/DONE` exists, copy the
+scrubbed record into the repository:
+
+    python3 -I tools/reference/publish_capture_json.py <ref>/v1/capture.json docs/artifacts/reference-v1.json
+
+MiniJinja renders the model's unmodified `chat_template.jinja` after one
+syntax shim in the bridge: MiniJinja 2.12 does not parse an inline
+`a if c else b` as a keyword-argument value, which the template uses once
+(`namespace(name=tcid if tcid else '')`). `parenthesise_namespace_kwargs`
+wraps such values inside `namespace(...)` calls in parentheses before
+compiling; the meaning is unchanged and the tool-message golden exercises it.
+No C++ renderer was needed.
+
+Facts the later packages need (all verified on the dry run and the goldens):
+- `hidden_states[52]` is the output of the final norm, not the raw residual of
+  layer 51; the capture takes layer 51 with a forward hook (see
+  `docs/REFERENCE.md`).
+- The processor expands one `<|patch|>` into `<|image_start|>` + 256 x
+  `<|patch|>` + `<|image_end|>` for the 448 x 448 image (grid 1 x 32 x 32,
+  `pixel_values` [1024, 1176]).
+- The template needs `current_date` (HF supplies today's date); the bridge
+  passes the local date unless the caller gives one.
+
+## Package P4 (HIP text engine)
+
+No HIP code has run. "compiled" means built for gfx1151 in the in-tree
+(checked-profile) build, and the module also built through the SDK route
+(`gufo extension install`, empty store and HOME). "cpu-tested" means it ran on
+the compute host's CPU with no device visible.
+
+| Item | State |
+| --- | --- |
+| `hip/upload_plan.*`: 627 text tensors (embedding, 52 x 12, final norm, head) with shard, offset, bytes and shape, all checked; the device memory plan | written, compiled, cpu-tested (`muse_glimmer.engine_plan`: real headers on sparse shards give 627 items and 55,709,561,856 bytes, equal to an independent sum over the headers and to discovery; order, extents, single-file and tied-head plans, refused shapes/dtypes/kinds) |
+| Memory claim (computed): 56.695 GB at context 8192 (52.80 GiB), 58.145 GB at 32768; printed before any allocation | written, cpu-tested (arithmetic) |
+| `hip/kv_layout.hpp`: sliding visibility `k <= q && k > q - W`, per-query and per-chunk key ranges, chunk split, cache offsets, append checks | written, compiled, cpu-tested (all `q < 2600` against an independent signed rule, windows 0-2048; chunk spans hold no dead key) |
+| `hip/numerics.hpp`: BF16 rounding, softcap (4 roundings, true division by 20), SiLU, sigmoid, RoPE frequencies and BF16 cos/sin, attention scale, argmax/top-k lowest id on ties | written, compiled, cpu-tested (`muse_glimmer.engine_numerics`: softcap, silu and sigmoid equal CPU torch for all 65,282 non-NaN BF16 inputs; RoPE inv_freq and cos/sin equal at 18 positions for dims 128 and 8; 9,225 FP32 to BF16 casts equal; torch `rsqrt` and `pow(-0.5)` equal `1/sqrt` on 4,096 samples) |
+| BF16 softcap against the tiny bf16 capture (all 9,216 logits are softcap outputs) | cpu-tested against P3's fixture @403a1ce (a scratch copy; not in this branch). It runs inside `muse_glimmer.engine_numerics` once `tests/fixtures/tiny/` is merged; until then the test prints "absent" |
+| `hip/native_ops.*`: device buffer, norms (centered `1 + w` / plain `w` / weightless + scale), embedding gather, RoPE from tables, K/V append, sigmoid gate, SwiGLU, softcap, FP32 softmax; hipBLASLt Linear and eager attention (QK, scale and sliding mask by absolute position, FP32 softmax, PV; one-query repeated-value PV); bounded plan caches; scratch reserved at load | written, compiled |
+| `hip/device_model.*`: allocate all 627 tensors, then upload through `WeightUpload` (bounded `pread`, no mapping), drain on failure | written, compiled |
+| `hip/engine_hip.*` (`HipEngine : Engine`): chunked prefill, single-row decode, K/V cache with truncate, sliding/full key ranges, gate before `o_proj`, centered norms (1e-5 pre, 1e-8 post), final norm, head, softcap, 52-bit tap mask with FP32 rows, embedding overrides, `HeadReadout`, context 1..32768 (default 8192) | written, compiled |
+| `hip/hip_engine.hpp` `CreateHipEngine(files, context, error)` (P5's factory seam; the P4 block defines `MUSE_GLIMMER_HAVE_HIP_ENGINE`) | written, compiled |
+| `muse_glimmer_probe` (ids in; taps, logits, top-1 and greedy ids out in the capture layout; prints load time, device memory, prefill and decode timing) | written, compiled |
+| `muse_glimmer.gpu.tiny` (G1 2x gate on taps and logits, G2 incremental, G3 truncate bitwise, G4 determinism, G5 readout, G6 override locality, G7 device tables) | written, compiled; exits 77 without the tiny fixture |
+| `muse_glimmer.gpu.parity` (real weights and the v1 capture; writes the dump for `compare_reference.py` T1/T2/T3/T5; checks T4) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_MODEL` and `GUFO_MUSE_GLIMMER_REFERENCE` |
+| `tools/reference/capture_engine_tables.py` -> `tests/fixtures/engine_tables.safetensors` | written, run (CPU torch 2.14.1, transformers 5.17.0; provenance in `tests/fixtures/PROVENANCE.md`) |
+| `docs/HARDWARE.md` (ordered device steps, memory table, failure meanings, tap bisect), `docs/HEADERS.md` | written |
+| Device timing, memory actually used, parity T1-T5 | not run (no HIP executed in P4) |
+
+`tools/dev/check.sh lint`: ok (53 files). The experimental `WeightUpload`
+header is allow-listed for `hip/device_model.hip` only.
+
+## Model facts used (config.json at revision 1297fd7d)
+
+52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV
+heads, MLP 19968, window 2048, RoPE theta 500000 on sliding layers and none on
+full layers, post-norm eps 1e-8, QK scale 3.87, output multiplier
+0.19611613513818404, softcap 20, vocab 202048. Vision: 50 layers, hidden 1536.
+Text tensors per layer: 12 (the q/k norms are weightless, so no q_norm or
+k_norm tensor exists; the plan's "13" counted a tensor that is not in the
+checkpoint). Total parameters 29,776,626,688 (59,553,253,376 bytes BF16).
+
+The vision patch embedding is a `[1536, 1176]` matrix (3 x 2 x 14 x 14 flattened
+patch, a linear layer, not a convolution); the position table is `[1024, 1536]`.
+
+## Conventions for later packages
+
+- Add targets inside your own delimited block of `extension.cmake` and your
+  own entries in `extension.json` `targets`/`tests` (JSON has no comments, so
+  keep entries grouped by package and in package order).
+- `muse_glimmer::ModelFiles` reads headers only; weights are read by bounded
+  `pread` on `TensorLocation::offset` and `bytes` of `shard_paths()[shard]`.
+- Engine taps: layer `l` is `hidden_states[l + 1]`; see `engine.hpp`.
+
+## Deviations from the plan
+
+The real-shard check is a second ctest (`muse_glimmer.weight_map_real`) so the
+offline weight-map test reports pass, not skipped. Also: tap requests live in
+`AppendOptions`; unknown config keys are refused; each text layer has 12
+tensors (not 13).
+
+SDK route (`gufo extension install`, empty store and HOME): module built,
+`Installed muse_glimmer 0.1.0`. In-tree configure and build of all four
+targets: ok. `tools/dev/check.sh lint`, `configure`, `syntax`: ok.
+
+## P3: CPU reference graph and tiny fixture (branch `wp/cpu-reference`)
+
+Test-only FP32 reference of the text graph (`src/muse_glimmer/reference.{hpp,cpp}`),
+linked only into `muse_glimmer_reference_tiny_test`, never into a provider.
+`docs/MODEL-CONTRACTS.md` holds the graph, mask boundary and tap definition.
+Fixture: `tests/fixtures/tiny/` (588 KB), regenerated by `tools/reference/make_tiny.py`.
+
+`muse_glimmer.reference_tiny` on the compute host (CPU, runtime-test, no GPU visible), measured:
+
+| Check | Result |
+| --- | --- |
+| faithful vs `capture_fp32`, relative L2 (gate 1e-5) | short: worst tap 1.6e-6, logits 1.6e-6; window: worst tap 2.1e-6, logits 2.1e-6; greedy 8/8 both |
+| vs `capture_bf16` (loose sanity, < 0.2) | worst tap 0.068, logits 0.068 |
+| chunk of 1 / chunk of 5 vs one append (gate 1e-6) | 0 (bit-identical), both cases |
+| sliding mask vs `create_sliding_window_causal_mask` (24 x 24) | identical |
+
+Negative controls (worst relative L2 over taps and logits; each must exceed 1e-5):
+post-norm eps 1e-5: 0.127; QK scale dropped: 0.881; gate dropped: 0.990; RoPE on a
+no-position layer: 0.373; window +1: 0.590; softcap dropped: 0.345 (logits only; taps
+are untouched by definition); embedding norm dropped: 1.234; extra, window -1: 0.686.
+
+For P4/P6: image features are `perception_emb_norm(vision_projection(.))` and are
+scattered after the embedding norm without passing it again (MODEL-CONTRACTS.md).
+The tiny model dir also carries a tiny vision tower (transformers builds only the
+conditional-generation class); P6 may extend the generator.
+
+P4 deviations: loading uses Gufo's `WeightUpload` (bounded, unmapped)
+instead of a hand-written `pread` loop. "Incremental equals full" is a gate
+(1-token and 5-token appends pass the same 2x error gate as the full append),
+not bitwise equality, because hipBLASLt may choose different kernels per row
+count. Truncate followed by re-append is bitwise. After `Truncate(n <
+Length())`, logits throw until the next `Append`. `HeadReadout` rounds its FP32
+rows to BF16 first.
+
+## Package P5 (provider, runner, session)
+
+| Item | State |
+| --- | --- |
+| `provider.cpp` registers provider `muse_glimmer` (probe by config architecture, runner factory) | written, compiled |
+| `runner.*` (options, `--muse-ctx`, resource claim, cache adapter with no restorable state, image hook seam, refusals) | written, compiled |
+| `session.*`, `generation.*` (prefix reuse by truncation, host sampler, stop ids, cancellation, limit errors) | written, compiled, cpu-tested |
+| `engine_factory.*` (HIP engine only; clear failure otherwise; no CPU engine) | written, compiled; the HIP engine itself is package P4 |
+| `muse_glimmer.session` (scripted fake engine implementing `engine.hpp`) | cpu-tested |
+| `tools/serving_check.py` | written; not run (needs the device) |
+| `gufo serve llm`, `gufo prompt`, `gufo chat` end to end | not run |
+
+See [RUNNER.md](RUNNER.md) for use and limits and [HEADERS.md](HEADERS.md).
+
+P5 acceptance (compute host, build and ref/build locks, GPU hidden): in-tree build of all five
+targets ok; `muse_glimmer.session` passed (with `config` and `weight_map`; `weight_map_real` skipped);
+SDK-route `gufo extension install` into an empty store and HOME built the module and
+`gufo diagnose --section extensions --json` lists provider `muse_glimmer` as available.
+
+## Package P6 (image input)
+
+Labels as above. No HIP code ran in this round: "compiled" for device code
+means built for gfx1151, nothing more.
+
+| Item | State |
+| --- | --- |
+| `vision/image.*`: decode through `<gufo/ext/image.hpp>`, smart_resize (CPython set-order ties), torch uint8 antialiased Lanczos-3, fused rescale/normalise, patchify, grid, image tokens; strict `processor_config.json` check | written, compiled, cpu-tested (`muse_glimmer.image`: 8 sizes including non-square, non-multiples of 28, gray, RGBA, an enlargement and the 4,096-token cap; pixel_values bit-identical to transformers 5.17.0 in 8/8, so V1 measured max abs 0; resized images bit-identical; 6,603 smart_resize sizes and 60 resize shapes identical; 12 config mutations refused) |
+| `vision/image_prompt.*`: `<|patch|>` expansion to `<|image_start|>` n x `<|patch|>` `<|image_end|>`, feature rows per Append slice; video and pre-framed prompts refused | written, compiled, cpu-tested (`muse_glimmer.image`) |
+| `vision/geometry.*`, `vision/plan.*` (window order, 2-D RoPE positions and tables, position-table taps, 2 x 2 merge order) | written, compiled, cpu-tested through the reference (`muse_glimmer.vision_reference_tiny`) |
+| `vision/weights.*`: vision tensor names, shapes and BF16 checks; bounded `pread` reader (16 MiB chunks) | written, compiled, cpu-tested (tiny fixture; refuses a wrong shape) |
+| `tests/vision/vision_reference.*`: test-only FP32 CPU reference of tower, adapter, projection and feature norm (never in a shipped target) | written, compiled, cpu-tested (`muse_glimmer.vision_reference_tiny`: 3 cases, every stage within rel L2 4.7e-7 of the FP32 torch capture, gate 1e-5; negative controls detected: window attention off 0.52, unflipped RoPE axes 0.32; the RoPE "+ 1" offset changes nothing, 4.5e-7, as RoPE is relative) |
+| `vision/vision_ops.{hip,hpp}`, `vision/vision.{hip,hpp}`: BF16 tower on the device from shard 1 (adapter and projection from shard 2), uploaded once by bounded `pread`, FP32 rows out | written, compiled (gfx1151); not executed |
+| `vision/session_hook.cpp`: P5's `CreateImageHook` (lazy tower upload on the first image request) | written; compiled in a scratch merge with wp/runner ad95892 (not pushed): with the switch on the provider links `session_hook.cpp` and not `image_hook_none.cpp`, with it off the reverse; both build |
+| `muse_glimmer.gpu.vision_tiny` (device vs the tiny FP32 capture), `muse_glimmer.gpu.vision` (V1, V2 on the real model and P2's capture), `muse_glimmer.gpu.vision_v3` (16 greedy ids through the engine) | written, compiled; not run. V3 additionally needs `-DMUSE_GLIMMER_GPU_VISION_ENGINE=ON` and the engine (P4/P8); until then it exits 77 |
+| Switch `MUSE_GLIMMER_IMAGE_INPUT` (docs/RECIPES.md, "Text-only build") | compiled both ways: provider and text targets build with it on (7 vision objects in the provider) and off (none) |
+| Resize filter and size rule (docs/MODEL-CONTRACTS.md, "Vision input") | read from the processor source and measured against it (goldens) |
+
+Assumed, to be measured on the hardware round: the device tower's error
+against the BF16 torch reference (gate: tiny rel L2 <= max(2 x torch BF16
+error, 2e-2); V2 rel L2 <= 5e-2 on the real model); V3; the upload time and
+the device memory of the tower (3.84 GB of BF16 weights plus 1.6 GB of
+scratch at the 4,096-token cap, computed from the shapes, not measured).
+
+CPU acceptance (compute host, `ref.lock`, runtime-test, HIP/ROCm devices
+hidden), ctest: `muse_glimmer.config`, `muse_glimmer.weight_map`,
+`muse_glimmer.image` (94/94 checks) and `muse_glimmer.vision_reference_tiny`
+(32/32 checks) passed. The tiny fixture regenerated under the lock has the
+committed hashes (deterministic). `tools/dev/check.sh lint`: ok.

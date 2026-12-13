@@ -1,0 +1,22 @@
+Muse-Glimmer device memory claim (context 8192, prefill chunk 512 rows):
+  weights              55709561856 bytes   55.710 GB
+  kv cache               436207616 bytes    0.436 GB
+  rope tables              2097152 bytes    0.002 GB
+  activations             88082432 bytes    0.088 GB
+  scores                 268435456 bytes    0.268 GB
+  repeated values         67108864 bytes    0.067 GB
+  blas workspace          83886080 bytes    0.084 GB
+  logits                  39645184 bytes    0.040 GB
+  kept rows                  13312 bytes    0.000 GB
+  total                56695037952 bytes   56.695 GB
+
+Muse-Glimmer: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer: allocated 55709561856 device bytes for 627 text tensors; uploading
+Muse-Glimmer: uploaded 55709561856 weight bytes in 10.657054 s
+Muse-Glimmer: device reports 73401352192 bytes free after weights, caches and scratch
+load: 11.88 s total, weights 10.66 s (5.23 GB/s), 55709561856 weight bytes resident
+device memory: 130586374144 free of 137438953472 before loading, 73401352192 free after (claim 56695037952 bytes)
+case lens-code: 11 tokens prefill 0.439 s (25.1 tok/s); 0 greedy in 0.000 s (0.00 tok/s)
+case lens-eiffel: 11 tokens prefill 0.271 s (40.6 tok/s); 0 greedy in 0.000 s (0.00 tok/s)
+wrote <work>/gpu-kit/out/muse-gpu-u2-20261213T035702Z/bisect/probe-all-taps.safetensors
+probe rc=0

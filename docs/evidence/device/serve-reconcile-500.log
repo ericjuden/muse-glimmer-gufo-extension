@@ -1,0 +1,17 @@
+2026-12-13 05:19:18 [INFO] [gpu] event=queue_budget kind=llm observed=0 budget=8 expected_max=3 cap=2
+2026-12-13 05:19:18 [INFO] [loader] event=load_started kind=text artifact=<library>/gufoext-muse-glimmer-30b rss_mib=137 host_available_mib=94919
+2026-12-13 05:19:30 [INFO] [loader] event=load_phase phase=sessions rss_mib=593 host_available_mib=39292
+[muse_glimmer cache] schema=component-cache-v1 event=transfer_resources native_streams=2 event_leases=19 allocation=eager restore_engine=sdma
+[muse_glimmer cache] schema=component-cache-v1 event=row_storage mode=backing
+2026-12-13 05:19:30 [INFO] [cache] schema=component-cache-v1 event=configured sessions=1 snapshot_entries=128 capacity_bytes=0 staging_capacity_bytes=0 automatic_bytes=0 max_bytes=0 disk_capacity_bytes=0 disk_metadata_allowance_bytes=0 slot_pinned_bytes=0 owned_manifest_bytes=0 ram_cache=off disk_backing_bytes=0 borrowable_bytes=0 own_grant_bytes=0
+2026-12-13 05:19:30 [INFO] [loader] event=structured_output_prepared vocabulary_tokens=202048 prepare_ms=342.8 rss_delta_kib=92 rss_mib=594 host_available_mib=39253
+2026-12-13 05:19:30 [INFO] [sampling] event=defaults thinking=auto temperature=1 top_k=64 top_p=0.95 min_p=0 min_keep=0 seed=-1 repeat_penalty=1 repeat_last_n=64 frequency_penalty=0 presence_penalty=0
+2026-12-13 05:19:30 [INFO] [loader] event=load_completed kind=text elapsed_ms=12560 monotonic_us=17118735610 model=muse-glimmer-30b sessions=1 context_tokens=8192 speculative=off draft_limit=7 disk_cache=off rss_mib=594 host_available_mib=39253 gpu_device_used_mib=61078 gpu_device_total_mib=131072
+2026-12-13 05:19:30 [INFO] [server] event=listening monotonic_us=17118736037 address=http://127.0.0.1:52091 max_connections=16 max_body_bytes=8388608
+2026-12-13 05:19:32 [INFO] [http] request=r1 event=received method=GET path=/v1/models body_bytes=0
+2026-12-13 05:19:32 [INFO] [http] request=r1 event=completed method=GET path=/v1/models status=200 duration_ms=0.1 outcome=completed rss_mib=594 host_available_mib=39535
+2026-12-13 05:19:32 [INFO] [http] request=r2 event=received method=POST path=/v1/chat/completions body_bytes=170
+2026-12-13 05:19:32 [ERROR] [http] request=r2 event=server_exception reason=Muse-Glimmer keeps no restorable cache state
+2026-12-13 05:19:32 [ERROR] [http] request=r2 event=completed method=POST path=/v1/chat/completions status=500 duration_ms=7.0 outcome=failed error_code=server_exception rss_mib=597 host_available_mib=39524
+2026-12-13 05:19:32 [INFO] [server] event=shutdown_requested signal=2
+2026-12-13 05:19:32 [INFO] [cache] schema=component-cache-v1 event=state_lending sheds=0

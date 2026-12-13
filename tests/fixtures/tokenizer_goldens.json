@@ -1,0 +1,669 @@
+{
+ "reference": {
+  "transformers": "5.17.0",
+  "tokenizers": "0.23.2",
+  "model": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "inputs": {
+   "tokenizer.json": "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d",
+   "tokenizer_config.json": "781e6c74f571642c71202167b67d9255b28cc439bdda1582ff31346182f5a9c5",
+   "chat_template.jinja": "a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99",
+   "config.json": "5a9df2d8a385b3d361ab6ae68d73586f4e775033933bd0cd863fb7f3820e6a14",
+   "generation_config.json": "1fa51889b1f8d3659802dedaa27e005b81e5c58483f13ecf13f2d97306bc6e35"
+  },
+  "current_date": "2026-12-13"
+ },
+ "encode": [
+  {
+   "text": "",
+   "special": false,
+   "ids": [],
+   "decoded": "",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "",
+   "special": true,
+   "ids": [
+    200000
+   ],
+   "decoded": "<|begin_of_text|>",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "Hello!",
+   "special": false,
+   "ids": [
+    19873,
+    13
+   ],
+   "decoded": "Hello!",
+   "decoded_skip_special": "Hello!"
+  },
+  {
+   "text": "Hello!",
+   "special": true,
+   "ids": [
+    200000,
+    19873,
+    13
+   ],
+   "decoded": "<|begin_of_text|>Hello!",
+   "decoded_skip_special": "Hello!"
+  },
+  {
+   "text": " leading space",
+   "special": false,
+   "ids": [
+    10855,
+    4311
+   ],
+   "decoded": " leading space",
+   "decoded_skip_special": " leading space"
+  },
+  {
+   "text": " leading space",
+   "special": true,
+   "ids": [
+    200000,
+    10855,
+    4311
+   ],
+   "decoded": "<|begin_of_text|> leading space",
+   "decoded_skip_special": " leading space"
+  },
+  {
+   "text": "The quick brown fox jumps over the lazy dog.",
+   "special": false,
+   "ids": [
+    954,
+    7202,
+    27756,
+    92637,
+    67072,
+    1278,
+    290,
+    37463,
+    10877,
+    26
+   ],
+   "decoded": "The quick brown fox jumps over the lazy dog.",
+   "decoded_skip_special": "The quick brown fox jumps over the lazy dog."
+  },
+  {
+   "text": "The quick brown fox jumps over the lazy dog.",
+   "special": true,
+   "ids": [
+    200000,
+    954,
+    7202,
+    27756,
+    92637,
+    67072,
+    1278,
+    290,
+    37463,
+    10877,
+    26
+   ],
+   "decoded": "<|begin_of_text|>The quick brown fox jumps over the lazy dog.",
+   "decoded_skip_special": "The quick brown fox jumps over the lazy dog."
+  },
+  {
+   "text": "数字123456789 中文、日本語。",
+   "special": false,
+   "ids": [
+    22588,
+    7235,
+    19596,
+    30054,
+    14351,
+    2903,
+    116971,
+    16728,
+    693
+   ],
+   "decoded": "数字123456789 中文、日本語。",
+   "decoded_skip_special": "数字123456789 中文、日本語。"
+  },
+  {
+   "text": "数字123456789 中文、日本語。",
+   "special": true,
+   "ids": [
+    200000,
+    22588,
+    7235,
+    19596,
+    30054,
+    14351,
+    2903,
+    116971,
+    16728,
+    693
+   ],
+   "decoded": "<|begin_of_text|>数字123456789 中文、日本語。",
+   "decoded_skip_special": "数字123456789 中文、日本語。"
+  },
+  {
+   "text": "العربية עברית हिन्दी",
+   "special": false,
+   "ids": [
+    189521,
+    60177,
+    9449,
+    166160,
+    154812,
+    98999
+   ],
+   "decoded": "العربية עברית हिन्दी",
+   "decoded_skip_special": "العربية עברית हिन्दी"
+  },
+  {
+   "text": "العربية עברית हिन्दी",
+   "special": true,
+   "ids": [
+    200000,
+    189521,
+    60177,
+    9449,
+    166160,
+    154812,
+    98999
+   ],
+   "decoded": "<|begin_of_text|>العربية עברית हिन्दी",
+   "decoded_skip_special": "العربية עברית हिन्दी"
+  },
+  {
+   "text": "Привет, мир! Ça va très bien.",
+   "special": false,
+   "ids": [
+    10815,
+    3524,
+    24,
+    33701,
+    13,
+    97855,
+    4554,
+    15214,
+    7232,
+    26
+   ],
+   "decoded": "Привет, мир! Ça va très bien.",
+   "decoded_skip_special": "Привет, мир! Ça va très bien."
+  },
+  {
+   "text": "Привет, мир! Ça va très bien.",
+   "special": true,
+   "ids": [
+    200000,
+    10815,
+    3524,
+    24,
+    33701,
+    13,
+    97855,
+    4554,
+    15214,
+    7232,
+    26
+   ],
+   "decoded": "<|begin_of_text|>Привет, мир! Ça va très bien.",
+   "decoded_skip_special": "Привет, мир! Ça va très bien."
+  },
+  {
+   "text": "é é 🦉👩🏽‍💻",
+   "special": false,
+   "ids": [
+    397,
+    325,
+    7908,
+    9522,
+    112,
+    231,
+    65906,
+    115,
+    73601,
+    134,
+    12817,
+    68733,
+    132
+   ],
+   "decoded": "é é 🦉👩🏽‍💻",
+   "decoded_skip_special": "é é 🦉👩🏽‍💻"
+  },
+  {
+   "text": "é é 🦉👩🏽‍💻",
+   "special": true,
+   "ids": [
+    200000,
+    397,
+    325,
+    7908,
+    9522,
+    112,
+    231,
+    65906,
+    115,
+    73601,
+    134,
+    12817,
+    68733,
+    132
+   ],
+   "decoded": "<|begin_of_text|>é é 🦉👩🏽‍💻",
+   "decoded_skip_special": "é é 🦉👩🏽‍💻"
+  },
+  {
+   "text": "\t  a\r\nb\n\n\n",
+   "special": false,
+   "ids": [
+    9064,
+    262,
+    13266,
+    78,
+    2946
+   ],
+   "decoded": "\t  a\r\nb\n\n\n",
+   "decoded_skip_special": "\t  a\r\nb\n\n\n"
+  },
+  {
+   "text": "\t  a\r\nb\n\n\n",
+   "special": true,
+   "ids": [
+    200000,
+    9064,
+    262,
+    13266,
+    78,
+    2946
+   ],
+   "decoded": "<|begin_of_text|>\t  a\r\nb\n\n\n",
+   "decoded_skip_special": "\t  a\r\nb\n\n\n"
+  },
+  {
+   "text": "\u0000\u0001",
+   "special": false,
+   "ids": [
+    188,
+    189,
+    221
+   ],
+   "decoded": "\u0000\u0001",
+   "decoded_skip_special": "\u0000\u0001"
+  },
+  {
+   "text": "\u0000\u0001",
+   "special": true,
+   "ids": [
+    200000,
+    188,
+    189,
+    221
+   ],
+   "decoded": "<|begin_of_text|>\u0000\u0001",
+   "decoded_skip_special": "\u0000\u0001"
+  },
+  {
+   "text": "<|start|>user<|message|>Hi<|eot|>",
+   "special": false,
+   "ids": [
+    200022,
+    1556,
+    200023,
+    25181,
+    200008
+   ],
+   "decoded": "<|start|>user<|message|>Hi<|eot|>",
+   "decoded_skip_special": "userHi"
+  },
+  {
+   "text": "<|start|>user<|message|>Hi<|eot|>",
+   "special": true,
+   "ids": [
+    200000,
+    200022,
+    1556,
+    200023,
+    25181,
+    200008
+   ],
+   "decoded": "<|begin_of_text|><|start|>user<|message|>Hi<|eot|>",
+   "decoded_skip_special": "userHi"
+  },
+  {
+   "text": "<|begin_of_text|><|end_of_text|><|patch|>",
+   "special": false,
+   "ids": [
+    200000,
+    200001,
+    200092
+   ],
+   "decoded": "<|begin_of_text|><|end_of_text|><|patch|>",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "<|begin_of_text|><|end_of_text|><|patch|>",
+   "special": true,
+   "ids": [
+    200000,
+    200000,
+    200001,
+    200092
+   ],
+   "decoded": "<|begin_of_text|><|begin_of_text|><|end_of_text|><|patch|>",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "<|image_start|><|patch|><|patch|><|image_end|>",
+   "special": false,
+   "ids": [
+    200080,
+    200092,
+    200092,
+    200081
+   ],
+   "decoded": "<|image_start|><|patch|><|patch|><|image_end|>",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "<|image_start|><|patch|><|patch|><|image_end|>",
+   "special": true,
+   "ids": [
+    200000,
+    200080,
+    200092,
+    200092,
+    200081
+   ],
+   "decoded": "<|begin_of_text|><|image_start|><|patch|><|patch|><|image_end|>",
+   "decoded_skip_special": ""
+  },
+  {
+   "text": "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>",
+   "special": false,
+   "ids": [
+    40,
+    33255,
+    50337,
+    123688,
+    460,
+    40,
+    33255,
+    38,
+    68137,
+    1327,
+    508,
+    100,
+    1153,
+    695,
+    33255,
+    38,
+    68137,
+    460,
+    695,
+    33255,
+    50337,
+    123688,
+    42
+   ],
+   "decoded": "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>",
+   "decoded_skip_special": "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>"
+  },
+  {
+   "text": "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>",
+   "special": true,
+   "ids": [
+    200000,
+    40,
+    33255,
+    50337,
+    123688,
+    460,
+    40,
+    33255,
+    38,
+    68137,
+    1327,
+    508,
+    100,
+    1153,
+    695,
+    33255,
+    38,
+    68137,
+    460,
+    695,
+    33255,
+    50337,
+    123688,
+    42
+   ],
+   "decoded": "<|begin_of_text|><atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>",
+   "decoded_skip_special": "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>"
+  },
+  {
+   "text": "def f(x):\n    return x ** 2  # square\n",
+   "special": false,
+   "ids": [
+    1251,
+    288,
+    2595,
+    1960,
+    277,
+    677,
+    831,
+    3721,
+    220,
+    30,
+    220,
+    919,
+    5357,
+    198
+   ],
+   "decoded": "def f(x):\n    return x ** 2  # square\n",
+   "decoded_skip_special": "def f(x):\n    return x ** 2  # square\n"
+  },
+  {
+   "text": "def f(x):\n    return x ** 2  # square\n",
+   "special": true,
+   "ids": [
+    200000,
+    1251,
+    288,
+    2595,
+    1960,
+    277,
+    677,
+    831,
+    3721,
+    220,
+    30,
+    220,
+    919,
+    5357,
+    198
+   ],
+   "decoded": "<|begin_of_text|>def f(x):\n    return x ** 2  # square\n",
+   "decoded_skip_special": "def f(x):\n    return x ** 2  # square\n"
+  },
+  {
+   "text": "https://example.com/a?b=c&d=e#f",
+   "special": false,
+   "ids": [
+    2271,
+    1050,
+    15860,
+    1127,
+    11159,
+    43,
+    78,
+    28161,
+    134013,
+    77428,
+    195690
+   ],
+   "decoded": "https://example.com/a?b=c&d=e#f",
+   "decoded_skip_special": "https://example.com/a?b=c&d=e#f"
+  },
+  {
+   "text": "https://example.com/a?b=c&d=e#f",
+   "special": true,
+   "ids": [
+    200000,
+    2271,
+    1050,
+    15860,
+    1127,
+    11159,
+    43,
+    78,
+    28161,
+    134013,
+    77428,
+    195690
+   ],
+   "decoded": "<|begin_of_text|>https://example.com/a?b=c&d=e#f",
+   "decoded_skip_special": "https://example.com/a?b=c&d=e#f"
+  },
+  {
+   "text": "1234567890123456789012345",
+   "special": false,
+   "ids": [
+    7235,
+    19596,
+    30054,
+    20620,
+    22766,
+    36077,
+    36561,
+    19414,
+    33
+   ],
+   "decoded": "1234567890123456789012345",
+   "decoded_skip_special": "1234567890123456789012345"
+  },
+  {
+   "text": "1234567890123456789012345",
+   "special": true,
+   "ids": [
+    200000,
+    7235,
+    19596,
+    30054,
+    20620,
+    22766,
+    36077,
+    36561,
+    19414,
+    33
+   ],
+   "decoded": "<|begin_of_text|>1234567890123456789012345",
+   "decoded_skip_special": "1234567890123456789012345"
+  },
+  {
+   "text": "The Eiffel Tower is located in the city of",
+   "special": false,
+   "ids": [
+    954,
+    427,
+    161580,
+    47214,
+    373,
+    9783,
+    310,
+    290,
+    6996,
+    323
+   ],
+   "decoded": "The Eiffel Tower is located in the city of",
+   "decoded_skip_special": "The Eiffel Tower is located in the city of"
+  },
+  {
+   "text": "The Eiffel Tower is located in the city of",
+   "special": true,
+   "ids": [
+    200000,
+    954,
+    427,
+    161580,
+    47214,
+    373,
+    9783,
+    310,
+    290,
+    6996,
+    323
+   ],
+   "decoded": "<|begin_of_text|>The Eiffel Tower is located in the city of",
+   "decoded_skip_special": "The Eiffel Tower is located in the city of"
+  },
+  {
+   "text": "def add(a, b):\n    return a +",
+   "special": false,
+   "ids": [
+    1251,
+    1208,
+    5134,
+    24,
+    297,
+    1960,
+    277,
+    677,
+    262,
+    584
+   ],
+   "decoded": "def add(a, b):\n    return a +",
+   "decoded_skip_special": "def add(a, b):\n    return a +"
+  },
+  {
+   "text": "def add(a, b):\n    return a +",
+   "special": true,
+   "ids": [
+    200000,
+    1251,
+    1208,
+    5134,
+    24,
+    297,
+    1960,
+    277,
+    677,
+    262,
+    584
+   ],
+   "decoded": "<|begin_of_text|>def add(a, b):\n    return a +",
+   "decoded_skip_special": "def add(a, b):\n    return a +"
+  },
+  {
+   "text": "Describe this image in one sentence.",
+   "special": false,
+   "ids": [
+    51212,
+    544,
+    3371,
+    310,
+    1085,
+    17705,
+    26
+   ],
+   "decoded": "Describe this image in one sentence.",
+   "decoded_skip_special": "Describe this image in one sentence."
+  },
+  {
+   "text": "Describe this image in one sentence.",
+   "special": true,
+   "ids": [
+    200000,
+    51212,
+    544,
+    3371,
+    310,
+    1085,
+    17705,
+    26
+   ],
+   "decoded": "<|begin_of_text|>Describe this image in one sentence.",
+   "decoded_skip_special": "Describe this image in one sentence."
+  }
+ ]
+}

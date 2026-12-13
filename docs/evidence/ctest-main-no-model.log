@@ -1,0 +1,43 @@
+Test project <work>/muse-glimmer-gufo-extension.build
+      Start 216: muse_glimmer.config
+ 1/11 Test #216: muse_glimmer.config ..................   Passed    0.06 sec
+      Start 217: muse_glimmer.weight_map
+ 2/11 Test #217: muse_glimmer.weight_map ..............   Passed    0.09 sec
+      Start 218: muse_glimmer.weight_map_real
+ 3/11 Test #218: muse_glimmer.weight_map_real .........***Skipped   0.06 sec
+      Start 219: muse_glimmer.tokenizer
+ 4/11 Test #219: muse_glimmer.tokenizer ...............   Passed    0.70 sec
+      Start 220: muse_glimmer.chat_template
+ 5/11 Test #220: muse_glimmer.chat_template ...........   Passed    0.59 sec
+      Start 221: muse_glimmer.reference_tiny
+ 6/11 Test #221: muse_glimmer.reference_tiny ..........   Passed    0.10 sec
+      Start 222: muse_glimmer.engine_plan
+ 7/11 Test #222: muse_glimmer.engine_plan .............   Passed    0.11 sec
+      Start 223: muse_glimmer.engine_numerics
+ 8/11 Test #223: muse_glimmer.engine_numerics .........   Passed    0.08 sec
+      Start 226: muse_glimmer.session
+ 9/11 Test #226: muse_glimmer.session .................   Passed    0.05 sec
+      Start 227: muse_glimmer.image
+10/11 Test #227: muse_glimmer.image ...................   Passed    0.38 sec
+      Start 228: muse_glimmer.vision_reference_tiny
+11/11 Test #228: muse_glimmer.vision_reference_tiny ...   Passed    0.07 sec
+
+100% tests passed out of 11
+
+Label Time Summary:
+cpu             =   2.27 sec*proc (11 tests)
+engine-plan     =   0.11 sec*proc (1 test)
+metadata        =   0.21 sec*proc (3 tests)
+muse_glimmer    =   2.27 sec*proc (11 tests)
+numerics        =   0.08 sec*proc (1 test)
+real            =   0.06 sec*proc (1 test)
+reference       =   0.10 sec*proc (1 test)
+session         =   0.05 sec*proc (1 test)
+tokenizer       =   1.28 sec*proc (2 tests)
+vision          =   0.45 sec*proc (2 tests)
+
+Total Test time (real) =   2.30 sec
+
+The following tests did not run:
+	218 - muse_glimmer.weight_map_real (Skipped)
+ctest rc=0

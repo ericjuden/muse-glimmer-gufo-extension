@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from mecattaf/hy-memory-gufo-extension @ 8f420cae
+// (src/hymemory/tokenizer.cpp, Apache-2.0). Changes: namespace renamed to
+// muse_glimmer; the chat context follows Muse's template (reasoning_strength,
+// image parts, assistant reasoning_content, current_date) instead of
+// Hy-Memory's reasoning_effort and text-only context; tool calling is refused.
+#include "tokenizer.hpp"
+
+#include <algorithm>
+#include <ctime>
+#include <gufo/ext/json.hpp>
+#include <gufo/ext/text.hpp>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+#include "tokenizer_bridge.h"
+
+namespace muse_glimmer {
+namespace {
+using Json = gufo::json::Value;
+
+std::string Take(MuseGlimmerBytes bytes) {
+  std::string result;
+  if (bytes.len)
+    result.assign(reinterpret_cast<const char*>(bytes.data), bytes.len);
+  muse_glimmer_bytes_free(bytes);
+  return result;
+}
+void Check(int code, MuseGlimmerBytes error) {
+  auto message = Take(error);
+  if (code != 0)
+    throw std::runtime_error("MuseGlimmer tokenizer: " + message);
+}
+const std::uint8_t* Bytes(std::string_view value) {
+  return reinterpret_cast<const std::uint8_t*>(value.data());
+}
+std::string Role(gufo::ext::ChatRole role) {
+  switch (role) {
+    case gufo::ext::ChatRole::kSystem:
+      return "system";
+    case gufo::ext::ChatRole::kDeveloper:
+      return "developer";
+    case gufo::ext::ChatRole::kUser:
+      return "user";
+    case gufo::ext::ChatRole::kAssistant:
+      return "assistant";
+    case gufo::ext::ChatRole::kTool:
+      return "tool";
+  }
+  throw std::invalid_argument("MuseGlimmer: invalid chat role");
+}
+// Template variable `reasoning_strength`: the template's own default is
+// "high". Mapping from the host's effort levels is assumed (the model card
+// names no other values): minimal and low -> "low", medium -> "medium",
+// everything above -> "high". Reasoning explicitly off -> "low".
+const char* Strength(const gufo::ext::ChatRequest& request) {
+  if (request.reasoning.enabled == false)
+    return "low";
+  if (!request.reasoning.effort)
+    return nullptr;
+  switch (*request.reasoning.effort) {
+    case gufo::ReasoningEffort::kMinimal:
+    case gufo::ReasoningEffort::kLow:
+      return "low";
+    case gufo::ReasoningEffort::kMedium:
+      return "medium";
+    default:
+      return "high";
+  }
+}
+std::string LocalDate() {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+  localtime_r(&now, &local);
+  char buffer[16];
+  std::strftime(buffer, sizeof buffer, "%Y-%m-%d", &local);
+  return buffer;
+}
+Json TextPart(std::string_view text) {
+  Json part = Json::object();
+  part["type"] = "text";
+  part["text"] = std::string(text);
+  return part;
+}
+Json Content(const gufo::ext::ChatMessage& message) {
+  const std::string content = message.content + message.framing_suffix;
+  if (message.images.empty())
+    return Json(content);
+  // Images keep their byte offsets into `content`; the template renders an
+  // image part as `<|patch|>` and the processor expands it later.
+  Json parts = Json::array();
+  std::size_t at = 0;
+  for (const auto& image : message.images) {
+    const std::size_t offset = std::min(image.offset, content.size());
+    if (offset < at)
+      throw std::invalid_argument(
+          "Muse-Glimmer: image offsets are not ordered");
+    if (offset > at)
+      parts.push_back(
+          TextPart(std::string_view(content).substr(at, offset - at)));
+    Json part = Json::object();
+    part["type"] = "image";
+    parts.push_back(std::move(part));
+    at = offset;
+  }
+  if (at < content.size())
+    parts.push_back(TextPart(std::string_view(content).substr(at)));
+  return parts;
+}
+Json Context(const gufo::ext::ChatRequest& request, bool generation,
+             std::string_view date) {
+  if (request.messages.empty())
+    throw std::invalid_argument("Muse-Glimmer chat has no messages");
+  if (!request.tools.empty() || !request.forced_tool_name.empty() ||
+      request.tool_choice == gufo::ext::ChatRequest::ToolChoice::kRequired)
+    throw std::invalid_argument(
+        "Muse-Glimmer 0.1.0 does not provide tool calling");
+  Json context = Json::object();
+  context["add_generation_prompt"] = generation;
+  context["current_date"] = date.empty() ? LocalDate() : std::string(date);
+  if (const char* strength = Strength(request))
+    context["reasoning_strength"] = std::string(strength);
+  Json messages = Json::array();
+  for (const auto& message : request.messages) {
+    if (message.role == gufo::ext::ChatRole::kTool ||
+        !message.tool_calls.empty() || !message.tool_call_id.empty())
+      throw std::invalid_argument(
+          "Muse-Glimmer 0.1.0 does not provide tool calling");
+    if (message.role == gufo::ext::ChatRole::kDeveloper)
+      throw std::invalid_argument(
+          "Muse-Glimmer's template has no developer role");
+    if (!message.images.empty() && message.role != gufo::ext::ChatRole::kUser)
+      throw std::invalid_argument(
+          "Muse-Glimmer accepts images in user messages only");
+    Json item = Json::object();
+    item["role"] = Role(message.role);
+    item["content"] = Content(message);
+    if (!message.thought.empty() &&
+        message.role == gufo::ext::ChatRole::kAssistant)
+      item["reasoning_content"] = message.thought;
+    messages.push_back(std::move(item));
+  }
+  context["messages"] = std::move(messages);
+  return context;
+}
+}  // namespace
+
+struct Tokenizer::Impl {
+  MuseGlimmerTokenizerHandle* handle = nullptr;
+  mutable std::once_flag pieces_once;
+  mutable std::vector<std::string> pieces;
+  ~Impl() { muse_glimmer_tokenizer_close(handle); }
+};
+Tokenizer::Tokenizer(const std::filesystem::path& model_dir)
+    : impl_(std::make_unique<Impl>()) {
+  MuseGlimmerBytes error{};
+  const auto path = model_dir.string();
+  impl_->handle = muse_glimmer_tokenizer_open(Bytes(path), path.size(), &error);
+  Check(impl_->handle ? 0 : -1, error);
+}
+Tokenizer::~Tokenizer() = default;
+Tokenizer::Tokenizer(Tokenizer&&) noexcept = default;
+Tokenizer& Tokenizer::operator=(Tokenizer&&) noexcept = default;
+std::vector<std::int32_t> Tokenizer::Encode(std::string_view text,
+                                            bool special) const {
+  MuseGlimmerIds ids{};
+  MuseGlimmerBytes error{};
+  const auto code = muse_glimmer_tokenizer_encode(
+      impl_->handle, Bytes(text), text.size(), special, &ids, &error);
+  Check(code, error);
+  std::vector<std::int32_t> result;
+  if (ids.len)
+    result.assign(ids.data, ids.data + ids.len);
+  muse_glimmer_ids_free(ids);
+  return result;
+}
+std::string Tokenizer::Decode(std::span<const std::int32_t> ids,
+                              bool skip_special) const {
+  MuseGlimmerBytes out{}, error{};
+  const auto code = muse_glimmer_tokenizer_decode(
+      impl_->handle, ids.data(), ids.size(), skip_special, &out, &error);
+  Check(code, error);
+  return Take(out);
+}
+std::uint32_t Tokenizer::VocabularySize() const {
+  return muse_glimmer_tokenizer_vocab_size(impl_->handle);
+}
+std::int32_t Tokenizer::TokenId(std::string_view spelling) const {
+  return muse_glimmer_tokenizer_token_id(impl_->handle, Bytes(spelling),
+                                         spelling.size());
+}
+bool Tokenizer::IsStop(std::int32_t id) const {
+  return muse_glimmer_tokenizer_is_stop(impl_->handle, id) != 0;
+}
+const std::vector<std::string>& Tokenizer::Pieces() const {
+  std::call_once(impl_->pieces_once, [&] {
+    std::vector<std::string> pieces;
+    pieces.reserve(VocabularySize());
+    for (std::uint32_t id = 0; id < VocabularySize(); ++id) {
+      MuseGlimmerBytes out{}, error{};
+      const auto code =
+          muse_glimmer_tokenizer_piece(impl_->handle, id, &out, &error);
+      Check(code, error);
+      pieces.push_back(Take(out));
+    }
+    impl_->pieces = std::move(pieces);
+  });
+  return impl_->pieces;
+}
+std::string Tokenizer::RenderChatJson(std::string_view json) const {
+  MuseGlimmerBytes out{}, error{};
+  const auto code = muse_glimmer_tokenizer_render(impl_->handle, Bytes(json),
+                                                  json.size(), &out, &error);
+  Check(code, error);
+  return Take(out);
+}
+std::string Tokenizer::RenderChat(const gufo::ext::ChatRequest& request,
+                                  bool generation,
+                                  std::string_view current_date) const {
+  return RenderChatJson(Context(request, generation, current_date)
+                            .dump(Json::Numbers::kAsParsed));
+}
+}  // namespace muse_glimmer
