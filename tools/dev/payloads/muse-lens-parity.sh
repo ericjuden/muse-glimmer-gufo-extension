@@ -5,6 +5,9 @@
 # kit: max_s 2400, need_GiB 76. $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
+# The lens payloads work on the lens checkout and its build (sibling directories of the kit's parent).
+W0=$(cd "$(dirname "$0")/../.." && pwd)
+export MUSE_EXT=${MUSE_EXT:-$W0/muse-glimmer-gufo-extension-lens} MUSE_BUILD=${MUSE_BUILD:-$W0/muse-glimmer-gufo-extension-lens.build}
 . "$(dirname "$0")/_common.inc"
 record_env "$OUT"
 [ -f "$REF/DONE" ] || { echo "no $REF/DONE" | tee "$OUT/not-ready.txt"; exit 3; }

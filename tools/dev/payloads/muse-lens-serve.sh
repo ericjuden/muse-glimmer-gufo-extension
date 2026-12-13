@@ -5,8 +5,11 @@
 # kit: max_s 1500, need_GiB 76. $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
+# The lens payloads work on the lens checkout and its build (sibling directories of the kit's parent).
+W0=$(cd "$(dirname "$0")/../.." && pwd)
+export MUSE_EXT=${MUSE_EXT:-$W0/muse-glimmer-gufo-extension-lens} MUSE_BUILD=${MUSE_BUILD:-$W0/muse-glimmer-gufo-extension-lens.build}
 . "$(dirname "$0")/_common.inc"
-M=${MUSE_MODULES:-$(ls -dt "$W"/muse-glimmer-gufo-extension*.modules-* 2>/dev/null | head -1)}
+M=${MUSE_MODULES:-$(ls -dt "$W"/muse-glimmer-gufo-extension-lens.modules-* 2>/dev/null | head -1)}
 PY=${MUSE_PY:-$W/venv/python/bin/python3}
 GUFO=${GUFO_BIN:-$SDK/gufo-0.41.0/bin/gufo}
 [ -d "$M/store" ] || { echo "no module store in '$M'" | tee "$OUT/not-ready.txt"; exit 3; }
