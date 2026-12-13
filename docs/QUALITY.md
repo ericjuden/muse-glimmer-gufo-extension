@@ -20,8 +20,9 @@ weakest result first:
    parts of llama.cpp's CPU arithmetic on the device (its Q8_K rounding of
    every projection input; its binary16 flash-attention accumulator) remove
    40 to 70 percent of the layer-1 distance and none of the deeper one, so
-   the cause of the remaining device-to-llama.cpp distance is **not
-   attributed**. What the restated gate checks is that the device is no
+   the cause of the remaining device-to-llama.cpp distance was **not
+   attributed** in the device round; the bisect below (package M6) puts an exact
+   CPU reference on the same curve. What the restated gate checks is that the device is no
    farther from BF16 than llama.cpp's own CPU arithmetic is.
 2. **Q-T3 fails as written: 5 of 8 prompts give identical 32 greedy ids
    (gate 6).** Each of the three differs first where llama.cpp's own margin
@@ -147,6 +148,94 @@ Speed and memory (clean jobs, no overlap, unless marked):
 | Served (`gufo serve llm`, `tools/bench_decode.py`, 256 tokens) | prose: 11.07 (draft off), 15.55 (3), 16.79 (4), 18.12 (8), 20.88 (15) tokens/s; tool-calling: 10.12, 15.59, 16.08, 18.34, **24.60** tokens/s; acceptance 0.23 to 0.63 (prose), 0.40 to 0.77 (tool); greedy text independent of the draft maximum | `muse-q4-serve-20261213T084026Z` |
 | Served long prompt | 1925 prompt tokens: 32.2 s to the first token (about 60 tokens/s) | same |
 | Image tower | the K-quant projector uploaded as 3.84 GB in 6.4 s; 256 image tokens encoded in 0.35 s; peak GTT 23.46 GB with the model, drafter and tower | `muse-q4-vision-20261213T085448Z` |
+
+### Bisect of the distance to llama.cpp (package M6; CPU half measured, device half not run)
+
+Question: the device's residual distance to llama.cpp's CPU run of the same GGUF grows from 2.2e-2 after layer 13
+to 0.247 after layer 51. Is that this engine, llama.cpp's CPU arithmetic, or the file? A neutral reference
+decides: `tools/reference/exact_layers.cpp` runs the llama.cpp b11719 graph on the real UD-Q4_K_XL file on the CPU,
+one layer at a time (a layer dequantized, every row run through it, freed; FP64 accumulation; the graph of
+`MODEL-CONTRACTS.md`, validated on the tiny model to 1e-6 against an independent torch graph and to 1e-2..3e-2 against
+llama.cpp itself). llama.cpp's own `l_out` of all 52 layers was captured for the same ids
+(`llama_capture --all-layers`). Rule, written before the runs (`tools/bisect_layers.py`): device-to-exact at most
+1e-3 at every layer and exact-to-llama growing (value after layer 51 at least twice the value after layer 13) is
+llama.cpp's CPU arithmetic; device-to-exact growing is this engine, with the first layer named; both small means
+the earlier comparison was misaligned; exact-to-BF16 as large as llama.cpp-to-BF16 (ratio at least 0.9) means the
+quantized file accounts for the distance to BF16.
+
+Measured (CPU lane, `muse-q2-bisect-exact-20261213T093542Z` and `muse-q2-bisect-llama-20261213T093543Z`; q4v1 ids,
+prompts `system` (46 tokens) and `factual` (70); exact run 216 s wall, 1,618 s CPU, 16 threads; not cut):
+
+| Layer | exact to llama.cpp, last position (mean; worst of 2) | all positions (mean) |
+| --- | --- | --- |
+| 0 | 8.42e-03 (8.64e-03) | 1.07e-02 |
+| 1 | 1.27e-02 (1.29e-02) | 1.37e-02 |
+| 3 | 1.56e-02 (1.60e-02) | 1.63e-02 |
+| 6 | 1.83e-02 (1.83e-02) | 1.86e-02 |
+| 9 | 2.05e-02 (2.09e-02) | 2.10e-02 |
+| 13 | 2.24e-02 (2.29e-02) | 2.46e-02 |
+| 17 | 2.39e-02 (2.42e-02) | 2.80e-02 |
+| 21 | 3.22e-02 (3.24e-02) | 3.17e-02 |
+| 25 | 4.48e-02 (4.71e-02) | 3.78e-02 |
+| 29 | 5.54e-02 (5.65e-02) | 3.96e-02 |
+| 33 | 5.65e-02 (6.05e-02) | 3.87e-02 |
+| 37 | 8.96e-02 (9.73e-02) | 4.79e-02 |
+| 41 | 1.22e-01 (1.33e-01) | 5.50e-02 |
+| 45 | 1.53e-01 (1.70e-01) | 6.73e-02 |
+| 49 | 1.59e-01 (1.88e-01) | 8.71e-02 |
+| 50 | 1.51e-01 (1.81e-01) | 8.93e-02 |
+| 51 | 1.33e-01 (1.44e-01) | 8.53e-02 |
+Relative L2, ||llama.cpp - exact|| / ||exact||; the full 52-layer curve is `docs/artifacts/bisect-cpu-last.txt` and
+`bisect-cpu-all.txt` (with per-prompt values in the `.json` files). Alignment check: exact layer 13 against llama.cpp
+layer 13 is 2.2e-2, against layers 12 and 14 it is 0.60 and 0.58, so the two captures are aligned (llama.cpp's
+`l_out-n` is the residual after layer n, as the engine's tap n).
+
+What the CPU half shows:
+
+1. **The exact run reproduces the growth.** Exact-to-llama.cpp is 8.4e-3 after layer 0, 2.2e-2 after layer 13,
+   4.5e-2 after layer 25, 9.0e-2 after layer 37 and 0.13 to 0.16 after layers 49 to 51: x6.0 from layer 13 to 51 on the
+   last position (x3.5 over all positions). The earlier device-to-llama.cpp curve is therefore not specific to the device:
+   an FP64-accumulating reference that does not run this engine's kernels or llama.cpp's gives the same curve.
+2. **The earlier device distances sit on the exact curve.** At the four taps of the earlier three-way report, the device's
+   distance to llama.cpp and the exact run's distance to llama.cpp (same prompts, same denominator) differ by at most
+   1.1e-4 (relative):
+
+| After layer | earlier device to llama.cpp | exact to llama.cpp | lower bound on device to exact |
+| --- | --- | --- | --- |
+| 13 | 2.2350e-02 | 2.2346e-02 | 3.9e-06 |
+| 25 | 4.4791e-02 | 4.4757e-02 | 3.4e-05 |
+| 37 | 8.9483e-02 | 8.9529e-02 | 4.6e-05 |
+| 51 | 1.3676e-01 | 1.3687e-01 | 1.1e-04 |
+
+   This is a lower bound only: equal distances to llama.cpp do not prove that the device equals the exact run (that is
+   the device half, device-to-exact at most 1e-3), but a device that departed from the exact run would have to depart
+   in a direction that leaves its distance to llama.cpp unchanged to four digits at each tap.
+3. **The file accounts for the distance to BF16.** Distance of the last-position residual to the transformers BF16
+   capture `v1`:
+
+| After layer | exact to BF16 | llama.cpp to BF16 | ratio |
+| --- | --- | --- | --- |
+| 0 | 0.065 | 0.065 | 0.990 |
+| 13 | 0.074 | 0.078 | 0.957 |
+| 25 | 0.145 | 0.152 | 0.956 |
+| 37 | 0.250 | 0.252 | 0.990 |
+| 50 | 0.493 | 0.490 | 1.005 |
+| 51 | 0.714 | 0.687 | 1.040 |
+   Mean ratio over the shared taps 13, 25, 37 and 51: 1.013 (rule: at least 0.9). The quantized file alone puts the
+   residual as far from BF16 as llama.cpp does; llama.cpp's arithmetic adds about 4 percent at layers 13 and 25 and nothing
+   measurable after (at layers 50 and 51 the exact run is the farther of the two, ratios 1.005 and 1.04). The distance to BF16 at layer 51
+   is large for both (0.71 mean, 1.04 on `factual`); its cause was not looked into.
+4. **llama.cpp's f32 K/V cache changes nothing.** The capture with K and V held as f32 (`--kv f32`; the cache reports f32)
+   is bit-identical to the f16 capture (equal SHA-256, `llama-kvf32.safetensors`). The cause (the CPU flash-attention path
+   was not read) is not investigated; the result is that the K/V rounding is not part of the distance.
+
+**Verdict, CPU half (CPU data only): the distance is neither a misalignment nor a property of this engine's kernels
+alone; it is built into the quantized graph as llama.cpp's CPU arithmetic and the exact one compute it, it grows
+at the same rate as the device's, and the file accounts for the distance to BF16.** The fixed rule's two device tests
+(device-to-exact at most 1e-3 at every layer; first layer over it) need the device dump: `muse-q2-bisect` (probe
+`--taps all`, plus the one-layer replay `--replay-in`, which feeds layer L the exact residual of layer L-1 on the device)
+is written and compiled and has not run. Until it runs the statement "llama.cpp's CPU arithmetic" is the CPU-side
+reading, label: **cpu-tested, device half not run**. Q-T5 stays reported, not gated (plan 1.1).
 
 ### What ran (CPU, no device)
 

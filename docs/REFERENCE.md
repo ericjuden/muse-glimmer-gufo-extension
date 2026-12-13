@@ -152,3 +152,21 @@ each of which must break the comparison. `ReferenceEngine` also implements
 (package q4/ref's `llama_capture`) on the same tiny GGUF and compares last-position
 residuals, logits and greedy ids with the oracle: information, not a gate
 (`docs/artifacts/tiny-q4-llama-crosscheck.json`).
+
+## Layer-by-layer exact run and llama.cpp's `l_out` of every layer (package M6)
+
+`tools/reference/exact_layers.cpp` (target `muse_glimmer_exact_layers`, test-only, never in a provider) is the
+exact CPU run of the GGUF graph for a real file: the file is mapped read-only; for each layer it dequantizes that
+layer's tensors (about 2.3 GB of FP32 for the 30B model), runs every row of every prompt through it with the
+double-accumulating arithmetic of `reference.cpp`, and frees it; the process stays under 8 GiB. Output per prompt:
+`resid.<case>` [52][T][6656] (the residual after each layer at every position) and `ids.<case>`. The matrix product
+splits its output rows over a worker pool that the tool provides (`SetReferenceParallel`); every output is one
+sequential sum, so the result does not depend on the thread count.
+
+`llama_capture --all-layers` (also `--kv f16|f32`, `--flash auto|off`) writes the same layout from llama.cpp b11719:
+`resid.<case>` holds `l_out-0` .. `l_out-51` at every position (the last block's output is not cut to the last
+row because logits are requested at every position). It is built as a second binary, `llama_capture_layers`, in the
+same CPU-only build tree (`build_llama_capture.sh <build> <binary> <src>`), so the q4v1 tool is not replaced.
+Both files and their hashes: `docs/artifacts/exact.DONE.txt`, `llama.DONE.txt`. Payloads
+`muse-q2-bisect-exact.sh` and `muse-q2-bisect-llama.sh` (`# lane: cpu`, need 8 GiB) in `docs/RECIPES.md` section 9.
+

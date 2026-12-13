@@ -1,0 +1,79 @@
+Distances to the exact run, relative L2, last position, mean over 2 cases (factual, system)
+layer  exact->llama (worst)
+    0  8.416e-03  (8.641e-03)
+    1  1.266e-02  (1.288e-02)
+    2  1.476e-02  (1.509e-02)
+    3  1.556e-02  (1.595e-02)
+    4  1.829e-02  (1.834e-02)
+    5  1.804e-02  (1.824e-02)
+    6  1.831e-02  (1.832e-02)
+    7  1.859e-02  (1.862e-02)
+    8  1.920e-02  (1.942e-02)
+    9  2.049e-02  (2.090e-02)
+   10  2.174e-02  (2.222e-02)
+   11  2.081e-02  (2.109e-02)
+   12  2.159e-02  (2.209e-02)
+   13  2.236e-02  (2.292e-02)
+   14  2.384e-02  (2.444e-02)
+   15  2.270e-02  (2.326e-02)
+   16  2.288e-02  (2.337e-02)
+   17  2.389e-02  (2.423e-02)
+   18  2.466e-02  (2.467e-02)
+   19  2.645e-02  (2.696e-02)
+   20  2.970e-02  (3.015e-02)
+   21  3.217e-02  (3.237e-02)
+   22  3.663e-02  (3.782e-02)
+   23  3.928e-02  (4.060e-02)
+   24  4.395e-02  (4.564e-02)
+   25  4.481e-02  (4.706e-02)
+   26  4.898e-02  (5.036e-02)
+   27  5.307e-02  (5.342e-02)
+   28  5.494e-02  (5.611e-02)
+   29  5.540e-02  (5.654e-02)
+   30  5.532e-02  (5.622e-02)
+   31  5.767e-02  (5.893e-02)
+   32  5.450e-02  (5.721e-02)
+   33  5.650e-02  (6.049e-02)
+   34  6.549e-02  (7.122e-02)
+   35  7.260e-02  (7.986e-02)
+   36  8.208e-02  (9.014e-02)
+   37  8.963e-02  (9.726e-02)
+   38  9.457e-02  (1.020e-01)
+   39  1.039e-01  (1.115e-01)
+   40  1.129e-01  (1.222e-01)
+   41  1.219e-01  (1.327e-01)
+   42  1.306e-01  (1.432e-01)
+   43  1.393e-01  (1.548e-01)
+   44  1.485e-01  (1.645e-01)
+   45  1.530e-01  (1.702e-01)
+   46  1.511e-01  (1.752e-01)
+   47  1.539e-01  (1.797e-01)
+   48  1.566e-01  (1.840e-01)
+   49  1.587e-01  (1.885e-01)
+   50  1.509e-01  (1.809e-01)
+   51  1.334e-01  (1.441e-01)
+
+Distance to the BF16 transformers capture v1 (last position, mean over cases)
+layer  exact        llama.cpp    
+    0  6.473e-02    6.536e-02
+   13  7.426e-02    7.758e-02
+   25  1.452e-01    1.519e-01
+   37  2.495e-01    2.521e-01
+   50  4.929e-01    4.903e-01
+   51  7.139e-01    6.866e-01
+
+Earlier device-to-llama (docs/artifacts/q4-taps-three-way.json, same cases, last position, denominator llama.cpp) beside the exact run's distance to llama.cpp, same denominator
+layer  earlier device->llama   exact->llama   lower bound on device->exact (triangle)
+   13  2.2350e-02             2.2346e-02     3.9e-06
+   25  4.4791e-02             4.4757e-02     3.4e-05
+   37  8.9483e-02             8.9529e-02     4.6e-05
+   51  1.3676e-01             1.3687e-01     1.1e-04
+
+VERDICT: CPU half: exact-to-llama grows (x6.0 from layer 13 to layer 51); the device half decides between this engine and llama.cpp's arithmetic.
+  exact_to_llama_growth_51_over_13: 5.963603467473218
+  exact_to_llama_growing: True
+  exact_to_llama_small: False
+  exact_to_bf16_over_llama_to_bf16: 1.0126035862989837
+  file_accounts_for_bf16_distance: True
+  cpu_half: True
+alignment check, exact layer 13 against llama.cpp layer 13+shift: {'-1': 0.6038061339932227, '0': 0.022361449463531954, '1': 0.5798176730067132}
