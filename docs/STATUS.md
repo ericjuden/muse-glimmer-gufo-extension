@@ -1,7 +1,8 @@
 # Status
 
 Labels: written / compiled / cpu-tested / measured / assumed. Nothing here is
-measured on a device yet.
+measured on a device yet. "cpu-tested" below was run on the compute host on the
+CPU (HIP and ROCm devices hidden) at the commit named in the results file.
 
 ## Package P1 (scaffold)
 
@@ -40,6 +41,11 @@ patch, a linear layer, not a convolution); the position table is `[1024, 1536]`.
 
 ## Deviations from the plan
 
-See the "Deviations" section of the plan file; recorded there by P1:
-the real-shard check is a second ctest (`muse_glimmer.weight_map_real`) so the
-offline weight-map test reports pass, not skipped.
+The real-shard check is a second ctest (`muse_glimmer.weight_map_real`) so the
+offline weight-map test reports pass, not skipped. Also: tap requests live in
+`AppendOptions`; unknown config keys are refused; each text layer has 12
+tensors (not 13).
+
+SDK route (`gufo extension install`, empty store and HOME): module built,
+`Installed muse_glimmer 0.1.0`. In-tree configure and build of all four
+targets: ok. `tools/dev/check.sh lint`, `configure`, `syntax`: ok.
