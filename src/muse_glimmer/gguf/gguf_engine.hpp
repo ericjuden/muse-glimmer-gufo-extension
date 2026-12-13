@@ -10,6 +10,7 @@
 
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/gguf/draft_host.hpp"
+#include "muse_glimmer/gguf/prefill_route.hpp"
 
 namespace muse_glimmer {
 
@@ -27,6 +28,16 @@ struct GgufFiles;  // gguf_files.hpp
 std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
                                          std::uint32_t context,
                                          std::string* error);
+
+// The same with the prompt-reading route (--muse-prefill); kExact is the
+// call above. With kFast, `*fast_bytes` (when non-null) receives the device
+// bytes the fast route adds to the engine's claim (gguf_plan
+// FastPrefillPlan::Total(); 0 with kExact).
+std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
+                                         std::uint32_t context,
+                                         PrefillRoute prefill,
+                                         std::string* error,
+                                         std::uint64_t* fast_bytes = nullptr);
 
 // The DraftHost side of an engine CreateGgufEngine returned (null for an
 // engine that is not a DraftHost).

@@ -1,0 +1,120 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-prefill.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-prefill.build/DartConfiguration.tcl
+Test project <work>/muse-q2-prefill.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 259
+    Start 259: muse_glimmer.prefill_fast_cpu
+
+259: Test command: <work>/muse-q2-prefill.build/extensions/build/muse_glimmer/build/muse_glimmer_prefill_fast_cpu_test "<work>/muse-q2-prefill/tests/fixtures/tiny"
+259: Working Directory: <work>/muse-q2-prefill.build/extensions/build/muse_glimmer/build
+259: Test timeout computed to be: 1500
+259: Q8_0 random k=256                           8 rows x    256: BF16 equal yes (96.0% of values changed by the rounding)
+259: Q8_0 random k=6656                          8 rows x   6656: BF16 equal yes (98.1% of values changed by the rounding)
+259: Q8_0 all-ones k=256                         8 rows x    256: BF16 equal yes (92.2% of values changed by the rounding)
+259: Q8_0 all-ones k=6656                        8 rows x   6656: BF16 equal yes (89.1% of values changed by the rounding)
+259: Q8_0 all-zero k=256                         8 rows x    256: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q8_0 all-zero k=6656                        8 rows x   6656: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q4_K random k=256                           8 rows x    256: BF16 equal yes (98.4% of values changed by the rounding)
+259: Q4_K random k=6656                          8 rows x   6656: BF16 equal yes (99.4% of values changed by the rounding)
+259: Q4_K all-ones k=256                         8 rows x    256: BF16 equal yes (100.0% of values changed by the rounding)
+259: Q4_K all-ones k=6656                        8 rows x   6656: BF16 equal yes (100.0% of values changed by the rounding)
+259: Q4_K all-zero k=256                         8 rows x    256: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q4_K all-zero k=6656                        8 rows x   6656: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q5_K random k=256                           8 rows x    256: BF16 equal yes (99.8% of values changed by the rounding)
+259: Q5_K random k=6656                          8 rows x   6656: BF16 equal yes (99.4% of values changed by the rounding)
+259: Q5_K all-ones k=256                         8 rows x    256: BF16 equal yes (100.0% of values changed by the rounding)
+259: Q5_K all-ones k=6656                        8 rows x   6656: BF16 equal yes (100.0% of values changed by the rounding)
+259: Q5_K all-zero k=256                         8 rows x    256: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q5_K all-zero k=6656                        8 rows x   6656: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q6_K random k=256                           8 rows x    256: BF16 equal yes (98.1% of values changed by the rounding)
+259: Q6_K random k=6656                          8 rows x   6656: BF16 equal yes (97.9% of values changed by the rounding)
+259: Q6_K all-ones k=256                         8 rows x    256: BF16 equal yes (100.0% of values changed by the rounding)
+259: Q6_K all-ones k=6656                        8 rows x   6656: BF16 equal yes (98.6% of values changed by the rounding)
+259: Q6_K all-zero k=256                         8 rows x    256: BF16 equal yes (0.0% of values changed by the rounding)
+259: Q6_K all-zero k=6656                        8 rows x   6656: BF16 equal yes (0.0% of values changed by the rounding)
+259: F32 random bits and specials                1 rows x   4096: BF16 equal yes (99.9% of values changed by the rounding)
+259: blk.0.attn_k.weight rows 0                 16 rows x    256: BF16 equal yes (98.4% of values changed by the rounding)
+259: blk.0.attn_k.weight rows 56                16 rows x    256: BF16 equal yes (99.4% of values changed by the rounding)
+259: blk.0.attn_k.weight rows 112               16 rows x    256: BF16 equal yes (99.0% of values changed by the rounding)
+259: blk.0.attn_q.weight rows 0                 16 rows x    256: BF16 equal yes (97.7% of values changed by the rounding)
+259: blk.0.attn_q.weight rows 120               16 rows x    256: BF16 equal yes (98.5% of values changed by the rounding)
+259: blk.0.attn_q.weight rows 240               16 rows x    256: BF16 equal yes (98.1% of values changed by the rounding)
+259: token_embd.weight rows 0                   16 rows x    256: BF16 equal yes (98.4% of values changed by the rounding)
+259: token_embd.weight rows 248                 16 rows x    256: BF16 equal yes (99.0% of values changed by the rounding)
+259: token_embd.weight rows 496                 16 rows x    256: BF16 equal yes (98.3% of values changed by the rounding)
+259: blk.0.ffn_down.weight rows 0               16 rows x    512: BF16 equal yes (93.0% of values changed by the rounding)
+259: blk.0.ffn_down.weight rows 120             16 rows x    512: BF16 equal yes (92.6% of values changed by the rounding)
+259: blk.0.ffn_down.weight rows 240             16 rows x    512: BF16 equal yes (93.7% of values changed by the rounding)
+259: blk.2.attn_output.weight rows 0            16 rows x    256: BF16 equal yes (94.5% of values changed by the rounding)
+259: blk.2.attn_output.weight rows 120          16 rows x    256: BF16 equal yes (94.0% of values changed by the rounding)
+259: blk.2.attn_output.weight rows 240          16 rows x    256: BF16 equal yes (95.9% of values changed by the rounding)
+259: output.weight rows 0                       16 rows x    256: BF16 equal yes (99.2% of values changed by the rounding)
+259: output.weight rows 248                     16 rows x    256: BF16 equal yes (99.2% of values changed by the rounding)
+259: output.weight rows 496                     16 rows x    256: BF16 equal yes (99.1% of values changed by the rounding)
+259: tiny_q4.gguf: 6 (type, shape) classes checked
+259: Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB
+259: Muse-Glimmer GGUF engine: device memory claim 17.077 GB (17077123136 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB, fast prefill 0.736 GB
+259: chunk 1024: 0.736 GB; chunk 2048: 1.143 GB
+259: stage timers (scripted clock):
+259:   product_ffn_up       2.0000 s    40.0%  (1)
+259:   dequant              1.0000 s    20.0%  (1)
+259:   other                2.0000 s    40.0%  (0)
+259:   sum                  5.0000 s  (wall 5.0000 s)
+259: prefill_fast_cpu: ok
+1/2 Test #259: muse_glimmer.prefill_fast_cpu ........   Passed    0.18 sec
+test 260
+    Start 260: muse_glimmer.prefill_fast_cpu_real
+
+260: Test command: <work>/muse-q2-prefill.build/extensions/build/muse_glimmer/build/muse_glimmer_prefill_fast_cpu_test "--real"
+260: Working Directory: <work>/muse-q2-prefill.build/extensions/build/muse_glimmer/build
+260: Test timeout computed to be: 1500
+260: blk.0.ffn_gate.weight rows 0               16 rows x   6656: BF16 equal yes (97.1% of values changed by the rounding)
+260: blk.0.ffn_gate.weight rows 9976            16 rows x   6656: BF16 equal yes (97.0% of values changed by the rounding)
+260: blk.0.ffn_gate.weight rows 19952           16 rows x   6656: BF16 equal yes (96.8% of values changed by the rounding)
+260: blk.0.ffn_down.weight rows 0               16 rows x  19968: BF16 equal yes (90.1% of values changed by the rounding)
+260: blk.0.ffn_down.weight rows 3320            16 rows x  19968: BF16 equal yes (89.4% of values changed by the rounding)
+260: blk.0.ffn_down.weight rows 6640            16 rows x  19968: BF16 equal yes (89.5% of values changed by the rounding)
+260: blk.0.attn_output.weight rows 0            16 rows x   4096: BF16 equal yes (91.3% of values changed by the rounding)
+260: blk.0.attn_output.weight rows 3320         16 rows x   4096: BF16 equal yes (89.9% of values changed by the rounding)
+260: blk.0.attn_output.weight rows 6640         16 rows x   4096: BF16 equal yes (89.7% of values changed by the rounding)
+260: token_embd.weight rows 0                   16 rows x   6656: BF16 equal yes (94.8% of values changed by the rounding)
+260: token_embd.weight rows 101016              16 rows x   6656: BF16 equal yes (96.6% of values changed by the rounding)
+260: token_embd.weight rows 202032              16 rows x   6656: BF16 equal yes (97.1% of values changed by the rounding)
+260: blk.0.attn_q.weight rows 0                 16 rows x   6656: BF16 equal yes (87.9% of values changed by the rounding)
+260: blk.0.attn_q.weight rows 2040              16 rows x   6656: BF16 equal yes (90.3% of values changed by the rounding)
+260: blk.0.attn_q.weight rows 4080              16 rows x   6656: BF16 equal yes (90.2% of values changed by the rounding)
+260: blk.45.attn_output.weight rows 0           16 rows x   4096: BF16 equal yes (96.8% of values changed by the rounding)
+260: blk.45.attn_output.weight rows 3320        16 rows x   4096: BF16 equal yes (96.7% of values changed by the rounding)
+260: blk.45.attn_output.weight rows 6640        16 rows x   4096: BF16 equal yes (96.9% of values changed by the rounding)
+260: output.weight rows 0                       16 rows x   6656: BF16 equal yes (96.8% of values changed by the rounding)
+260: output.weight rows 101016                  16 rows x   6656: BF16 equal yes (96.7% of values changed by the rounding)
+260: output.weight rows 202032                  16 rows x   6656: BF16 equal yes (97.0% of values changed by the rounding)
+260: blk.0.attn_k.weight rows 0                 16 rows x   6656: BF16 equal yes (96.8% of values changed by the rounding)
+260: blk.0.attn_k.weight rows 120               16 rows x   6656: BF16 equal yes (96.8% of values changed by the rounding)
+260: blk.0.attn_k.weight rows 240               16 rows x   6656: BF16 equal yes (96.6% of values changed by the rounding)
+260: blk.0.attn_gate.weight rows 0              16 rows x   6656: BF16 equal yes (97.1% of values changed by the rounding)
+260: blk.0.attn_gate.weight rows 2040           16 rows x   6656: BF16 equal yes (96.4% of values changed by the rounding)
+260: blk.0.attn_gate.weight rows 4080           16 rows x   6656: BF16 equal yes (96.6% of values changed by the rounding)
+260: Muse-Glimmer-30B-UD-Q5_K_XL.gguf: 9 (type, shape) classes checked
+260: prefill_fast_cpu: ok
+2/2 Test #260: muse_glimmer.prefill_fast_cpu_real ...   Passed    0.31 sec
+
+The following tests passed:
+	muse_glimmer.prefill_fast_cpu
+	muse_glimmer.prefill_fast_cpu_real
+
+100% tests passed out of 2
+
+Label Time Summary:
+cpu             =   0.49 sec*proc (2 tests)
+gguf            =   0.49 sec*proc (2 tests)
+muse_glimmer    =   0.49 sec*proc (2 tests)
+prefill         =   0.49 sec*proc (2 tests)
+real            =   0.31 sec*proc (1 test)
+
+Total Test time (real) =   0.51 sec

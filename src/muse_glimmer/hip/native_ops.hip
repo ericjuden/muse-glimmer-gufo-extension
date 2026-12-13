@@ -492,7 +492,8 @@ struct Blas::Impl {
   static constexpr std::size_t kWorkspaceBytes = 80ULL << 20;
   hipblasLtHandle_t handle = nullptr;
   DeviceBuffer workspace{kWorkspaceBytes}, scores, repeated_values;
-  std::map<std::tuple<std::size_t, std::size_t, std::size_t>,
+  // (rows, out, in, FP32 output)
+  std::map<std::tuple<std::size_t, std::size_t, std::size_t, bool>,
            std::unique_ptr<Plan>>
       plans;
   std::map<std::tuple<bool, std::size_t, std::size_t, std::size_t, std::size_t,
@@ -532,8 +533,9 @@ struct Blas::Impl {
                                ": hipBLASLt has no algorithm for this shape");
     plan.algorithm = result.algo;
   }
-  Plan& Resolve(std::size_t rows, std::size_t out, std::size_t in) {
-    const auto key = std::make_tuple(rows, out, in);
+  Plan& Resolve(std::size_t rows, std::size_t out, std::size_t in,
+                bool float_output = false) {
+    const auto key = std::make_tuple(rows, out, in, float_output);
     if (auto found = plans.find(key); found != plans.end())
       return *found->second;
     auto plan = std::make_unique<Plan>();
@@ -555,8 +557,9 @@ struct Blas::Impl {
     LtCheck(hipblasLtMatrixLayoutCreate(&plan->input, HIP_R_16BF, in, rows,
                                         Int(in)),
             "create Muse-Glimmer input layout");
-    LtCheck(hipblasLtMatrixLayoutCreate(&plan->output, HIP_R_16BF, out, rows,
-                                        Int(out)),
+    LtCheck(hipblasLtMatrixLayoutCreate(&plan->output,
+                                        float_output ? HIP_R_32F : HIP_R_16BF,
+                                        out, rows, Int(out)),
             "create Muse-Glimmer output layout");
     Select(*plan, "select Muse-Glimmer matmul algorithm");
     return *plans.emplace(key, std::move(plan)).first->second;
@@ -650,6 +653,31 @@ void Blas::Linear(const void* input, const void* weight, void* output,
                       plan.output, output, plan.output, &plan.algorithm,
                       impl_->workspace.data(), impl_->workspace.size(), stream),
       "Muse-Glimmer affine");
+}
+void Blas::LinearFloatOutput(const void* input, const void* weight,
+                             float* output, std::size_t rows, std::size_t out,
+                             std::size_t in, hipStream_t stream) {
+  if (!rows || !out || !in)
+    throw std::invalid_argument("empty Muse-Glimmer affine");
+  auto& plan = impl_->Resolve(rows, out, in, true);
+  constexpr float alpha = 1.F, beta = 0.F;
+  LtCheck(
+      hipblasLtMatmul(impl_->handle, plan.operation, &alpha, weight,
+                      plan.weight, input, plan.input, &beta, output,
+                      plan.output, output, plan.output, &plan.algorithm,
+                      impl_->workspace.data(), impl_->workspace.size(), stream),
+      "Muse-Glimmer affine with FP32 output");
+}
+bool Blas::FloatOutputAvailable(std::size_t rows, std::size_t out,
+                                std::size_t in) noexcept {
+  if (!rows || !out || !in)
+    return false;
+  try {
+    (void)impl_->Resolve(rows, out, in, true);
+    return true;
+  } catch (...) {
+    return false;
+  }
 }
 void Blas::Attention(const void* query, const void* key, const void* value,
                      void* output, std::size_t queries, std::size_t keys,

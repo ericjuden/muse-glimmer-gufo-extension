@@ -328,6 +328,86 @@ speculative drafts; the engine's taps are layer outputs, so the drafter's
   normed: no final norm, no logit scale, no soft-cap (both monotonic), lowest
   id on ties.
 
+## Fast prefill (package M3, option `--muse-prefill fast`, off by default)
+
+Own work (MIT). Implemented by `src/muse_glimmer/gguf/hip/prefill_fast.{hpp,hip}`
+(kernels and the hipBLASLt call), `prefill_fast_decode.hpp` (the per-element
+rounding, shared by the device kernel and the CPU test) and
+`gguf/gguf_plan.*` (`SplitFastAppend`, `PlanFastPrefill`). The route follows
+Gufo v0.41.0's own prefill (`prefill_gemm.hip` dequantizes to BF16,
+`hipblaslt_gemm.hip` multiplies with an FP32 output layout); nothing of it is
+vendored. Labels: **written**, **compiled**, **cpu-tested** as in
+docs/STATUS.md; nothing here has run on the device.
+
+### When it is taken
+
+- Only with `GgufEngineOptions::prefill = kFast` (provider: `--muse-prefill
+  fast`). With `kExact` (the default) `SplitFastAppend` is not called, no
+  scratch is allocated, the claim is the 0.3.0 one and every launch is the
+  0.3.0 launch.
+- An append of at least `fast_min_rows` (96) rows is cut into chunks of up to
+  `fast_chunk_rows` (1,024; a multiple of 64 up to 4,096) while at least 96
+  rows remain; a remainder below 96 rows goes through the exact 64-row chunks.
+  1,925 rows: 1,024 + 901 fast; 1,100 rows: 1,024 fast, then 64 + 12 exact;
+  95 rows: exactly the 0.3.0 split. Decode steps and drafted rounds (1 to 16
+  rows) never take it.
+- Inside a fast chunk only the eight projections of each layer change (q, k,
+  v, gate, attn_output, ffn_gate, ffn_up, ffn_down). Embedding, norms, RoPE,
+  the K/V write (binary16), attention, the gate, SwiGLU, residual adds, taps
+  and the head (`output.weight`, always the exact kernel) are the 0.3.0 ones.
+
+### What is rounded where
+
+| Step | Input | Output | Rounding |
+| --- | --- | --- | --- |
+| Weight dequantization (`DequantToBf16`, one launch per matrix and chunk, one thread per 16 values) | stored blocks (Q4_K, Q5_K, Q6_K, Q8_0; F32 accepted) | the whole matrix, BF16, row-major `[out, in]`, in one scratch buffer | the vendored block decode (`quant_blocks.hpp` `DecodeQuantSub16`) gives `scale * q - offset` in FP32 with contraction off, exactly the CPU dequantizer's value (**cpu-tested**, `gguf_kquant_cpu`); then round to nearest even (`numerics.hpp` `RoundBf16`). `muse_glimmer.prefill_fast_cpu` checks every element of hand-built blocks and of every (type, shape) class of the tiny and the three real files against `RoundBf16` of the CPU dequantizer, bit for bit (**cpu-tested**) |
+| Activations into a product (`ActivationsToBf16`) | the FP32 rows the exact route would multiply (normed rows, the gated attention output, the SwiGLU output) | BF16 | round to nearest even; NaN stays NaN; values beyond the BF16 range become infinity (so an overflow is seen, not hidden) |
+| Product (`native::Blas`, hipBLASLt, BF16 in, compute type FP32) | BF16 rows (padded with zeros to a multiple of 64 rows) and the BF16 matrix | FP32 rows | the summation order is the hipBLASLt solution's (not specified, may differ between row counts). Output layout FP32 when hipBLASLt has a solution for the shape: no rounding after the accumulation. Otherwise (probed per shape when the engine opens, printed as `product output fp32` or `bf16-widened`) the output is rounded to BF16 by hipBLASLt and widened exactly to FP32 |
+| Everything after the product | FP32 | FP32 | unchanged (the 0.3.0 route) |
+
+Consequences:
+
+- G-inv does not hold inside a fast chunk: a row's bits can depend on the
+  chunk's row count and on the solution hipBLASLt picks for it. The same
+  append on the same engine options gives the same bits only if the solution
+  is deterministic (an FP32-output split-K solution with atomic adds would
+  not be); `muse_glimmer.gpu.q4_prefill` checks a 16-row append after a fast
+  512-row prefill across two engines, bit for bit.
+- K and V of a fast prefill differ from the exact ones; decode steps after it
+  read them. The runner adds `prefill=fast` to the compatibility identity
+  (the key of cached state), so the two routes never share cached state. Prefix reuse and a
+  fresh run differ in bits when the fast route is on.
+- The error added per product is the BF16 rounding of both operands
+  (relative 2^-9 per element at most, unbiased) under FP32 accumulation. The
+  plan's gates (F-1 to F-4, `plans/muse-quant-2.md` 1.1) judge it against the
+  llama.cpp capture and against the exact route.
+
+### Why BF16 and not binary16
+
+- One element type for both operands: `native::Blas` takes one input type,
+  and its BF16 route (BF16 weights, FP32 compute) is the one release 0.1.0
+  qualified on this device. Gufo's own prefill makes the same choice.
+- Range. The activations entering `ffn_down` (SwiGLU output) and
+  `attn_output` are not normed; binary16 overflows at 65,504, BF16 has the
+  FP32 range. An overflow in binary16 would become an infinity in the
+  residual stream; in BF16 the cost is precision only.
+- Precision is spent where it is cheap to judge: binary16 would hold the
+  dequantized weights about 8 times more precisely (11 against 8 significant
+  bits), but the K-quant value `scale * q - offset` is not exact in either
+  type, and the official weights the quantizer started from are themselves
+  BF16.
+
+### Memory (added to the claim only when the route is on; **cpu-tested** arithmetic)
+
+At the official dimensions and chunk 1,024: 736,235,264 bytes (0.736 GB) =
+BF16 weight scratch 265,814,016 (one matrix, the largest: 19,968 x 6,656) +
+BF16 chunk input 40,894,464 + BF16 chunk output 40,894,464 (allocated only
+for shapes without an FP32 output; counted always) + chunk activations
+beyond the exact route's 64 rows 0.305 GB + hipBLASLt workspace 80 MiB.
+Chunk 2,048: 1.143 GB. The engine's line ends with `fast prefill 0.736 GB`
+(17.077 GB in all at context 8,192 with the UD-Q4_K_XL file); the runner
+adds the same bytes to its temporary scratch claim.
+
 ## DFlash drafter (release 0.3.0, package Q4 draft-core)
 
 Specification: llama.cpp b11719 (commit `5aeac37a3`, MIT), read from a shallow

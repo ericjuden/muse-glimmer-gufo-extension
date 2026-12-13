@@ -1020,6 +1020,66 @@ if(TARGET muse_glimmer_gguf_session_test)
 endif()
 # ---- end M4 (verify) ----
 
+# ---- M3 (prefill) -----------------------------------------------------------
+# The fast prompt-reading route of the GGUF engine (--muse-prefill fast, off by
+# default): per chunk of up to 1,024 rows each matrix is dequantized once to
+# BF16 (the vendored block decode, round to nearest even) and multiplied by
+# hipBLASLt through native::Blas (docs/MODEL-CONTRACTS.md, "Fast prefill").
+# Device code keeps P4's options. The stage timers (gguf/gguf_profile.hpp) are
+# header-only.
+if(TARGET gufo_muse_glimmer_hip)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES src/muse_glimmer/gguf/hip/prefill_fast.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+endif()
+
+# CPU: the BF16 rounding of the dequantized weights (the kernel's own decode
+# compiled for the host) against RoundBf16 of the vendored CPU dequantizer on
+# hand-built blocks and every (type, shape) class of the tiny GGUF; the fast
+# append split, the memory claim, --muse-prefill and the stage timers. With
+# --real the same rounding on every class of the real file
+# (GUFO_MUSE_GLIMMER_GGUF_FILE, else GUFO_MUSE_GLIMMER_GGUF; exit 77 without).
+gufo_extension_target(
+  NAME muse_glimmer_prefill_fast_cpu_test
+  SOURCES tests/prefill_fast_cpu_test.cpp ${_muse_glimmer_gguf_cpu} ${_muse_glimmer_gguf_oracle}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_prefill_fast_cpu_test)
+  target_include_directories(muse_glimmer_prefill_fast_cpu_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties(
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/prefill_fast_cpu_test.cpp"
+    ${_muse_glimmer_gguf_oracle}
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.prefill_fast_cpu COMMAND muse_glimmer_prefill_fast_cpu_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.prefill_fast_cpu PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;prefill")
+  add_test(NAME muse_glimmer.prefill_fast_cpu_real COMMAND muse_glimmer_prefill_fast_cpu_test --real)
+  set_tests_properties(muse_glimmer.prefill_fast_cpu_real PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;prefill;real" SKIP_RETURN_CODE 77)
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane. Gates F-1 to
+# F-4, prefill tokens/s of both routes, the 16-row append bits across two
+# engines (header of tests/gpu_q4_prefill_test.cpp).
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_prefill_test
+  SOURCES tests/gpu_q4_prefill_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_prefill_test)
+  target_include_directories(muse_glimmer_gpu_q4_prefill_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_GGUF_FILE (or GUFO_MUSE_GLIMMER_GGUF) and
+  # GUFO_MUSE_GLIMMER_Q4_REFERENCE; exit 77 (skipped) without them.
+  add_test(NAME muse_glimmer.gpu.q4_prefill COMMAND muse_glimmer_gpu_q4_prefill_test)
+  set_tests_properties(muse_glimmer.gpu.q4_prefill PROPERTIES
+    LABELS "muse_glimmer;gpu;prefill;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end M3 (prefill) -------------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

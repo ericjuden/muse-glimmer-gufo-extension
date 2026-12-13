@@ -184,7 +184,8 @@ The quantized model with the drafter (a directory holding the three GGUF files;
 the tokenizer files come from the model's own install or `--muse-tokenizer`):
 
     gufo serve llm --model <gguf dir> --sessions 1 --muse-tokenizer <tokenizer dir> \
-        [--muse-ctx 8192] [--muse-draft-max 4] [--muse-dflash <file>] [--muse-mmproj <file>]
+        [--muse-ctx 8192] [--muse-draft-max 4] [--muse-dflash <file>] [--muse-mmproj <file>] \
+        [--muse-prefill exact|fast]
     gufo prompt --model <gguf dir> --muse-tokenizer <tokenizer dir> -p "Hello"
 
 `--muse-draft-max N` (0 to 15) sets the draft length: **15 for tool-calling
@@ -197,6 +198,15 @@ logits an undrafted run would use. The tokenizer component is
 (`--muse-tokenizer`); the chat template is the one embedded in the GGUF (an
 older revision than the official one: [docs/RUNNER.md](docs/RUNNER.md)).
 Details, host contract and limits: [docs/RUNNER.md](docs/RUNNER.md).
+
+`--muse-prefill fast` (default `exact`) reads prompts of 96 tokens or more
+through a BF16 route: per chunk of up to 1,024 tokens each matrix is
+dequantized once to BF16 and multiplied by hipBLASLt, with 0.736 GB more
+device memory. It changes the arithmetic of the prompt's rows (decoding and
+drafted rounds keep the exact route), so a fast run and an exact run need not
+give the same tokens, and cached state is not shared between the two. Not yet
+run on the device: [docs/MODEL-CONTRACTS.md](docs/MODEL-CONTRACTS.md) "Fast
+prefill", [docs/STATUS.md](docs/STATUS.md) "Package M3".
 
 The BF16 model:
 

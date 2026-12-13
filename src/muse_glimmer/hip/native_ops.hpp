@@ -8,7 +8,8 @@
 // rounding, centered `1 + w`, plain `w` and weightless variants), RoPE from
 // host tables, attention masks by absolute key range and sliding window,
 // FP32 softmax with a reciprocal epilogue. New: sigmoid gate, softcap, FP32
-// row softmax. Removed: MoE routing, gather/accumulate, layer norm, GELU.
+// row softmax, the FP32-output affine of the GGUF engine's fast prefill.
+// Removed: MoE routing, gather/accumulate, layer norm, GELU.
 #pragma once
 
 #include <hip/hip_runtime.h>
@@ -114,6 +115,17 @@ public:
   void Linear(const void* input, const void* weight, void* output,
               std::size_t rows, std::size_t output_width,
               std::size_t input_width, hipStream_t stream);
+  // The same product with an FP32 output: BF16 in, FP32 accumulation, no
+  // output rounding (the GGUF engine's fast prefill). Throws
+  // std::runtime_error when hipBLASLt has no algorithm for this type
+  // combination and shape on the device; FloatOutputAvailable asks first.
+  void LinearFloatOutput(const void* input, const void* weight, float* output,
+                         std::size_t rows, std::size_t output_width,
+                         std::size_t input_width, hipStream_t stream);
+  // Whether hipBLASLt offers the FP32-output product for this shape (the
+  // plan it resolves is kept for LinearFloatOutput).
+  bool FloatOutputAvailable(std::size_t rows, std::size_t output_width,
+                            std::size_t input_width) noexcept;
   // Eager attention of `queries` rows at absolute positions
   // query_start.. over `keys` cache rows at absolute positions key_start..
   // (key/value point at the cache row of key_start). Scores and

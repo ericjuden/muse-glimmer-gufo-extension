@@ -21,9 +21,20 @@
 // from EXACT (tools/reference/exact_layers.cpp; for L = 0 the embedded rows)
 // and the dump gets replay.<case> [layers][T][H] and replay_layers [layers].
 // A replay needs no --taps and runs before the ordinary forward.
+
+//       [--prefill exact|fast] [--fast-chunk N] [--fast-min-rows N]
+//       [--fast-output fp32|bf16] [--profile]
 //
 // --gemv 0 turns off the single-row GEMV route of one-token appends and the
 // one-row head (GgufEngineOptions::gemv_decode, on by default).
+// --prefill fast reads prompts of at least --fast-min-rows (default 96) ids
+// through the fast route in chunks of --fast-chunk rows (default 1024; a
+// multiple of 64 up to 4096, 2048 to compare); --fast-output bf16 forces the
+// BF16 product output (default: FP32 where hipBLASLt has it). --profile
+// prints the time per stage of each case's prefill (with its last-row head)
+// and of its first greedy step (needs --greedy 2 or more); every stage
+// boundary then waits for the device, so profiled totals are slower than
+// unprofiled ones and only the split is meant.
 // --gguf names the main GGUF or the directory holding it; --tiny accepts a
 // test model of other dimensions (the official dimensions are required
 // otherwise). --ids-file reads the ids.<case> tensors of a capture (all of
@@ -83,6 +94,10 @@ struct Arguments {
   std::size_t greedy = 0, context = 8192;
   bool grouped = muse_glimmer::GgufEngineOptions{}.grouped;
   bool gemv = muse_glimmer::GgufEngineOptions{}.gemv_decode;
+  std::string prefill = "exact", fast_output = "fp32";
+  std::size_t fast_chunk = muse_glimmer::gguf_plan::kFastChunkRows;
+  std::size_t fast_min_rows = muse_glimmer::gguf_plan::kFastMinRows;
+  bool profile = false;
 };
 
 Arguments Parse(int argc, char** argv) {
@@ -91,6 +106,10 @@ Arguments Parse(int argc, char** argv) {
     const std::string flag = argv[i];
     if (flag == "--tiny") {
       a.tiny = true;
+      continue;
+    }
+    if (flag == "--profile") {
+      a.profile = true;
       continue;
     }
     if (i + 1 >= argc)
@@ -126,6 +145,14 @@ Arguments Parse(int argc, char** argv) {
       a.grouped = value == "1";
     else if (flag == "--gemv")
       a.gemv = value == "1";
+    else if (flag == "--prefill")
+      a.prefill = value;
+    else if (flag == "--fast-chunk")
+      a.fast_chunk = std::stoull(value);
+    else if (flag == "--fast-min-rows")
+      a.fast_min_rows = std::stoull(value);
+    else if (flag == "--fast-output")
+      a.fast_output = value;
     else
       throw std::invalid_argument("unknown flag " + flag);
   }
@@ -141,6 +168,10 @@ Arguments Parse(int argc, char** argv) {
     throw std::invalid_argument("--logits must be last or all");
   if (a.kv != "f16" && a.kv != "f32")
     throw std::invalid_argument("--kv must be f16 or f32");
+  if (a.prefill != "exact" && a.prefill != "fast")
+    throw std::invalid_argument("--prefill must be exact or fast");
+  if (a.fast_output != "fp32" && a.fast_output != "bf16")
+    throw std::invalid_argument("--fast-output must be fp32 or bf16");
   return a;
 }
 
@@ -184,9 +215,18 @@ int Main(int argc, char** argv) {
   options.keep_all_rows = a.logits == "all";
   options.grouped = a.grouped;
   options.gemv_decode = a.gemv;
+  options.prefill = muse_glimmer::ParsePrefillRoute(a.prefill);
+  options.fast_chunk_rows = a.fast_chunk;
+  options.fast_min_rows = a.fast_min_rows;
+  options.fast_float_output = a.fast_output == "fp32";
+  options.profile = a.profile;
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
-  std::printf("options: kv %s, grouped %d, gemv_decode %d\n", a.kv.c_str(),
-              int(options.grouped), int(options.gemv_decode));
+  std::printf(
+      "options: kv %s, grouped %d, gemv_decode %d, prefill %s (chunk %zu, "
+      "minimum %zu rows, output %s), profile %d\n",
+      a.kv.c_str(), int(options.grouped), int(options.gemv_decode),
+      a.prefill.c_str(), options.fast_chunk_rows, options.fast_min_rows,
+      a.fast_output.c_str(), int(options.profile));
   const auto open_start = Clock::now();
   auto engine = muse_glimmer::GgufEngine::Open(files, options);
   const auto& report = engine->load_report();
@@ -204,6 +244,10 @@ int Main(int argc, char** argv) {
       report.device_free_before, report.device_total, report.device_free_after,
       static_cast<unsigned long long>(report.claim.Total()),
       report.device_free_before - report.device_free_after);
+  if (options.prefill == muse_glimmer::PrefillRoute::kFast)
+    std::printf("fast prefill: product output %s, %llu bytes allocated\n",
+                report.fast_output.c_str(),
+                static_cast<unsigned long long>(report.fast_allocated_bytes));
   const auto& t = engine->config();
 
   std::vector<std::int32_t> layers;
@@ -275,6 +319,7 @@ int Main(int argc, char** argv) {
     }
     engine->Reset();
     muse_glimmer::TapOutput taps;
+    engine->ResetProfile();
     auto start = Clock::now();
     engine->Append(ids, append, layers.empty() ? nullptr : &taps);
     engine->Synchronize();
@@ -295,6 +340,11 @@ int Main(int argc, char** argv) {
       last = engine->LastLogits();
       writer.Floats("logits_last." + c, {t.vocab}, last);
     }
+    if (a.profile)
+      std::cout << "profile: prefill of case " << c << " (" << ids.size()
+                << " rows, route " << a.prefill << ", with the "
+                << (a.logits == "all" ? "all-row" : "last-row") << " head)\n"
+                << muse_glimmer::DescribeProfile(engine->Profile());
     if (!layers.empty()) {
       std::vector<float> stacked;
       for (const auto& layer : taps.layers)
@@ -308,8 +358,14 @@ int Main(int argc, char** argv) {
       greedy.push_back(next);
       if (i + 1 == a.greedy || engine->Length() == engine->ContextLimit())
         break;
+      if (a.profile && i == 0)
+        engine->ResetProfile();
       engine->Append(std::span(&next, 1), {}, nullptr);
       last = engine->LastLogits();
+      if (a.profile && i == 0)
+        std::cout << "profile: one decode step of case " << c
+                  << " (one row, with the head)\n"
+                  << muse_glimmer::DescribeProfile(engine->Profile());
     }
     engine->Synchronize();
     const double decode = Seconds(start);
@@ -326,6 +382,12 @@ int Main(int argc, char** argv) {
   writer.Metadata("context", std::to_string(engine->ContextLimit()));
   writer.Metadata("kv_cache", options.kv_fp32 ? "fp32" : "binary16");
   writer.Metadata("grouped", options.grouped ? "1" : "0");
+  writer.Metadata("prefill", a.prefill);
+  if (options.prefill == muse_glimmer::PrefillRoute::kFast) {
+    writer.Metadata("fast_chunk_rows", std::to_string(options.fast_chunk_rows));
+    writer.Metadata("fast_min_rows", std::to_string(options.fast_min_rows));
+    writer.Metadata("fast_output", engine->load_report().fast_output);
+  }
   writer.Write(a.out);
   std::cout << "wrote " << a.out.string() << "\n";
   return 0;
