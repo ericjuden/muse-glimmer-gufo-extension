@@ -1,9 +1,10 @@
 // Device operations of the Muse-Glimmer vision tower (HIP, gfx1151). Own
-// work (MIT); the bf16-in, FP32-accumulate GEMM layout and the
-// "bias preloaded, beta 1" linear follow
-// mecattaf/unlimited-svg-gufo-extension 8770ca92 src/unlimited_svg/native_ops
-// (MIT), reimplemented here on hipBLAS so this package compiles without the
-// text engine's ops. Internal to vision.hip; included by HIP sources only.
+// work (MIT). The split (simple elementwise and one-block-per-row kernels
+// beside library GEMMs) follows mecattaf/unlimited-svg-gufo-extension
+// 8770ca92 src/unlimited_svg/vision_ops.{hip,hpp} (MIT); the kernels and the
+// BF16 hipBLAS GEMM wrapper here are new (no code copied), so this package
+// compiles without the text engine's ops. Internal to vision.hip; included by
+// HIP sources only.
 //
 // All activations are bf16 stored as uint16_t unless a name says f32. Every
 // function enqueues on the stream given at construction and throws

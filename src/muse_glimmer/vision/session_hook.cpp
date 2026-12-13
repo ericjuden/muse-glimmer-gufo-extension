@@ -98,7 +98,7 @@ private:
   const ModelFiles& files_;
   v::ImageProcessorConfig processor_;
   v::VisionGeometry geometry_;
-  // The tower (about 3.9 GB BF16) is uploaded on the first image request, so
+  // The tower (about 3.8 GB BF16) is uploaded on the first image request, so
   // text-only use never holds it. One image at a time.
   mutable std::mutex mutex_;
   mutable std::unique_ptr<v::DeviceVisionEncoder> encoder_;

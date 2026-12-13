@@ -64,3 +64,36 @@ Lanczos resize, rescale/normalise, patchify) reproduces the processor's
 | `vision/resize_sweep.txt` | `922c39e157f6f097a8e11292f4a0d0d9ca3222312848bd6895d6c288e730c056` |
 | `vision/rgba_64x96.png` | `760bba18c6f250d4c91b58d44f8c74ab6c71aeacbac1694b9c6dc03ade64581b` |
 | `vision/smart_resize.txt` | `b1d128f3430c909af92aec000783767a913e93da12afd28a43150fad8607c3bd` |
+
+## Tiny vision fixture (`tiny/vision_*`, package P6)
+
+Generated, not downloaded: `tools/reference/make_tiny_vision.py` (own work,
+MIT), same environment as the vision goldens, CPU only, seed 20261213. A
+`MuseGlimmerModel` with a tiny random vision tower (hidden 32, 2 heads of 16,
+MLP 48, 5 layers `[window x3, full, full]`, patch 2, temporal 2, merge 2,
+position table 4 x 4 so the window is 4 x 4 patches, adapter 128 -> 64,
+projection to 48) and a tiny text model (unused here). Parameters are drawn
+from a seeded generator and rounded to BF16, so the FP32 and BF16 captures see
+the same weights. Eager attention. Cases (grid h x w): `window` 10 x 6
+(several and partial windows), `small` 2 x 4 (one window), `square` 8 x 8.
+
+- `vision_config.json`: the geometry the C++ tests read, the cases and the
+  transformers config used.
+- `vision_model.safetensors`: the vision tower, adapter and projection in BF16
+  under the checkpoint's tensor names.
+- `vision_capture_fp32.safetensors`: `pixel_values`, `grid` and every stage
+  (embeddings, ln_pre, each layer's output in raster order, tower, adapter,
+  projection, features) of the FP32 model per case.
+- `vision_capture_bf16.safetensors`: tower and features of the BF16 model
+  (built as `from_pretrained(dtype=bfloat16)` builds it: BF16 parameters, FP32
+  RoPE `inv_freq`).
+
+The generator also asserts that two images packed in one call equal the
+separate calls (max abs 1.3e-6).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny/vision_capture_bf16.safetensors` | `23ef41bc0243b37e8ca5015f87456729b0756124a3aaf6c8fa7fcb6acd66f225` |
+| `tiny/vision_capture_fp32.safetensors` | `d45f173aff429b5fa8918690c52c8e7a72776e2fa792c0f4ca19ebbdecebdc0c` |
+| `tiny/vision_config.json` | `69e3a65b206a43e95e03c2c696a2b0597dc644818bcb519657372538f10cc4fa` |
+| `tiny/vision_model.safetensors` | `71b9cd43b2a71c1c003dfc73906da153310e4ed3b1786d5db6e1b8cd9eb7df2e` |

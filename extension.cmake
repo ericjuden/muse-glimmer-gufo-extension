@@ -157,7 +157,7 @@ if(TARGET muse_glimmer_vision_reference_tiny_test)
     LABELS "muse_glimmer;cpu;vision")
 endif()
 
-# Device tower tests (docs/HARDWARE-VISION.md). V3 needs the text engine; the
+# Device tower tests (docs/RECIPES.md, "Vision tests"). V3 needs the text engine; the
 # integration (P8) turns MUSE_GLIMMER_GPU_VISION_ENGINE on and links it.
 option(MUSE_GLIMMER_GPU_VISION_ENGINE "Link the text engine into muse_glimmer.gpu.vision_v3" OFF)
 gufo_extension_target(

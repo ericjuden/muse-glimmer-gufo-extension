@@ -23,7 +23,9 @@ namespace muse_glimmer::vision {
 struct PlanOptions {
   bool window_attention = true;  // false: every layer attends the whole image
   bool flip_positions = true;    // false: RoPE axes (h+1, w+1), not (w+1, h+1)
-  int position_offset = 1;       // the reference's "+ 1" on both axes
+  // The reference's "+ 1" on both axes. RoPE sees only position
+  // differences, so this changes nothing in exact arithmetic (tested).
+  int position_offset = 1;
 };
 
 struct VisionPlan {

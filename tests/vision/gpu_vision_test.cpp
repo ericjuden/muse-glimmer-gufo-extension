@@ -1,6 +1,6 @@
 // muse_glimmer.gpu.vision*: the device vision tower (vision.hip). Own work
 // (MIT). Written and compiled in the code round; first run on the hardware
-// round (docs/HARDWARE-VISION.md).
+// round (docs/RECIPES.md, "Vision tests").
 //
 //   muse_glimmer_gpu_vision_test tiny <tests/fixtures/tiny>
 //       Device tower on the tiny random fixture against its FP32 capture.

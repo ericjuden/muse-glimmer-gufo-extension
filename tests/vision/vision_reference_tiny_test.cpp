@@ -6,9 +6,11 @@
 //   muse_glimmer_vision_reference_tiny_test <tests/fixtures/tiny>
 //
 // Gate: relative L2 <= 1e-5 at every stage of every case. Negative controls:
-// with window attention off, the RoPE axes unflipped or the position offset
-// dropped, the features must miss the capture by more than 1e-3 (so the gate
-// can see each of these mistakes).
+// with window attention off or the RoPE axes unflipped, the features must
+// miss the capture by more than 1e-3 (so the gate can see these mistakes).
+// The reference's "+ 1" on the RoPE positions is not a control: RoPE only
+// sees position differences, so any constant offset gives the same result
+// (checked here too, within the gate).
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -114,7 +116,6 @@ int main(int argc, char** argv) {
     const std::vector<Control> controls = {
         {"window attention off", {.window_attention = false}},
         {"RoPE axes not flipped", {.flip_positions = false}},
-        {"RoPE position offset 0", {.position_offset = 0}},
     };
     for (const auto& c : controls) {
       const auto trace = t::RunReference(weights, g, pixels, gh, gw, c.options);
@@ -122,6 +123,13 @@ int main(int argc, char** argv) {
       std::cout << "negative control (" << c.what << "): rel L2 " << cmp.relative_l2 << "\n";
       check.Expect(cmp.relative_l2 > kControlFloor,
                    std::string("negative control detected: ") + c.what);
+    }
+    {
+      const auto trace = t::RunReference(weights, g, pixels, gh, gw, {.position_offset = 0});
+      const auto cmp = t::Compare(trace.features, want);
+      std::cout << "RoPE position offset 0 instead of 1: rel L2 " << cmp.relative_l2
+                << " (relative positions only)\n";
+      check.Expect(cmp.relative_l2 <= kGate, "RoPE offset does not change the result");
     }
     return check.Finish("muse_glimmer.vision_reference_tiny");
   } catch (const std::exception& e) {

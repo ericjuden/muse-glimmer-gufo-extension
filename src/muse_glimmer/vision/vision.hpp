@@ -12,7 +12,7 @@
 // result rows are BF16 values returned as FP32 for Engine overrides.
 //
 // Status: written and compiled; NOT executed in the code round. The first
-// device run is muse_glimmer.gpu.vision (docs/HARDWARE-VISION.md).
+// device run is muse_glimmer.gpu.vision (docs/RECIPES.md, "Vision tests").
 #pragma once
 
 #include <cstddef>
