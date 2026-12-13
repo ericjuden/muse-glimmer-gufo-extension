@@ -18,6 +18,11 @@ class are used by mecattaf/hy-memory-gufo-extension (8f420cae,
 the reads bounded, keep the shards unmapped, and keep allocating everything
 before the first read.
 
-Public headers used: `<gufo/ext/platform/mapped_file.hpp>` (`OpenReadFile`,
-`FileSizeBytes`, `CloseFile`; descriptors only, the file is not mapped),
-`<gufo/ext/safetensors.hpp>`, `<gufo/ext/json.hpp>`.
+Public headers used (all under `<gufo/ext/...>`): `text.hpp`, `sampling.hpp`,
+`registry.hpp`, `host_budget.hpp`, `component_cache_resources.hpp`,
+`crypto.hpp`, `json.hpp`, `safetensors.hpp`, `image.hpp` (image decoding),
+`platform/mapped_file.hpp` (`OpenReadFile`, `FileSizeBytes`, `CloseFile`;
+descriptors only, the file is not mapped) and the SDK-generated
+`generated/muse_glimmer_constants.hpp`. Release 0.2.0 (branch `lens`) adds
+`decision.hpp` and `options.hpp`. Only `experimental/weight_upload.hpp` is
+outside the promise; `tools/dev/check.sh lint` refuses any other.

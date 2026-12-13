@@ -24,6 +24,15 @@ Adapted files, all by the same author:
   check no longer needs the Gufo bench harness.
 - `tools/dev/check.sh`, `.clang-format`: from
   `mecattaf/unlimited-svg-gufo-extension` at `8770ca92` (MIT).
+- `tools/dev/intree.sh`: the in-tree build helper of the Gufo extension
+  conformance run (it follows Gufo's `checked` derivation), with the Cargo
+  home taken from the environment; `tools/dev/{build,cpu-tests,sdk-install}.sh`
+  and the kit payloads are own work.
+- `src/muse_glimmer/tokenizer.{hpp,cpp}`, `tokenizer_bridge.h`,
+  `tokenizer-rs/`: adapted from `mecattaf/hy-memory-gufo-extension` at
+  `8f420cae` (Apache-2.0, same author): HF tokenizers and MiniJinja behind a C
+  ABI. Changes: Muse stop ids, the chat context (image placeholders, reasoning
+  strength, current date), one MiniJinja syntax shim for `namespace(...)`.
 - `src/muse_glimmer/hip/native_ops.*`, `launch_geometry.hpp`: adapted and
   modified from `mecattaf/hy-memory-gufo-extension` at `8f420cae`
   (`src/hymemory/native_ops.*`, `launch_geometry.hpp`). Kept: device buffer,
@@ -76,9 +85,5 @@ the pinned `config.json`, `generation_config.json`, `processor_config.json`,
 `model.safetensors.index.json` and the two safetensors headers, plus
 `engine_tables.safetensors` (generated from CPU torch by
 `tools/reference/capture_engine_tables.py`); hashes and sources are in
-`tests/fixtures/PROVENANCE.md`.
-
-`model.safetensors.index.json` and the two safetensors headers; hashes and
-sources are in `tests/fixtures/PROVENANCE.md`, which also records how the
-generated vision fixtures (`tests/fixtures/vision/`, `tests/fixtures/tiny/vision_*`)
-were made.
+`tests/fixtures/PROVENANCE.md`, which also records how the generated tokenizer,
+tiny-model and vision fixtures were made.
