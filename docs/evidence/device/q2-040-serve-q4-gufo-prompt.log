@@ -1,0 +1,27 @@
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340887872 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.776775 s
+Muse-Glimmer GGUF: device reports 113624723456 bytes free after weights, caches and scratch
+Muse-Glimmer DFlash drafter: device claim 1806392320 bytes (1.806 GB): weights as stored 1618131968, binary16 K/V 168099840 for 8192 positions (20480 bytes per position), RoPE tables 4202496, activations 15958016
+Muse-Glimmer DFlash drafter: device reports 113624723456 free of 137438953472 bytes before loading
+Muse-Glimmer DFlash drafter: allocated 1618131968 device bytes for 58 tensors as stored; uploading
+Muse-Glimmer DFlash drafter: uploaded 1618131968 weight bytes in 0.370514 s
+Muse-Glimmer DFlash drafter: device reports 111749857280 bytes free after weights, K/V and scratch
+2026-12-13 13:09:16 [INFO] [loader] event=load_phase phase=sessions rss_mib=594 host_available_mib=106701
+[muse_glimmer cache] schema=component-cache-v1 event=transfer_resources native_streams=2 event_leases=19 allocation=eager restore_engine=sdma
+[muse_glimmer cache] schema=component-cache-v1 event=row_storage mode=backing
+2026-12-13 13:09:16 [INFO] [cache] schema=component-cache-v1 event=ram_admission requested_bytes=16777216 host_ceiling_bytes=16777216 owned_manifest_bytes=0 slot_pinned_bytes=0 staging_capacity_bytes=0 ledger_ram_bytes=25110 borrowable_bytes=0 proposed_grant_bytes=16777216 additional_bytes=16777216
+[muse_glimmer cache] schema=component-cache-v1 event=backing_prepared committed_bytes=11141120 long_term_pinned_bytes=0 capacity_bytes=11141120 backing=host_pages prepare_ms=2
+2026-12-13 13:09:16 [INFO] [cache] schema=component-cache-v1 event=configured sessions=1 snapshot_entries=128 capacity_bytes=16777216 staging_capacity_bytes=0 automatic_bytes=16777216 max_bytes=16777216 disk_capacity_bytes=0 disk_metadata_allowance_bytes=0 slot_pinned_bytes=0 owned_manifest_bytes=0 ram_cache=on disk_backing_bytes=0 borrowable_bytes=0 own_grant_bytes=16777216
+2026-12-13 13:09:17 [INFO] [loader] event=structured_output_prepared vocabulary_tokens=202048 prepare_ms=98.6 rss_delta_kib=128 rss_mib=606 host_available_mib=106646
+Model loaded in 4.16413 s
+2026-12-13 13:09:17 [INFO] [cache] schema=component-cache-v1 event=acquire reuse=none selected_tokens=0 restored_bytes=0 remapped_bytes=0
+muse_glimmer: prefill prompt_tokens=62 reused=0 appended=62
+ to=user<|message|>Here are three major rivers in Europe:
+
+1. **Danube** – Flows through 10 countries in Central and Eastern Europe, from Germany to the Black Sea.
+2. **Rhine** – Runs through Switzerland, Germany, France, and the Netherlands, flowing into the North Sea.
+3. **Thames** – Located in England, flowing through London to the North Sea.2026-12-13 13:09:21 [INFO] [cache] schema=component-cache-v1 event=state_lending sheds=0
+
+gufo prompt rc=0

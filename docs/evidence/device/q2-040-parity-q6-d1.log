@@ -1,0 +1,43 @@
+Muse-Glimmer GGUF engine: device memory claim 26.728 GB (26728028480 bytes): weights 26.252 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 26252249088 device bytes for 731 tensors as stored (F32 313, Q8_0 314, Q6_K 104); uploading
+Muse-Glimmer GGUF: uploaded 26252249088 weight bytes in 4.535833 s
+Muse-Glimmer GGUF: device reports 103409496064 bytes free after weights, caches and scratch
+Muse-Glimmer DFlash drafter: device claim 1806392320 bytes (1.806 GB): weights as stored 1618131968, binary16 K/V 168099840 for 8192 positions (20480 bytes per position), RoPE tables 4202496, activations 15958016
+Muse-Glimmer DFlash drafter: device reports 103409496064 free of 137438953472 bytes before loading
+Muse-Glimmer DFlash drafter: allocated 1618131968 device bytes for 58 tensors as stored; uploading
+Muse-Glimmer DFlash drafter: uploaded 1618131968 weight bytes in 0.390831 s
+Muse-Glimmer DFlash drafter: device reports 101538828288 bytes free after weights, K/V and scratch
+drafter: raw embedding rows, binary16 K/V, claim 1806392320 bytes, load 0.4 s; device free 101538828288 of 137438953472 bytes after both models
+route: narrow rows on, test loop
+  system     max  0:  64 tokens,    8.15 tokens/s (prefill 0.51 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  system     max  4:  64 tokens,   18.51 tokens/s (prefill 0.49 s), rounds   20, drafted    80, accepted    43 (2.15 per round), steps    0, ids equal to max 0
+  system     max 15:  64 tokens,   16.90 tokens/s (prefill 0.51 s), rounds   17, drafted   230, accepted    46 (2.71 per round), steps    0, ids equal to max 0
+  arithmetic max  0:  64 tokens,    8.03 tokens/s (prefill 0.68 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  arithmetic max  4:  64 tokens,   20.02 tokens/s (prefill 0.68 s), rounds   18, drafted    70, accepted    45 (2.50 per round), steps    0, ids equal to max 0
+  arithmetic max 15:  64 tokens,   35.07 tokens/s (prefill 0.70 s), rounds    8, drafted   106, accepted    55 (6.88 per round), steps    0, ids equal to max 0
+  factual    max  0:  64 tokens,    8.04 tokens/s (prefill 0.69 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  factual    max  4:  64 tokens,   12.30 tokens/s (prefill 0.68 s), rounds   29, drafted   114, accepted    33 (1.14 per round), steps    1, ids equal to max 0
+  factual    max 15:  64 tokens,   11.24 tokens/s (prefill 0.69 s), rounds   25, drafted   343, accepted    37 (1.48 per round), steps    1, ids equal to max 0
+  code       max  0:  64 tokens,    8.04 tokens/s (prefill 0.69 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  code       max  4:  64 tokens,   19.26 tokens/s (prefill 0.69 s), rounds   18, drafted    70, accepted    44 (2.44 per round), steps    1, ids equal to max 0
+  code       max 15:  64 tokens,   21.22 tokens/s (prefill 0.70 s), rounds   13, drafted   171, accepted    49 (3.77 per round), steps    1, ids equal to max 0
+  french     max  0:  64 tokens,    8.04 tokens/s (prefill 0.67 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  french     max  4:  64 tokens,   19.18 tokens/s (prefill 0.67 s), rounds   18, drafted    72, accepted    44 (2.44 per round), steps    1, ids equal to max 0
+  french     max 15:  64 tokens,   21.09 tokens/s (prefill 0.68 s), rounds   13, drafted   167, accepted    49 (3.77 per round), steps    1, ids equal to max 0
+  chinese    max  0:  64 tokens,    8.05 tokens/s (prefill 0.66 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  chinese    max  4:  64 tokens,   17.30 tokens/s (prefill 0.67 s), rounds   21, drafted    80, accepted    42 (2.00 per round), steps    0, ids equal to max 0
+  chinese    max 15:  64 tokens,   21.37 tokens/s (prefill 0.69 s), rounds   14, drafted   150, accepted    49 (3.50 per round), steps    0, ids equal to max 0
+  multiturn  max  0:  64 tokens,    7.96 tokens/s (prefill 1.06 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  multiturn  max  4:  64 tokens,   17.91 tokens/s (prefill 1.06 s), rounds   20, drafted    76, accepted    43 (2.15 per round), steps    0, ids equal to max 0
+  multiturn  max 15:  64 tokens,   30.53 tokens/s (prefill 1.09 s), rounds    9, drafted   122, accepted    54 (6.00 per round), steps    0, ids equal to max 0
+  long       max  0:  64 tokens,    7.94 tokens/s (prefill 1.08 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps   63, ids equal to max 0
+  long       max  4:  64 tokens,   25.46 tokens/s (prefill 1.08 s), rounds   13, drafted    51, accepted    49 (3.77 per round), steps    1, ids equal to max 0
+  long       max 15:  64 tokens,   48.72 tokens/s (prefill 1.10 s), rounds    5, drafted    62, accepted    57 (11.40 per round), steps    1, ids equal to max 0
+D1 (narrow on): 8 of 8 prompts identical at maxima 4 and 15 (64 new tokens each)
+D1 totals (narrow on): max 0 8.03 tokens/s; max 4 18.09 tokens/s, rounds 157, drafted 613, accepted 343; max 15 21.55 tokens/s, rounds 104, drafted 1351, accepted 396
+  toolcall   max  0: 254 tokens,    6.71 tokens/s (prefill 7.41 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  254, ids equal to max 0
+  toolcall   max 15: 254 tokens,   20.34 tokens/s (prefill 7.44 s), rounds   34, drafted   496, accepted   220 (6.47 per round), steps    0, ids equal to max 0
+D2 (narrow on): mean accepted draft tokens per round 6.47 (gate >= 4.0) -> pass
+muse_glimmer.gpu.dflash: pass
+gpu.dflash rc=0
