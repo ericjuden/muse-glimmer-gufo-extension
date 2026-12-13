@@ -283,7 +283,8 @@ Each step needs the one before it. All run through the GPU kit with
 | **total** | **16.341** | **17.662** |
 
 The UD-Q5_K_XL and UD-Q6_K_XL files of the same repository hold only types
-the engine accepts (headers read on the compute host; 731 tensors each):
+the engine accepts (cpu-tested: both open in `gguf_files_real`, and their blocks decode bit-exact in
+`gguf_kquant_cpu_real`; 731 tensors each):
 Q5 is F32 313, Q5_K 104, Q6_K 150, Q8_0 164, 21.777 GB of tensors, total
 claim 22.252 GB at 8192; Q6 is F32 313, Q6_K 104, Q8_0 314, 26.252 GB, total
 26.728 GB at 8192. Those two need a larger `need_GiB` than the Q4 file's 22.
