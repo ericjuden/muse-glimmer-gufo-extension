@@ -46,9 +46,12 @@ struct GgufEngineOptions {
   // otherwise the last 64 rows are kept.
   bool keep_all_rows = false;
   // Full 64-row spans of a prefill chunk as one four-group launch instead of
-  // four single-group launches. Off until muse_glimmer.gpu.q4_kernels has
-  // shown on the device that both give the same bits (docs/HARDWARE.md).
-  bool grouped = false;
+  // four single-group launches (one pass over the weights instead of four).
+  // On since muse_glimmer.gpu.q4_kernels showed on the device that both give
+  // the same bits for every class of the UD-Q4_K_XL file ("grouped bits
+  // same"); the parity rerun's dump is compared bit for bit with a run
+  // without it (docs/HARDWARE.md, "Q4: decode route").
+  bool grouped = true;
   // Single-row work (a one-token append, the one-row head of LastLogits)
   // through the vendored single-row GEMV instead of a padded sixteen-row
   // launch. muse_glimmer.gpu.q4_kernels showed on the device that the GEMV

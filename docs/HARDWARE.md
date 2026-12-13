@@ -224,10 +224,12 @@ There is no dequantization at load and no hipBLASLt in this engine.
   reduces them in a fixed lane order, so a row's bits do not depend on its
   neighbours or its position in the group (checked on the device by
   `muse_glimmer.gpu.q4_kernels`).
-- One launch per group of sixteen by default. `GgufEngineOptions::grouped`
-  (probe `--grouped 1`) runs full 64-row spans as one four-group launch
-  instead; it stays off until `q4_kernels` reports "grouped bits same" for
-  every class, because a different instantiation may contract differently.
+- `GgufEngineOptions::grouped` (probe `--grouped 0|1`) runs full 64-row
+  spans as one four-group launch (one pass over the weights instead of four)
+  and the rest one launch per group of sixteen. It was off until
+  `q4_kernels` reported "grouped bits same" for every class on the device
+  (kit `muse-q4-parity-20261213T074717Z`), because a different instantiation
+  may contract differently; it is on since then ("Q4: decode route").
 - Attention: one work-group per (row, query head), FP32 online softmax over
   tiles of 64 keys starting at the row's first visible key, so the order
   depends only on the position. Norms: one work-group per row, a fixed tree.
@@ -253,12 +255,22 @@ bit), the parity dump of the rerun against the first run's dump (bit for
 bit), and the speed step (128 greedy ids with and without the route). D1
 (drafted against undrafted ids on the real file) checks it once more.
 
+The same `q4_kernels` run reported "grouped bits same" for every class, so
+`GgufEngineOptions::grouped` (full 64-row prefill spans as one four-group
+launch) is on as well; prompts of 64 tokens or more in the parity rerun
+use it, and its dump is compared bit for bit with the first run's.
+
 `GgufEngineOptions::emulate_q8k_activations` is a diagnostic, off by default
 and never set by the provider: it rounds every projection input through
 llama.cpp's Q8_K activation format, which is what llama.cpp's CPU matmul does
 before each K-quant dot product. The parity payload runs it with
 `MUSE_Q4_DIAG_Q8K=1` to show how much of the distance to the llama.cpp
-capture (gate Q-T5) is that rounding.
+capture (gate Q-T5) is that rounding. `emulate_llama_cpu_attention` (also
+diagnostic, `MUSE_Q4_DIAG=fa16`) runs attention with the arithmetic of
+llama.cpp's CPU flash attention on the binary16 cache, which the capture
+used (flash attention "auto"): q rounded to binary16, one key at a time,
+the value accumulator kept in binary16. `MUSE_Q4_DIAG=both` runs the two
+together.
 
 ### Ordered device steps (for the GPU lane)
 

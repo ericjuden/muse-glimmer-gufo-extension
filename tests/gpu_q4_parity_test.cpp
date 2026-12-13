@@ -150,9 +150,10 @@ int Main() {
   if (gemv && std::string(gemv) == "0")
     options.gemv_decode = false;
   std::printf(
-      "options: gemv_decode %d, emulate_q8k_activations %d, "
+      "options: grouped %d, gemv_decode %d, emulate_q8k_activations %d, "
       "emulate_llama_cpu_attention %d\n",
-      int(options.gemv_decode), int(options.emulate_q8k_activations),
+      int(options.grouped), int(options.gemv_decode),
+      int(options.emulate_q8k_activations),
       int(options.emulate_llama_cpu_attention));
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   const auto open_start = Clock::now();
@@ -204,6 +205,7 @@ int Main() {
   writer.Metadata("producer", "muse_glimmer.gpu.q4_parity");
   writer.Metadata("context", std::to_string(engine->ContextLimit()));
   writer.Metadata("kv_cache", "binary16");
+  writer.Metadata("grouped", options.grouped ? "1" : "0");
   writer.Metadata("gemv_decode", options.gemv_decode ? "1" : "0");
   writer.Metadata("emulate_q8k_activations",
                   options.emulate_q8k_activations ? "1" : "0");

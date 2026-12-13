@@ -67,7 +67,7 @@ struct Arguments {
   std::string ids, taps = "last", tap_layers = "all", logits = "last",
                    kv = "f16";
   std::size_t greedy = 0, context = 8192;
-  bool grouped = false;
+  bool grouped = muse_glimmer::GgufEngineOptions{}.grouped;
   bool gemv = muse_glimmer::GgufEngineOptions{}.gemv_decode;
 };
 
