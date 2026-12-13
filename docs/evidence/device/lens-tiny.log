@@ -1,0 +1,44 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension-lens.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension-lens.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension-lens.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 236
+    Start 236: muse_glimmer.gpu.lens_tiny
+
+236: Test command: <work>/muse-glimmer-gufo-extension-lens.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_tiny_test "<work>/muse-glimmer-gufo-extension-lens/tests/fixtures/tiny" "<work>/muse-glimmer-gufo-extension-lens/tests/fixtures/lens"
+236: Working Directory: <work>/muse-glimmer-gufo-extension-lens.build/extensions/build/muse_glimmer/build
+236: Test timeout computed to be: 1500
+236: D1 worst relative L2 of the device J product: 1.63117e-07 (gate 1e-5), upload 0.000194797 s
+236: D3 top-1 agreement device versus CPU reference: 241 of 252 cells
+236: OK (0 failures)
+1/1 Test #236: muse_glimmer.gpu.lens_tiny .......   Passed    1.00 sec
+
+The following tests passed:
+	muse_glimmer.gpu.lens_tiny
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =   1.00 sec*proc (1 test)
+gpu             =   1.00 sec*proc (1 test)
+lens            =   1.00 sec*proc (1 test)
+muse_glimmer    =   1.00 sec*proc (1 test)
+
+Total Test time (real) =   1.03 sec
+ctest rc=0
+--- status.json
+{
+ "step": "muse-lens-tiny",
+ "rc": 0,
+ "started": "2026-12-13T02:29:53Z",
+ "ended": "2026-12-13T03:09:41Z",
+ "peak_gtt": 172470272,
+ "min_avail_kib": 123696452,
+ "contention": false,
+ "note": "payload finished"
+}

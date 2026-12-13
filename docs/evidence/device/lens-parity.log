@@ -1,0 +1,41 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension-lens.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension-lens.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension-lens.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 237
+    Start 237: muse_glimmer.gpu.lens_parity
+
+237: Test command: <work>/muse-glimmer-gufo-extension-lens.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_parity_test
+237: Working Directory: <work>/muse-glimmer-gufo-extension-lens.build/extensions/build/muse_glimmer/build
+237: Test timeout computed to be: 1500
+237: load 54.08 s (engine, lens upload 31.05 s), device memory in use after load 63.58 GiB, lens request time total 1.65 s over 2 prompts
+237: L1 shipped path : 1122 cells, top-1 agreement 0.973262, mean |top-1 prob diff| 0.001228, mean top-10 overlap 0.978788
+237:    shipped path by reference margin z = log(p1/p2): tied 22/37, 0 < z < 0.05 95/105, z >= 0.05 975/980 (informational)
+237:    lens math alone by reference margin z = log(p1/p2): tied 16/37, 0 < z < 0.05 105/105, z >= 0.05 980/980 (informational)
+237:    lens math alone: 1122 cells, top-1 agreement 0.981283, mean |top-1 prob diff| 0.000013, mean top-10 overlap 0.987522 (informational)
+237:    anchor (model_top): 22 cells, top-1 agreement 1.000000, mean |top-1 prob diff| 0.000882, mean top-10 overlap 0.959091 (informational)
+237: OK (0 failures)
+1/1 Test #237: muse_glimmer.gpu.lens_parity .....   Passed   57.96 sec
+
+The following tests passed:
+	muse_glimmer.gpu.lens_parity
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =  57.96 sec*proc (1 test)
+gpu             =  57.96 sec*proc (1 test)
+lens            =  57.96 sec*proc (1 test)
+muse_glimmer    =  57.96 sec*proc (1 test)
+parity          =  57.96 sec*proc (1 test)
+real            =  57.96 sec*proc (1 test)
+
+Total Test time (real) =  57.97 sec
+ctest rc=0
+== gtt_peak.txt
+1797135630 61311557632

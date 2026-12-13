@@ -22,6 +22,13 @@ Adapted files, all by the same author:
   `muse_glimmer::Engine`; prefix reuse by truncation replaces restored cache
   rows; the host's sampler and the model's own sampling defaults; the serving
   check no longer needs the Gufo bench harness.
+- `src/muse_glimmer/lens/pt_reader.*`, `half.hpp` (release 0.2.0): from
+  `mecattaf/qwen38-jlens-gufo-extension` at `19012d1` (branch `jlens-core`, Apache-2.0, same author), the torch zip and
+  restricted pickle reader. Changes: namespace `muse_glimmer::lens`, include paths, `PtArchive::EntryOffset`.
+  `lens_file.*` is rewritten for both `J` layouts, the byte-range table and the expected-`d_model` check.
+- `src/muse_glimmer/lens/lens_contract.*`, `lens_provider.cpp`: structure and error style from
+  `mecattaf/gemmascope-gufo-extension` at `c4443ed` (`src/contract.*`, `provider.cpp`, `runner_factory.cpp`, MIT,
+  same author); field names agree with `qwen38-jlens-gufo-extension`'s contract.
 - `tools/dev/check.sh`, `.clang-format`: from
   `mecattaf/unlimited-svg-gufo-extension` at `8770ca92` (MIT).
 - `tools/dev/intree.sh`: the in-tree build helper of the Gufo extension
@@ -71,6 +78,9 @@ Adapted files, all by the same author:
   Pillow code is used.
 - `src/muse_glimmer/vision/session_hook.cpp`: the image prompt context
   (placeholder ids plus FP32 rows) follows granite `bbb2157d`.
+
+Reference implementation of the lens (specification only, no code copied): `hijohnnylin/neuronpedia` @ `7724688`
+(`neuronpedia_utils/jlens/`) and `anthropics/jacobian-lens`.
 
 Reference implementation (specification only, no code copied):
 `transformers` 5.17.0, `models/muse_glimmer/modeling_muse_glimmer.py`, and for

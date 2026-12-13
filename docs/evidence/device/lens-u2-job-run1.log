@@ -1,0 +1,24 @@
+== job.log
+job muse-lens-u2 start 2026-12-13T03:42:34Z lane=gpu payload=<work>/gpu-kit/payloads/muse-lens-u2.sh max=3000 need=62GiB wait=3600s
+waiting: in line behind clef2-all (03:42:34Z)
+waiting: in line behind muse-gpu-u1 (03:43:24Z)
+waiting: the lane is in use (03:50:26Z)
+<work>/gpu-kit/gpu_job.sh: line 57: <work>/gpu-kit/want.gpu: No such file or directory
+admitted: slot=gpu need=62GiB running cpu jobs=40GiB device share=0GiB at 03:53:10Z
+== rc.txt
+parity rc=8 seconds=82
+serve rc=0 seconds=17
+== status.json
+{
+ "step": "muse-lens-u2",
+ "rc": 8,
+ "started": "2026-12-13T03:42:34Z",
+ "ended": "2026-12-13T03:54:49Z",
+ "peak_gtt": 61484675072,
+ "min_avail_kib": 48415936,
+ "contention": false,
+ "note": "payload finished"
+}== kernel.txt
+(no amdgpu/reset/oom lines, or journal not permitted)
+== overlap
+overlap

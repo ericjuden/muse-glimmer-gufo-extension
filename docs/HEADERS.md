@@ -23,6 +23,6 @@ Public headers used (all under `<gufo/ext/...>`): `text.hpp`, `sampling.hpp`,
 `crypto.hpp`, `json.hpp`, `safetensors.hpp`, `image.hpp` (image decoding),
 `platform/mapped_file.hpp` (`OpenReadFile`, `FileSizeBytes`, `CloseFile`;
 descriptors only, the file is not mapped) and the SDK-generated
-`generated/muse_glimmer_constants.hpp`. Release 0.2.0 (branch `lens`) adds
+`generated/muse_glimmer_constants.hpp`. Release 0.2.0 (the lens) adds
 `decision.hpp` and `options.hpp`. Only `experimental/weight_upload.hpp` is
 outside the promise; `tools/dev/check.sh lint` refuses any other.

@@ -1,0 +1,8 @@
+[30/36] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-glimmer-gufo-extension-lens.inst-5708830/store/.staging/source/src/muse_glimmer/lens/lens_contract.cpp.o
+[31/36] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-glimmer-gufo-extension-lens.inst-5708830/store/.staging/source/src/muse_glimmer/lens/pt_reader.cpp.o
+[32/36] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-glimmer-gufo-extension-lens.inst-5708830/store/.staging/source/src/muse_glimmer/runner.cpp.o
+[33/36] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_hip.a
+[34/36] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_jlens_hip.a
+[35/36] Linking HIP shared module extension-modules/gufo-ext-muse_glimmer.so
+Installed muse_glimmer 0.2.0 (<work>/muse-glimmer-gufo-extension-lens, sha256 ac7f78bc3e84)
+<work>/muse-glimmer-gufo-extension-lens.inst-5708830

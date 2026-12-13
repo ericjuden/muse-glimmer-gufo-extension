@@ -1,0 +1,14 @@
+== serve.log
+2026-12-13 05:20:30 [INFO] [gpu] event=queue_budget kind=decision observed=0 budget=8 expected_max=5 cap=runtime
+2026-12-13 05:20:30 [INFO] [loader] event=load_started kind=decision artifact=<library>/gufoext-muse-glimmer-30b rss_mib=137 host_available_mib=124876
+2026-12-13 05:20:42 [INFO] [loader] event=load_completed kind=decision elapsed_ms=11800 monotonic_us=17190629502 model=muse-glimmer-30b-jlens context_tokens=8192 rss_mib=4947 host_available_mib=64343 gpu_device_used_mib=65103 gpu_device_total_mib=131072
+2026-12-13 05:20:42 [INFO] [server] event=listening monotonic_us=17190629869 address=http://127.0.0.1:50383 max_connections=16 max_body_bytes=8388608
+2026-12-13 05:20:42 [INFO] [http] request=r1 event=received method=GET path=/v1/models body_bytes=0
+2026-12-13 05:20:42 [INFO] [http] request=r1 event=completed method=GET path=/v1/models status=200 duration_ms=0.2 outcome=completed rss_mib=4949 host_available_mib=63995
+2026-12-13 05:20:42 [INFO] [http] request=r2 event=received method=POST path=/v1/systemone body_bytes=105
+2026-12-13 05:20:43 [INFO] [http] request=r2 event=completed method=POST path=/v1/systemone status=200 duration_ms=652.5 outcome=completed rss_mib=5066 host_available_mib=62482
+2026-12-13 05:20:43 [INFO] [http] request=r3 event=received method=POST path=/v1/systemone body_bytes=130
+2026-12-13 05:20:43 [INFO] [http] request=r3 event=completed method=POST path=/v1/systemone status=200 duration_ms=347.0 outcome=completed rss_mib=5075 host_available_mib=61814
+2026-12-13 05:20:43 [INFO] [server] event=shutdown_requested signal=15
+== gtt_peak.txt
+1797135643 61451636736

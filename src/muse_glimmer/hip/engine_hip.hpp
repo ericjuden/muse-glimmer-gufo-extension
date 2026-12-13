@@ -75,6 +75,10 @@ public:
   std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float> rows,
                                                  std::size_t count,
                                                  std::size_t k) override;
+  // As HeadReadout up to the head's BF16 output, then multiplier and softcap
+  // in FP32 (engine.hpp).
+  std::vector<std::vector<TopEntry>> LensHeadReadout(
+      std::span<const float> rows, std::size_t count, std::size_t k) override;
   std::size_t ContextLimit() const override;
   std::size_t Length() const override;
 

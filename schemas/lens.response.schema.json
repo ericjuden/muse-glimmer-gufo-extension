@@ -1,0 +1,190 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "muse-glimmer-jlens/1/response.schema.json",
+ "title": "muse_glimmer_jlens /v1/systemone response",
+ "description": "readout rows are layer-major (layers ascending), then position ascending. prob is softmax(20 * tanh(c * W_U * norm(J_l h_l) / 20)) over the whole vocabulary, c = 0.19611613513818404; model_top is the same softmax of norm(h_51) (the model's own next-token distribution) at the same positions. A source layer's row is the lens read-out of the residual after that layer.",
+ "oneOf": [
+  {
+   "type": "object",
+   "properties": {
+    "contract": {
+     "const": "muse-glimmer-jlens/1"
+    },
+    "op": {
+     "const": "lens"
+    },
+    "tokens": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "token": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "index",
+       "id",
+       "token"
+      ]
+     }
+    },
+    "anchor_layer": {
+     "const": 51
+    },
+    "layers": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "positions": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "top_k": {
+     "type": "integer"
+    },
+    "readout": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "layer": {
+        "type": "integer"
+       },
+       "position": {
+        "type": "integer"
+       },
+       "top": {
+        "$ref": "#/$defs/top"
+       }
+      },
+      "required": [
+       "layer",
+       "position",
+       "top"
+      ]
+     }
+    },
+    "model_top": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "position": {
+        "type": "integer"
+       },
+       "top": {
+        "$ref": "#/$defs/top"
+       }
+      },
+      "required": [
+       "position",
+       "top"
+      ]
+     }
+    },
+    "lens": {
+     "type": "object",
+     "properties": {
+      "n_prompts": {
+       "type": "integer"
+      },
+      "d_model": {
+       "const": 6656
+      }
+     },
+     "required": [
+      "n_prompts",
+      "d_model"
+     ]
+    }
+   },
+   "required": [
+    "contract",
+    "op",
+    "tokens",
+    "anchor_layer",
+    "layers",
+    "positions",
+    "top_k",
+    "readout",
+    "model_top",
+    "lens"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "contract": {
+     "const": "muse-glimmer-jlens/1"
+    },
+    "op": {
+     "const": "info"
+    },
+    "model": {
+     "type": "string"
+    },
+    "anchor_layer": {
+     "const": 51
+    },
+    "source_layers": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "lens": {
+     "type": "object"
+    },
+    "limits": {
+     "type": "object"
+    }
+   },
+   "required": [
+    "contract",
+    "op",
+    "model",
+    "anchor_layer",
+    "source_layers",
+    "lens",
+    "limits"
+   ]
+  }
+ ],
+ "$defs": {
+  "top": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "token": {
+      "type": "string"
+     },
+     "prob": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     }
+    },
+    "required": [
+     "id",
+     "token",
+     "prob"
+    ]
+   }
+  }
+ }
+}

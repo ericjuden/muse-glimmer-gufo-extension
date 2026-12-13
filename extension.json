@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api_version": ">= 0.3.76",
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
@@ -24,6 +24,18 @@
       "serving": {
         "hip": true
       }
+    },
+    {
+      "id": "muse_glimmer_jlens",
+      "capability": "decision",
+      "keys": [
+        "safetensors:MuseGlimmerForConditionalGeneration"
+      ],
+      "model_ids": [
+        "muse-glimmer-30b-jlens"
+      ],
+      "target": "gufo_muse_glimmer_jlens_hip",
+      "entry": "muse_glimmer_jlens_provider_register"
     }
   ],
   "models": [
@@ -58,6 +70,53 @@
           ]
         }
       ]
+    },
+    {
+      "id": "muse-glimmer-30b-jlens",
+      "provider": "muse_glimmer_jlens",
+      "license": "apache-2.0",
+      "description": "Jacobian lens of Meta Muse-Glimmer-30B (eyes-ml, fitted on 900 WikiText prompts): reads, at each of the 51 source layers and each position, the tokens the residual is poised to be verbalized as. Decision provider on the same GPU engine as muse-glimmer-30b (original BF16 safetensors)",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-30B",
+            "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+          },
+          "include": [
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "config.json",
+            "generation_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors.index.json",
+            "LICENSE",
+            "README.md",
+            "USAGE_POLICY.md"
+          ]
+        },
+        {
+          "role": "lens",
+          "option": "--muse-lens",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "eyes-ml/Muse-Glimmer-30B_jacobian-lens",
+            "revision": "71d8434fbd38c8b5d70e1ff1ff2095d5da926c34"
+          },
+          "include": [
+            "Muse-Glimmer-30B_jacobian_lens.pt",
+            "README.md",
+            "LICENSE"
+          ]
+        }
+      ]
     }
   ],
   "options": [
@@ -74,6 +133,18 @@
         "muse_glimmer"
       ],
       "help": "Context tokens for Muse-Glimmer-30B (default: 8192, maximum: 32768). The key and value cache takes 52 KiB per token"
+    },
+    {
+      "name": "--muse-lens",
+      "type": "path",
+      "commands": [
+        "decide",
+        "serve decision"
+      ],
+      "providers": [
+        "muse_glimmer_jlens"
+      ],
+      "help": "Muse-Glimmer-30B Jacobian lens: the folder holding Muse-Glimmer-30B_jacobian_lens.pt, or the file itself (default: the lens component of the model id muse-glimmer-30b-jlens)"
     }
   ],
   "targets": {
@@ -173,6 +244,49 @@
         "testing"
       ],
       "role": "test"
+    },
+    "gufo_muse_glimmer_jlens_hip": {
+      "requires": [
+        "hip",
+        "linux"
+      ]
+    },
+    "muse_glimmer_lens_file_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_lens_contract_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_lens_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_lens_tiny_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_lens_parity_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -223,6 +337,26 @@
     {
       "target": "muse_glimmer_gpu_vision_test",
       "ctest": "muse_glimmer\\.gpu\\.vision"
+    },
+    {
+      "target": "muse_glimmer_lens_file_test",
+      "ctest": "muse_glimmer\\.lens_file"
+    },
+    {
+      "target": "muse_glimmer_lens_contract_test",
+      "ctest": "muse_glimmer\\.lens_contract"
+    },
+    {
+      "target": "muse_glimmer_lens_reference_tiny_test",
+      "ctest": "muse_glimmer\\.lens_reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_lens_tiny_test",
+      "ctest": "muse_glimmer\\.gpu\\.lens_tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_lens_parity_test",
+      "ctest": "muse_glimmer\\.gpu\\.lens_parity"
     }
   ],
   "test_labels": [

@@ -42,9 +42,10 @@ Fixes made in this round, each found by a device run:
    host pages for it); `gufo prompt` with Gufo's defaults then loads and
    answers (measured).
 
-The code the u3 job measured (vision, serve, prompt) is the released code:
-the commits after it changed only documents, evidence files and comments in
-the development tools.
+The code the u3 job measured (vision, serve, prompt) is the released code of
+0.1.0: the commits after it changed only documents, evidence files and comments
+in the development tools. Release 0.2.0 adds the lens and leaves the text path
+as it was (the shared engine gains a read-out that only the lens calls).
 
 No GPU reset, ring timeout or page fault appeared in any job's `kernel.txt`.
 
@@ -62,7 +63,7 @@ out.
 | P4 HIP engine | upload plan, native ops, `HipEngine`, probe, GPU tests | yes | met (compiled; CPU parts tested) |
 | P5 runner | provider, runner, session, generation, serving check | yes | met |
 | P6 vision | image preparation, device tower, session hook, switch | yes, **image input ON by default** | met (CPU); device not run |
-| P7 lens | Jacobian lens | branch `lens` only | see that branch's STATUS |
+| P7 lens | Jacobian lens | release 0.2.0 (merged after 0.1.0) | see "Package P7" below |
 
 Integration changes: P5's tokenizer stand-in (`tokenizer_unavailable.cpp`) is
 removed and the provider links P2's `tokenizer.cpp` and the Rust static
@@ -310,3 +311,65 @@ hidden), ctest: `muse_glimmer.config`, `muse_glimmer.weight_map`,
 `muse_glimmer.image` (94/94 checks) and `muse_glimmer.vision_reference_tiny`
 (32/32 checks) passed. The tiny fixture regenerated under the lock has the
 committed hashes (deterministic). `tools/dev/check.sh lint`: ok.
+
+## Package P7 (Jacobian lens, release 0.2.0)
+
+Details: [LENS.md](LENS.md).
+
+| Item | State |
+| --- | --- |
+| `src/muse_glimmer/lens/lens_file.*`, `pt_reader.*` (torch zip and restricted pickle reader; dict or stacked `J`; byte ranges) | written, compiled, cpu-tested (`muse_glimmer.lens_file`: both layouts from `torch.save`, five refusals; `lens_file_real`: the real 4.5 GB file's 51 matrices, 900 prompts, no matrix data read) |
+| `lens_contract.*`, `schemas/lens.*.schema.json` | written, compiled, cpu-tested (`muse_glimmer.lens_contract`) |
+| `lens_service.*` (tokenize, one tapped prompt pass, J, engine head, answer) | written, compiled, cpu-tested on the tiny model through P3's reference engine (`muse_glimmer.lens_reference_tiny`: 48 top-10 rows against a float64 python read-out, worst probability difference 1.3e-6; `J = I` reproduces the model's top-k; `J^T` and no-lens controls differ) |
+| `lens_device.hip` (binary16 J on the GPU, FP32 hipBLAS GEMM) | written, compiled, **measured** (`gpu.lens_tiny` D1 1.63e-7; L1) |
+| `lens_provider.cpp`, `lens_runtime.cpp` (provider 2, `--muse-lens`, engine and tokenizer through `__has_include`) | written, compiled; the engine and tokenizer paths are compiled only in the integrated tree |
+| `muse_glimmer.gpu.lens_tiny`, `muse_glimmer.gpu.lens_parity` (gate L1) | **measured**: both pass (L1 after fix round 1); see "Device round (unit U2, lens)" below |
+| `extension.json` 0.2.0, `models.lock.json` lens entry (revision `71d8434f`, every file by size and SHA-256) | written; the lens file's SHA-256 checked against the copy the device round read |
+
+### Lens integration (package P8)
+
+`lens` is `main` plus P7's commits, with the manifest patch (version 0.2.0,
+provider 2, `--muse-lens`, model `muse-glimmer-30b-jlens`, lock entry, lens test
+targets) as the last commit. The lens target links the integrated provider, so
+the engine and tokenizer paths of `lens_runtime.cpp` are compiled in the
+integrated build. Device payloads for U2 are `tools/dev/payloads/muse-lens-*.sh`
+(`docs/RECIPES.md`, section 4). Build, CPU tests and SDK install of the lens tree
+before the merge with 0.1.0: `docs/evidence/*-lens.log`.
+
+| Check (lens tree, 0.2.0 manifest) | State |
+| --- | --- |
+| In-tree build of every manifest target (20), 24 jobs, 32 GiB cap | compiled (`docs/evidence/build-lens.log`) |
+| `ctest -L cpu -R '^muse_glimmer\.'` with the model and lens directories given: 15 of 15 passed (the 11 of `main` plus `lens_file`, `lens_file_real` on the real 4.5 GB lens file, `lens_contract`, `lens_reference_tiny`) | cpu-tested (`docs/evidence/ctest-lens.log`) |
+| SDK-route install into an empty store and empty HOME, no GPU visible: `Installed muse_glimmer 0.2.0`; providers `muse_glimmer` and `muse_glimmer_jlens` both listed as available | compiled (`docs/evidence/sdk-install-lens.log`, `diagnose-lens.json`) |
+| lint, clang-format | clean (`docs/evidence/lint-lens.log`, `format-lens.log`); lint is run from the checkout, not from a staged copy of a git worktree (its `.git` file names the checkout path) |
+| Every device step, gate L1 | measured: see "Device round (unit U2, lens)" below |
+
+### Device round (unit U2, lens), 2026-12-13
+
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 SDK, every step a job of the compute
+host's GPU kit; `out/...` names the kit output directory. Details and the
+numbers: [LENS.md](LENS.md) section 9; logs under `docs/evidence/device/`,
+response bodies and the per-cell L1 table under `docs/artifacts/`.
+
+| Claim | Label | Kit output |
+| --- | --- | --- |
+| `gpu.lens_tiny` passes (D1 1.63e-7, D2, D3 241/252) | measured | `out/muse-lens-tiny-20261213T022953Z` |
+| The v1 capture has its lens part (2 prompts, 11 tokens each, 51 layers) | reference-captured | `out/muse-ref-v1-20261213T023113Z` (`docs/artifacts/reference-v1.json`) |
+| L1 run 1 fails: 0.9118 top-1 agreement (math alone 0.9135, anchor 22/22) | measured | `out/muse-lens-u2-20261213T034234Z/parity` |
+| Cause: BF16 soft-cap in the lens head; fix `Engine::LensHeadReadout` (FP32 soft-cap on the BF16 head output) | written, compiled, cpu-tested (15/15, `docs/evidence/ctest-lens-fix1.log`) | commit "Lens read-out: soft-cap in FP32 as the lens reference does" |
+| L1 run 2 passes: 0.9733 top-1 agreement, 0.0012 mean top-1 probability difference | measured | `out/muse-lens-u2-20261213T040239Z/parity` |
+| `gufo serve decision` from an SDK-route install answers two `POST /v1/systemone` requests (51 rows in 0.65 s, 24 rows in 0.35 s), ready after 12.0 s | measured (beside other CPU jobs: speeds not clean) | `out/muse-lens-u2-20261213T040239Z/serve` |
+| Peak GTT 61.48 GB (served), 61.31 GB (parity); 63.58 GiB in use on the device after load | measured | both of the above |
+| Install by URL from the tagged public commit, one lens and one text request from the installed module | run after tagging; the result is in the registry pull request | |
+
+The measured build is development commit `5708830` (the fix commit, then on
+`main` at `4b04da7`). For release 0.2.0, `lens` was merged with `main` at
+`1f0c73c` (the 0.1.0 tree, published as `373d39a`); the merged head is
+`c42b2de`. Compiled sources that differ between `5708830` and `c42b2de`:
+`src/muse_glimmer/hip/engine_hip.hip` (one line break, the same tokens),
+`src/muse_glimmer/runner.cpp` (the text runner's RAM-cache claim and cold-start
+reconcile from 0.1.0's device round; the lens provider does not call them) and
+`tests/vision/gpu_vision_test.cpp` (test only). No source on the lens path
+changed, so L1 and the served lens path were not rerun on the merged head
+([LENS.md](LENS.md) section 9).
+

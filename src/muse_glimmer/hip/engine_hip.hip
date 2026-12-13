@@ -335,15 +335,22 @@ struct HipEngine::Impl {
   }
 
   // Final norm, head and softcap of `rows` BF16 residual rows (at most
-  // kHeadBatchRows) into head_f32.
-  void Head(const void* residual, std::size_t rows) {
+  // kHeadBatchRows) into head_f32. The softcap is the model's BF16 one, or
+  // with fp32_softcap the lens formula in FP32 (engine.hpp LensHeadReadout).
+  void Head(const void* residual, std::size_t rows, bool fp32_softcap = false) {
     native::ScaledRmsNorm(residual, model->final_norm(), head_norm.data(), rows,
                           H(), static_cast<float>(t.rms_eps), stream);
     blas->Linear(head_norm.data(), model->head(), head_bf16.data(), rows,
                  t.vocab, H(), stream);
-    native::Softcap(head_bf16.data(), static_cast<float*>(head_f32.data()),
-                    rows * t.vocab, static_cast<float>(t.output_multiplier),
-                    static_cast<float>(t.softcap), stream);
+    if (fp32_softcap)
+      native::SoftcapF32(head_bf16.data(), static_cast<float*>(head_f32.data()),
+                         rows * t.vocab,
+                         static_cast<float>(t.output_multiplier),
+                         static_cast<float>(t.softcap), stream);
+    else
+      native::Softcap(head_bf16.data(), static_cast<float*>(head_f32.data()),
+                      rows * t.vocab, static_cast<float>(t.output_multiplier),
+                      static_cast<float>(t.softcap), stream);
   }
 
   void ReadHead(float* destination, std::size_t rows) {
@@ -384,7 +391,8 @@ struct HipEngine::Impl {
 
   std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float> rows,
                                                  std::size_t count,
-                                                 std::size_t top) {
+                                                 std::size_t top,
+                                                 bool fp32_softcap) {
     if (rows.size() != count * H())
       throw std::invalid_argument(
           "Muse-Glimmer readout rows have the wrong "
@@ -402,7 +410,7 @@ struct HipEngine::Impl {
       Check(hipMemcpy(head_in.data(), staged.data(), n * H() * 2,
                       hipMemcpyHostToDevice),
             "upload Muse-Glimmer readout rows");
-      Head(head_in.data(), n);
+      Head(head_in.data(), n, fp32_softcap);
       native::SoftmaxRows(static_cast<float*>(head_f32.data()), n, t.vocab,
                           stream);
       ReadHead(probabilities.data(), n);
@@ -460,7 +468,11 @@ std::vector<float> HipEngine::AllLogits() {
 }
 std::vector<std::vector<TopEntry>> HipEngine::HeadReadout(
     std::span<const float> rows, std::size_t count, std::size_t k) {
-  return impl_->HeadReadout(rows, count, k);
+  return impl_->HeadReadout(rows, count, k, false);
+}
+std::vector<std::vector<TopEntry>> HipEngine::LensHeadReadout(
+    std::span<const float> rows, std::size_t count, std::size_t k) {
+  return impl_->HeadReadout(rows, count, k, true);
 }
 std::size_t HipEngine::ContextLimit() const {
   return impl_->context;

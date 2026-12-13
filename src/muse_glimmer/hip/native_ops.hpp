@@ -90,6 +90,10 @@ void SwiGlu(const void* gate, const void* up, void* output, std::size_t count,
 // logits = softcap(head) widened to FP32 (numerics.hpp SoftcapBf16).
 void Softcap(const void* head, float* logits, std::size_t count,
              float multiplier, float cap, hipStream_t stream);
+// logits = cap * tanh(multiplier * head / cap) in FP32 with no intermediate
+// rounding (the Jacobian lens read-out; engine.hpp LensHeadReadout).
+void SoftcapF32(const void* head, float* logits, std::size_t count,
+                float multiplier, float cap, hipStream_t stream);
 // Elementwise silu / sigmoid of BF16 values into BF16 (device tests only).
 void SiluTable(const void* input, void* output, std::size_t count,
                hipStream_t stream);

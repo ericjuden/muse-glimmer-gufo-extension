@@ -19,7 +19,7 @@ Combined declared licence expression: `MIT AND Apache-2.0 AND BSD-3-Clause`.
 | Rust crates of `tokenizer-rs` | `tokenizers` 0.23.1 (Apache-2.0), `minijinja` and `minijinja-contrib` 2.12.0 (Apache-2.0), `serde_json` 1.0.145 (MIT OR Apache-2.0) and their locked dependency tree in `Cargo.lock` | permissive (per crate; see each crate's own licence in the crates.io source) | locked in `src/muse_glimmer/tokenizer-rs/Cargo.lock` | fetched at build time with `cargo fetch --locked`; not vendored |
 | PyTorch | RMS normalisation reduction order; numerical behaviour matched, not code: CPU torch rounding points (BF16 casts, `rsqrt`/`pow(-0.5)` as `1/sqrt`, softmax `exp(x - max) * (1 / sum)`), checked against `tests/fixtures/engine_tables.safetensors`; the uint8 antialiased Lanczos resize of `aten/src/ATen/native/cpu/UpSampleKernel.cpp` v2.14.1, reimplemented from its behaviour in `src/muse_glimmer/vision/image.cpp` (no code copied) | BSD-3-Clause | 2.14.1 | [pytorch/pytorch](https://github.com/pytorch/pytorch) |
 | granite-gufo-extension | Origin of the loader and runner scaffolding via hy-memory; the torchvision-path two-pass uint8 resize with int16 coefficients (`src/muse_glimmer/vision/image.cpp`, bicubic there, Lanczos-3 here) and the image prompt context (`vision/session_hook.cpp`) at `bbb2157d` | Apache-2.0 upstream; same author | via hy-memory | [mecattaf/granite-gufo-extension](https://github.com/mecattaf/granite-gufo-extension) |
-
+| qwen38-jlens-gufo-extension | The torch zip and restricted pickle reader of the lens file (`src/muse_glimmer/lens/pt_reader.*`, `half.hpp`); namespace and one accessor changed | Apache-2.0 (same author; relicensed MIT here with this header, the file headers keep "Apache-2.0") | `19012d1` (branch `jlens-core`) | [mecattaf/qwen38-jlens-gufo-extension](https://github.com/mecattaf/qwen38-jlens-gufo-extension) |
 
 Donor file headers were checked on 2026-12-13. The adapted P1 files carry the
 Granite/hy-memory Apache-2.0 wording, which is why `Apache-2.0` is part of the
@@ -35,6 +35,14 @@ extension keeps the Apache-2.0 term because the headers say so).
 
 The Transformers `muse_glimmer` implementation (Apache-2.0) is the numerical
 specification; no code is copied from it.
+
+The Jacobian-lens read-out (release 0.2.0) follows the behaviour of `hijohnnylin/neuronpedia` @
+`7724688596eb734a0662f911bf183151a5c66b2f` (`utils/neuronpedia-utils/neuronpedia_utils/jlens/`) and
+`anthropics/jacobian-lens` (both Apache-2.0): which activation is `h_l`, the product orientation, the unembed dtype,
+the fitted positions and the file format were read there (`docs/LENS.md` section 2); **no code was copied from
+either**. The lens weights `eyes-ml/Muse-Glimmer-30B_jacobian-lens` @ `71d8434fbd38c8b5d70e1ff1ff2095d5da926c34` are
+Apache-2.0 (card `license: apache-2.0`; the repository's `LICENSE` is 11,342 bytes and is installed with the lens).
+The repository contains no lens weights; the test fixtures are tiny random matrices written by `torch.save`.
 
 Gufo is distributed separately under its own MIT licence. HIP, hipBLAS and
 hipBLASLt come from the host ROCm installation and are found by the Gufo SDK's

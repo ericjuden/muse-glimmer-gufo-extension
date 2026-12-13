@@ -351,6 +351,139 @@ endif()
 # ---- end P6 ----------------------------------------------------------------
 
 # ---- P7: Jacobian lens, branch `lens` only (added by P7) -------------------
+# The lens is a second provider of the same extension: muse_glimmer_jlens
+# (capability decision, POST /v1/systemone, `gufo decide`). Its target links the
+# text provider's target for the engine, the tokenizer and the weight map; the
+# lens sources reach those only through __has_include (lens_runtime.cpp), so
+# this tree builds without them and an integrated tree uses the real ones.
+# TEST-ONLY: lens_reference.cpp and reference.cpp are never sources of a
+# provider target.
+gufo_extension_target(
+  NAME gufo_muse_glimmer_jlens_hip
+  SOURCES
+    src/muse_glimmer/lens/lens_provider.cpp
+    src/muse_glimmer/lens/lens_runtime.cpp
+    src/muse_glimmer/lens/lens_service.cpp
+    src/muse_glimmer/lens/lens_contract.cpp
+    src/muse_glimmer/lens/lens_file.cpp
+    src/muse_glimmer/lens/pt_reader.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET gufo_muse_glimmer_jlens_hip)
+  # Binary16 J widened into an FP32 scratch, one FP32 hipBLAS GEMM per layer
+  # (exact products of exact values; FP32 accumulation).
+  gufo_extension_hip_sources(gufo_muse_glimmer_jlens_hip
+    SOURCES src/muse_glimmer/lens/lens_device.hip
+    OPTIONS -O2 -ffp-contract=off)
+  target_compile_definitions(gufo_muse_glimmer_jlens_hip PRIVATE MUSE_GLIMMER_PROVIDER_RUNTIME=1)
+  target_include_directories(gufo_muse_glimmer_jlens_hip PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_target_properties(gufo_muse_glimmer_jlens_hip PROPERTIES HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
+  if(TARGET gufo_muse_glimmer_hip)
+    get_target_property(_muse_lens_defs gufo_muse_glimmer_hip COMPILE_DEFINITIONS)
+    if(_muse_lens_defs MATCHES "MUSE_GLIMMER_HAVE_HIP_ENGINE")
+      target_compile_definitions(gufo_muse_glimmer_jlens_hip PRIVATE MUSE_GLIMMER_HAVE_HIP_ENGINE=1)
+    endif()
+  endif()
+endif()
+
+# CPU: the torch-file reader on tiny torch.save files (both J layouts, the
+# refusals); with --real, the real lens file's directory and pickle.
+gufo_extension_target(
+  NAME muse_glimmer_lens_file_test
+  SOURCES
+    tests/lens_file_test.cpp
+    src/muse_glimmer/lens/lens_file.cpp
+    src/muse_glimmer/lens/pt_reader.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_lens_file_test)
+  target_include_directories(muse_glimmer_lens_file_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.lens_file COMMAND muse_glimmer_lens_file_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/lens")
+  set_tests_properties(muse_glimmer.lens_file PROPERTIES LABELS "muse_glimmer;cpu;lens")
+  # Reads GUFO_MUSE_GLIMMER_LENS; exit 77 (skipped) when it is unset.
+  add_test(NAME muse_glimmer.lens_file_real COMMAND muse_glimmer_lens_file_test --real)
+  set_tests_properties(muse_glimmer.lens_file_real PROPERTIES
+    LABELS "muse_glimmer;cpu;lens;real" SKIP_RETURN_CODE 77)
+endif()
+
+# CPU: the request parser and its limits, the response shape, the schemas.
+gufo_extension_target(
+  NAME muse_glimmer_lens_contract_test
+  SOURCES
+    tests/lens_contract_test.cpp
+    src/muse_glimmer/lens/lens_contract.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_lens_contract_test)
+  target_include_directories(muse_glimmer_lens_contract_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.lens_contract COMMAND muse_glimmer_lens_contract_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/schemas")
+  set_tests_properties(muse_glimmer.lens_contract PROPERTIES LABELS "muse_glimmer;cpu;lens")
+endif()
+
+# CPU: the lens service on the tiny model through P3's reference engine and the
+# scalar J applier against the python read-out. TEST-ONLY sources.
+gufo_extension_target(
+  NAME muse_glimmer_lens_reference_tiny_test
+  SOURCES
+    tests/lens_reference_tiny_test.cpp
+    src/muse_glimmer/lens/lens_service.cpp
+    src/muse_glimmer/lens/lens_contract.cpp
+    src/muse_glimmer/lens/lens_file.cpp
+    src/muse_glimmer/lens/pt_reader.cpp
+    src/muse_glimmer/lens/lens_reference.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_lens_reference_tiny_test)
+  target_include_directories(muse_glimmer_lens_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.lens_reference_tiny COMMAND muse_glimmer_lens_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/lens")
+  set_tests_properties(muse_glimmer.lens_reference_tiny PROPERTIES LABELS "muse_glimmer;cpu;lens;reference")
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_gpu_lens_tiny_test
+  SOURCES
+    tests/gpu_lens_tiny_test.cpp
+    src/muse_glimmer/lens/lens_reference.cpp
+    src/muse_glimmer/reference.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_jlens_hip gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET muse_glimmer_gpu_lens_tiny_test)
+  target_include_directories(muse_glimmer_gpu_lens_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.gpu.lens_tiny COMMAND muse_glimmer_gpu_lens_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/lens")
+  set_tests_properties(muse_glimmer.gpu.lens_tiny PROPERTIES
+    LABELS "muse_glimmer;gpu;lens;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_lens_parity_test
+  SOURCES
+    tests/gpu_lens_parity_test.cpp
+    src/muse_glimmer/reference.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_jlens_hip gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET muse_glimmer_gpu_lens_parity_test)
+  target_include_directories(muse_glimmer_gpu_lens_parity_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_MODEL, _REFERENCE and _LENS; exit 77 (skipped) when
+  # one is unset or the capture has no lens part.
+  add_test(NAME muse_glimmer.gpu.lens_parity COMMAND muse_glimmer_gpu_lens_parity_test)
+  set_tests_properties(muse_glimmer.gpu.lens_parity PROPERTIES
+    LABELS "muse_glimmer;gpu;lens;parity;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
 # ---- end P7 ----------------------------------------------------------------
 
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"

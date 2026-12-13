@@ -9,8 +9,10 @@ the README, QUALITY and the registry pull request traces to a file under
 output directory recorded in `docs/STATUS.md`.
 
 Two releases, one extension, one registry pull request: **0.1.0** (text, and
-image input only if V1 to V3 pass on the device; `main`) and **0.2.0** (adds
-the Jacobian lens; branch `lens`, merged into `main` after 0.1.0 is filed). The
+image input only if V1 to V3 pass on the device) and **0.2.0** (adds the
+Jacobian lens; developed on a `lens` branch and merged with the 0.1.0 tree
+after 0.1.0 was filed). The public history is one commit per release: 0.1.0 is
+a single commit, and 0.2.0 is one commit whose parent is the 0.1.0 commit. The
 0.2.0 release is added to the branch of the 0.1.0 pull request, not filed as a
 second pull request.
 
@@ -22,7 +24,12 @@ second pull request.
    `tools/models/lock.py --check`. Every included Gufo header is public except
    the one listed in [HEADERS.md](HEADERS.md). No `getenv`, process launching,
    network, `execute_process`, `FetchContent`, prebuilt binary or private Gufo
-   header in the shipped sources (the lint enforces the patterns).
+   header in the shipped sources (the lint enforces the patterns). The one
+   environment read in the build is at configure time:
+   `src/muse_glimmer/tokenizer-rs/CMakeLists.txt` reads `CARGO_HOME` (falling
+   back to `HOME`/.cargo) and `CARGO_SOURCE_CRATES_IO_REPLACE_WITH` to find the
+   Cargo configuration and check that the locked crates were fetched. C++
+   `getenv` appears only in tests.
 3. No CPU provider and no CPU-served model id in the manifest. CPU code
    (`reference.cpp`, the vision reference) is linked only into test targets.
 4. Scrub the tree **and the history** for host names, home paths, notes
@@ -48,7 +55,8 @@ GitHub writes use the authenticated `gh` CLI as the repository owner: run
 `gh api user --jq .login` before every write and require the owner's login;
 verify the author afterwards. A connected app is not a fallback.
 
-1. Tag `v0.1.0` on the exact commit and make the repository public.
+1. Tag `v<version>` on the exact commit (and, for the first release, make the
+   repository public). Never move or delete a published tag.
 2. From a fresh clean clone of that commit compute the digest with the
    registry's `tools/registry.py digest` (untracked files change it).
 3. Add `extensions/muse_glimmer.json`: name, repository URL, licence expression

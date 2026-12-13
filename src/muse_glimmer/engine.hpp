@@ -96,6 +96,19 @@ public:
   virtual std::vector<std::vector<TopEntry>> HeadReadout(
       std::span<const float> rows, std::size_t count, std::size_t k) = 0;
 
+  // The lens read-out: as HeadReadout, except that the output multiplier and
+  // the soft-cap are evaluated in FP32 on the head's output, z = cap *
+  // tanh(multiplier * head / cap), the Jacobian lens card's formula as its
+  // reference computes it. HeadReadout instead rounds every step of the
+  // soft-cap to BF16, as the model's own forward does; near z = 5 to 10 that
+  // step is 0.03 to 0.06 and turns close lens candidates into exact ties.
+  // Engines whose soft-cap is already FP32 (the CPU reference) use the
+  // default.
+  virtual std::vector<std::vector<TopEntry>> LensHeadReadout(
+      std::span<const float> rows, std::size_t count, std::size_t k) {
+    return HeadReadout(rows, count, k);
+  }
+
   virtual std::size_t ContextLimit() const = 0;
   virtual std::size_t Length() const = 0;
 };
