@@ -14,7 +14,10 @@ written, compiled, cpu-tested, reference-captured, measured or assumed.
 provider that reads the Jacobian lens of
 `eyes-ml/Muse-Glimmer-30B_jacobian-lens` on the same GPU engine
 (`gufo serve decision`, `POST /v1/systemone`); see [docs/LENS.md](docs/LENS.md).
-It is not run on a device yet; gate L1 is "not run yet".
+Measured on gfx1151: gate L1 passes (top-1 agreement 0.973, mean top-1
+probability difference 0.0012, after one fix round), and `gufo serve decision`
+answers a 51-layer request in 0.65 s with about 61.5 GB of device memory
+(docs/LENS.md section 9).
 
 ## Results
 
@@ -28,7 +31,7 @@ result, in [docs/QUALITY.md](docs/QUALITY.md).
 | T3 32 greedy ids against transformers, 8 prompts | >= 6 of 8 identical | not run yet |
 | T4 two device runs identical | identical | not run yet |
 | T5 residual rel L2 at layers 0, 13, 25, 37, 50, 51 | <= 5e-2 | not run yet |
-| L1 lens top-1 agreement over (layer, position) cells (0.2.0) | >= 95%, mean abs prob diff <= 0.02 | not run yet |
+| L1 lens top-1 agreement over (layer, position) cells (0.2.0) | >= 95%, mean abs prob diff <= 0.02 | measured: 97.3%, 0.0012 over 1,122 cells (first run 91.2% before fix round 1; [LENS.md](docs/LENS.md) section 9) |
 | V1 to V3 image input | see QUALITY | V1 cpu-tested (bit-identical pixel values); V2, V3 not run yet |
 
 | Measure | Value |
@@ -71,6 +74,16 @@ Chat completions are served at `/v1/chat/completions` (streaming and not).
 Sampling defaults come from the model's `generation_config.json`
 (temperature 1.0, top_p 0.95, top_k 64) and can be overridden per request.
 Details: [docs/RUNNER.md](docs/RUNNER.md).
+
+The Jacobian lens (0.2.0), as measured end to end on gfx1151:
+
+    gufo serve decision --model <model dir> --muse-lens <lens dir or .pt>
+    curl -s localhost:<port>/v1/systemone -d '{"text": "The Eiffel Tower is located in the city of",
+      "layers": "all", "positions": "last", "top_k": 10}'
+
+The answer lists, per layer and position, the tokens the residual is poised to
+become, and the model's own top-k (`model_top`). Request and response:
+[docs/LENS.md](docs/LENS.md) section 6.
 
 ## How it works
 

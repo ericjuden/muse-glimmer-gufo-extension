@@ -1,0 +1,31 @@
+{
+  "ready": true,
+  "load_s": 12.0,
+  "last_all_layers": {
+    "status": 200,
+    "seconds": 0.654,
+    "rows": 51
+  },
+  "eight_positions": {
+    "status": 200,
+    "seconds": 0.348,
+    "rows": 24
+  },
+  "sample_top1": [
+    {
+      "id": 13796,
+      "token": " Paris",
+      "prob": 0.7760648
+    },
+    {
+      "id": 33241,
+      "token": " ________",
+      "prob": 0.019864075
+    },
+    {
+      "id": 12006,
+      "token": ":\\",
+      "prob": 0.014351298
+    }
+  ]
+}

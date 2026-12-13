@@ -1,7 +1,8 @@
 # The Jacobian lens (release 0.2.0)
 
-Labels: **written** / **compiled** / **cpu-tested** / **measured** / **assumed**. Nothing on this page is measured on a
-GPU yet; section 9 lists what was and was not run.
+Labels: **written** / **compiled** / **cpu-tested** / **measured** / **assumed**. Device results (gfx1151, 2026-12-13)
+are in section 9, each with its kit output directory: gate L1 passes after one fix round (top-1 agreement 0.973, mean
+top-1 probability difference 0.0012), and `gufo serve decision` answers `POST /v1/systemone`.
 
 ## 1. What it is
 
@@ -28,13 +29,19 @@ prob(token) = softmax( 20 * tanh( c * W_U * norm( J_l h_l ) / 20 ) )      c = 0.
   for `l < 51`. The final layer's `h_51` is the **raw** residual, before the final norm.
 * `norm` is the model's final RMS norm (plain `x * rsqrt(mean(x^2) + 1e-5) * weight`), `W_U` the untied `lm_head`
   (202,048 x 6,656), `c` the output multiplier and `20 * tanh(./20)` the logit soft-cap of the model's own head. The
-  soft-cap is monotone, so rankings are those of `W_U * norm(J_l h_l)`; probabilities need it. `norm`, `W_U`, `c` and
-  the cap are the engine's head read-out (`Engine::HeadReadout`), the code path that produces the model's own logits.
+  soft-cap is monotone, so rankings are those of `W_U * norm(J_l h_l)`; probabilities need it. `norm` and `W_U` are
+  the engine's own head (the code path of the model's logits, BF16 output); `c` and the cap are then applied in
+  **FP32**, `z = 20 * tanh((c * head) / 20)`, the order and precision of the lens reference
+  (`Engine::LensHeadReadout`). The model's own logits instead round every soft-cap step to BF16, as transformers does in
+  the model's forward (`Engine::HeadReadout`); near `z` of 5 to 10 that step is 0.03 to 0.06 and turned close lens
+  candidates into exact ties (section 9, fix round 1).
 * `J_l h_l` means the matrix times the column vector: row `i` of `J_l` is the target coordinate `i`. In memory,
   `y[i] = sum_j J[i][j] * h[j]`; `J^T h` is the wrong orientation (the test `muse_glimmer.lens_reference_tiny` has a
   negative control for it).
-* `model_top` is the same softmax of `norm(h_51)`: the model's own next-token distribution at the same positions.
-  Layer 51 (the anchor) is accepted in `layers` and is read out with `J = I`.
+* `model_top` is the softmax of the model's own logits from `h_51` (BF16 soft-cap, `HeadReadout`): the model's own
+  next-token distribution at the same positions, as generation sees it. Layer 51 (the anchor) is accepted in `layers`
+  and is read out with `J = I` through the lens formula, so its `readout` rows and `model_top` can differ in the last
+  digits and in the order of near-ties.
 
 ### Where the facts come from (read, not run)
 
@@ -104,8 +111,8 @@ big-endian file, a matrix that ends past the end of the file, and a `d_model` ot
   host - device - host between the GEMM and the head (26,624 bytes per row); nothing of the read-out arithmetic runs
   on the CPU.
 * Memory (computed): text weights 55.9 GB, K/V for 2,048 positions 0.1 GB, J 4.5 GB, scratch 0.18 GB, row buffers
-  0.05 GB: about **61 GB** device memory, **assumed** until measured (the plan's 66 GB figure counted a larger
-  context).
+  0.05 GB: about 61 GB device memory. **Measured** (section 9): peak GTT 61.48 GB in the served process and
+  61.31 GB in the parity test; `hipMemGetInfo` reports 63.58 GiB in use on the device after load (device-wide).
 * One prompt pass per request, with taps only at the requested layers and at layer 51; only the last row is
   read back when only the last position is asked for.
 
@@ -160,8 +167,8 @@ Options: `--muse-lens <dir or .pt>` (the lens component of `muse-glimmer-30b-jle
 | `muse_glimmer.lens_file_real` | the real file's directory and pickle (exit 77 without `GUFO_MUSE_GLIMMER_LENS`) | cpu-tested on the real file |
 | `muse_glimmer.lens_contract` | parser, limits, response golden, schemas against the parser | cpu-tested |
 | `muse_glimmer.lens_reference_tiny` | tiny model, P3 reference engine, scalar J: top-k ids equal and probabilities within 1e-5 of the python read-out (float64 numpy on transformers captures); `J = I` reproduces the model's own top-k at the final layer; negative controls (`J^T`, no lens) differ | cpu-tested |
-| `muse_glimmer.gpu.lens_tiny` | device J product against the scalar one (D1, D2); with the HIP engine in the tree, the whole service on the device (D3) | written, compiled; not run |
-| `muse_glimmer.gpu.lens_parity` | gate **L1** against the lens part of the v1 capture: top-1 agreement at least 95% over the captured (layer, position) cells and mean absolute top-1 probability difference at most 0.02; also prints the lens math alone, the anchor and timings | written, compiled; not run |
+| `muse_glimmer.gpu.lens_tiny` | device J product against the scalar one (D1, D2); with the HIP engine in the tree, the whole service on the device (D3) | **measured**: passed (D1 worst relative L2 1.6e-7, gate 1e-5; D3 241 of 252 cells) |
+| `muse_glimmer.gpu.lens_parity` | gate **L1** against the lens part of the v1 capture: top-1 agreement at least 95% over the captured (layer, position) cells and mean absolute top-1 probability difference at most 0.02; also prints the lens math alone, the anchor, the agreement by the reference's own top-1/top-2 margin and timings; `GUFO_MUSE_GLIMMER_LENS_DUMP` writes every cell | **measured**: passed after fix round 1 (0.973, 0.0012); failed before it (0.912) |
 
 Fixtures: `tests/fixtures/lens/` (written by `tools/reference/make_lens_fixtures.py` in the compute host reference environment: `torch.save`
 files and the golden read-out; provenance in `tests/fixtures/PROVENANCE.md`).
@@ -172,12 +179,40 @@ files and the golden read-out; provenance in `tests/fixtures/PROVENANCE.md`).
   16 are outside the fit.
 * The fit's stop rule was not reached; the final identity distance is about 0.2375.
 * The lens was fitted on bf16 transformers; the device engine follows the same bf16 rounding points, but drift is
-  measured by L1 only on two captured prompts.
+  measured by L1 only on two captured prompts of 11 tokens each (1,122 cells). Every one of those positions is below
+  16, outside the fitted range; L1 is a parity gate (device against the reference), not a quality measure of the lens.
+* 30 of the 1,122 cells differ in their top-1. 29 are a swap of the two leading candidates; in the 30th the
+  reference's top-1 is tied for first on the device and the lower id was listed first. In all 30 the reference's top
+  two probabilities differ by at most 0.014 (`docs/artifacts/lens-parity-cells.tsv`). 15 of them are cells where the
+  reference's own top two are exactly tied, so either order is right.
 * 2,048 tokens per prompt, 4,096 read-out rows per request.
 
-## 9. What was and was not run (code round, 2026-12-13)
+## 9. What was and was not run
 
-Run on the compute host, CPU only, GPU hidden: `muse_glimmer.lens_file`, `lens_file_real` (on the real file),
-`lens_contract`, `lens_reference_tiny`; the HIP lens target and both GPU tests were compiled and linked.
-**Not run:** anything on a GPU (D1 to D3, L1), the load of the 57 GB model, any request through `gufo serve decision`,
-memory and speed.
+Code round (CPU only, GPU hidden): `muse_glimmer.lens_file`, `lens_file_real` (on the real file), `lens_contract`,
+`lens_reference_tiny`, 15 of 15 with the rest of the CPU suite (`docs/evidence/ctest-lens.log`, and after the fix
+below `docs/evidence/ctest-lens-fix1.log`).
+
+Device round, 2026-12-13, gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 SDK, through the compute
+host's GPU job kit. Kit output directories are named below as `out/<step>-<UTC time>`; the logs are copied, host paths
+replaced, under `docs/evidence/device/` and the response bodies under `docs/artifacts/`.
+
+| Step | Kit output | Result |
+| --- | --- | --- |
+| `muse_glimmer.gpu.lens_tiny` | `out/muse-lens-tiny-20261213T022953Z` | **passed**: D1 worst relative L2 1.63e-7 (gate 1e-5) over every layer and 1, 3 and 1030 rows; D2 lazy/eager residency; D3 top-1 agreement with the CPU reference service 241 of 252 cells (gate: half) (`lens-tiny.log`) |
+| L1, run 1 (`muse_glimmer.gpu.lens_parity`, real weights and lens) | `out/muse-lens-u2-20261213T034234Z/parity` | **failed**: top-1 agreement 0.9118 (gate 0.95), mean top-1 probability difference 0.0027 (gate 0.02). Lens math alone (the reference's own residuals through the device J and head) 0.9135, anchor 22 of 22: the engine's drift was not the cause (`lens-parity-run1.log`) |
+| Fix round 1 | commit "Lens read-out: soft-cap in FP32 as the lens reference does" | every disagreeing cell of run 1 that was checked had the device's top two at exactly the same probability where the reference had a margin of 0.05 to 0.11 in `z`: the device read-out rounded each soft-cap step to BF16 (the model's own path). `Engine::LensHeadReadout` now applies `c` and the cap in FP32 to the head's BF16 output, as the reference does; `HeadReadout` (the model's logits, gate G5) is unchanged |
+| L1, run 2 | `out/muse-lens-u2-20261213T040239Z/parity` | **passed**: 1,122 cells (2 prompts x 51 layers x 11 positions), top-1 agreement **0.9733** (gate 0.95), mean top-1 probability difference **0.0012** (gate 0.02), mean top-10 overlap 0.979. By the reference's own margin `z = log(p1/p2)`: exact ties 22 of 37, `0 < z < 0.05` 95 of 105, `z >= 0.05` 975 of 980. Lens math alone 0.9813, probability difference 1.3e-5, and 105 of 105 and 980 of 980 outside exact ties. Anchor (`model_top`) 22 of 22 (`lens-parity.log`, `docs/artifacts/lens-parity-cells.tsv`) |
+| `gufo serve decision`, run 2 | `out/muse-lens-u2-20261213T040239Z/serve` | **passed**: SDK-route install of 0.2.0 into an empty store, `--model <model dir> --muse-lens <lens dir>` on loopback; ready (`GET /v1/models`) after **12.0 s** (57 GB of weights from local disk, J uploaded eagerly from page cache). `POST /v1/systemone` with `"The Eiffel Tower is located in the city of"`, `layers: "all"`, `positions: "last"`, `top_k: 10`: HTTP 200, 51 rows, **0.65 s**; the layer-50 top-1 is " Paris" (0.776). The same text with `layers: [10, 30, 50]`, positions 0 to 7: HTTP 200, 24 rows, **0.35 s** (`lens-serve.log`, `docs/artifacts/lens-requests.json`, `lens-response-*.json`) |
+| Memory | both runs | peak GTT **61.48 GB** in the served process, 61.31 GB in the parity test; `hipMemGetInfo` in use after load 63.58 GiB (device-wide); the host process held about 4.9 GiB resident when serving |
+| Load in the parity test | run 2 | 54.1 s, of which the J upload 31.1 s: the lens file was partly read over the network mount (it had dropped out of page cache); the served process, reading it from page cache, was ready in 12.0 s |
+
+Speed numbers are not clean: the kit marked both device jobs with `overlap` (CPU-only jobs of other models ran beside
+them). Run 1 of the served path used the BF16 soft-cap; its requests answered too (1.35 s and 0.42 s), and its
+response bodies are kept as `docs/artifacts/lens-run1-*.json` for comparison. The commit that was built and measured
+is the fix commit; later commits change formatting, payload comments and documentation only.
+
+**Not run:** prompts in the fitted regime (128-token WikiText prompts, positions 16 and later), image-token positions,
+`messages` requests through the chat template on the device, `gufo decide`, prompts longer than 11 tokens on the
+device, more than 51 rows per request, repeated-load or long-running behaviour, a speed measurement with the
+machine to itself, and the install by URL from a tagged public commit (done at filing).

@@ -2,7 +2,7 @@
 # U2 step 4: `gufo serve decision` on loopback from an SDK-route module install of the lens branch
 # (MUSE_MODULES=<store dir printed by tools/dev/sdk-install.sh>), one POST /v1/systemone for the last
 # position over all 51 layers (top 10) and one for 8 positions; load time, request times, peak GTT.
-# kit: max_s 1500, need_GiB 76. $1 = kit output dir.
+# kit: max_s 1500, need_GiB 62 (measured peak GTT 61.5 GB). $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
 # The lens payloads work on the lens checkout and its build (sibling directories of the kit's parent).

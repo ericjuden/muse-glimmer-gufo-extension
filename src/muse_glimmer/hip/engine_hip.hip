@@ -344,7 +344,8 @@ struct HipEngine::Impl {
                  t.vocab, H(), stream);
     if (fp32_softcap)
       native::SoftcapF32(head_bf16.data(), static_cast<float*>(head_f32.data()),
-                         rows * t.vocab, static_cast<float>(t.output_multiplier),
+                         rows * t.vocab,
+                         static_cast<float>(t.output_multiplier),
                          static_cast<float>(t.softcap), stream);
     else
       native::Softcap(head_bf16.data(), static_cast<float*>(head_f32.data()),

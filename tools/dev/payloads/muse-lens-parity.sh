@@ -2,7 +2,7 @@
 # U2 step 3: muse_glimmer.gpu.lens_parity (gate L1) on the real weights and the real lens file,
 # against the lens part of the v1 capture. On failure read the "lens math alone" and anchor lines the
 # test prints: they separate the engine's drift from the lens math.
-# kit: max_s 2400, need_GiB 76. $1 = kit output dir.
+# kit: max_s 2400, need_GiB 62 (measured peak GTT 61.3 GB). $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
 # The lens payloads work on the lens checkout and its build (sibling directories of the kit's parent).

@@ -154,9 +154,29 @@ tests (three more: `lens_file`, `lens_contract`, `lens_reference_tiny`). The
 lens file is `$LIB/gufoext-muse-glimmer-30b-jacobian-lens`; the
 v1 capture needs its lens part (rerun the capture payload otherwise). Lens
 payloads are on the `lens` branch (`tools/dev/payloads/muse-lens-*.sh`):
-`muse-lens-tiny` (300 s, 8 GiB), `muse-lens-parity` (2400 s, 76 GiB, gate L1),
-`muse-lens-serve` (1500 s, 76 GiB, `gufo serve decision`, `POST /v1/systemone`).
-See `docs/LENS.md` on that branch.
+`muse-lens-tiny` (300 s, 8 GiB), `muse-lens-parity` (2400 s, gate L1),
+`muse-lens-serve` (1500 s, `gufo serve decision`, `POST /v1/systemone`), and
+`muse-lens-u2`, which runs parity and then serve in one lane visit (3000 s,
+62 GiB: the measured peak was 61.5 GB of GTT, about 57 GiB, plus the host
+process). See `docs/LENS.md` on that branch.
+
+The lens checkout is staged as `$W/muse-glimmer-gufo-extension-lens` and built
+with `NAME=muse-glimmer-gufo-extension-lens`. Its Cargo.lock is the one on
+`main`, so it reuses the crates already fetched for `main`:
+
+```sh
+ssh HOST "cd $W/muse-glimmer-gufo-extension-lens && env W=$W NAME=muse-glimmer-gufo-extension-lens \
+  MUSE_CARGO_HOME=$W/muse-glimmer-gufo-extension.cargo-home sh tools/dev/build.sh"
+ssh HOST "cd $W/muse-glimmer-gufo-extension-lens && env W=$W NAME=muse-glimmer-gufo-extension-lens \
+  MUSE_CARGO_HOME=$W/muse-glimmer-gufo-extension.cargo-home M=<store dir> sh tools/dev/sdk-install.sh"
+# then, through the kit (background), with the store the install printed:
+runtime-test --allow-gpu /dev/dri/renderD128 -- env WAIT=3600 MUSE_MODULES=<store dir> \
+  bash --noprofile --norc $K/gpu_job.sh muse-lens-u2 $K/payloads/muse-lens-u2.sh 3000 62
+```
+
+Give the SDK store a name outside the `...-lens.modules-*` pattern (or pass
+`MUSE_MODULES`): the serve payload otherwise picks the newest such directory,
+which may be an install still in progress.
 
 ## 5. Text-only build (image input off)
 

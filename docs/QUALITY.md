@@ -47,15 +47,52 @@ row; G7 device softcap, SiLU and sigmoid equal the torch tables.
 
 ## Lens (release 0.2.0, this branch)
 
-Gate L1 is stated above and is **not run**. The reference is the lens part of
-the v1 capture (residuals at all 51 source layers for 2 prompts, and the
-lens top-10 from the card's formula in Python). `muse_glimmer.gpu.lens_parity`
+**In short (lens):** gate L1 **passes on the device as written**, after one fix
+round: top-1 agreement 0.973 (gate 0.95) and mean top-1 probability
+difference 0.0012 (gate 0.02) over 1,122 (layer, position) cells. The
+weakest part is the reference itself: two prompts of 11 tokens, all
+positions below 16, where the lens was not fitted; L1 says the device
+computes what the reference computes, not that the lens is good there. The
+first run failed (0.912) and showed the cause; nothing in the gate or the
+reference was changed. Details and kit output directories:
+[LENS.md](LENS.md) section 9.
+
+The reference is the lens part of the v1 capture (residuals at all 51
+source layers for 2 prompts, and the lens top-10 from the card's formula in
+Python, `docs/artifacts/reference-v1.json`). `muse_glimmer.gpu.lens_parity`
 prints, besides the gated numbers, the "lens math alone" agreement (the
-reference's own residuals fed to the device J and head) and the anchor's
-top-1 agreement, which separate the engine's drift from the lens math if L1
-fails. CPU results: [LENS.md](LENS.md) section 7 (48 top-10 rows against a
-float64 read-out, worst probability difference 1.3e-6; the real lens file's
+reference's own residuals fed to the device J and head), the anchor's top-1
+agreement and the agreement split by the reference's own top-1/top-2 margin.
+
+| Gate | Gate value | Run 1 (`out/muse-lens-u2-20261213T034234Z`) | Run 2, after fix round 1 (`out/muse-lens-u2-20261213T040239Z`) |
+| --- | --- | --- | --- |
+| L1 top-1 agreement, 1,122 cells | >= 0.95 | 0.9118 (fail) | **0.9733** (pass) |
+| L1 mean abs top-1 probability difference | <= 0.02 | 0.0027 | **0.0012** (pass) |
+| Lens math alone, top-1 agreement (informational) | | 0.9135 | 0.9813 (probability difference 1.3e-5) |
+| Anchor `model_top`, top-1 agreement (informational) | | 22 / 22 | 22 / 22 |
+| Agreement where the reference's own top two are exactly tied / `0 < z < 0.05` / `z >= 0.05` (informational) | | not printed | 22 of 37 / 95 of 105 / 975 of 980 |
+
+Fix round 1: the device's lens head rounded each step of the soft-cap to
+BF16 (the model's own path, right for the model's logits and kept for
+them); the reference applies the multiplier and the cap in FP32 to the BF16
+head output. The BF16 step near `z` of 5 to 10 is 0.03 to 0.06 and made close
+candidates exact ties, broken to the lowest id. The lens read-out now uses
+the reference's FP32 order (`Engine::LensHeadReadout`).
+
+Device tests of the lens before L1: `muse_glimmer.gpu.lens_tiny` passed
+(D1 worst relative L2 1.63e-7 against a double-accumulating CPU product, gate
+1e-5; D3 241 of 252 cells; `out/muse-lens-tiny-20261213T022953Z`). End to end:
+`gufo serve decision` answered both `POST /v1/systemone` requests (51 layers
+at the last position in 0.65 s, 3 layers x 8 positions in 0.35 s, ready
+after 12.0 s, peak GTT 61.48 GB; speeds measured beside other CPU jobs).
+CPU results: [LENS.md](LENS.md) section 7 (48 top-10 rows against a float64
+read-out, worst probability difference 1.3e-6; the real lens file's
 directory and pickle read without loading matrix data).
+
+Lens, not run: prompts in the fitted regime (positions 16 and later of
+128-token text), image-token positions, `messages` requests on the device,
+`gufo decide`, a clean speed measurement, the install by URL from the tagged
+commit (at filing).
 
 ## What ran (CPU, no device)
 

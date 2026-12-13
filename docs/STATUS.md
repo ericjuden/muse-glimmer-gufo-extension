@@ -279,9 +279,9 @@ Details: [LENS.md](LENS.md).
 | `src/muse_glimmer/lens/lens_file.*`, `pt_reader.*` (torch zip and restricted pickle reader; dict or stacked `J`; byte ranges) | written, compiled, cpu-tested (`muse_glimmer.lens_file`: both layouts from `torch.save`, five refusals; `lens_file_real`: the real 4.5 GB file's 51 matrices, 900 prompts, no matrix data read) |
 | `lens_contract.*`, `schemas/lens.*.schema.json` | written, compiled, cpu-tested (`muse_glimmer.lens_contract`) |
 | `lens_service.*` (tokenize, one tapped prompt pass, J, engine head, answer) | written, compiled, cpu-tested on the tiny model through P3's reference engine (`muse_glimmer.lens_reference_tiny`: 48 top-10 rows against a float64 python read-out, worst probability difference 1.3e-6; `J = I` reproduces the model's top-k; `J^T` and no-lens controls differ) |
-| `lens_device.hip` (binary16 J on the GPU, FP32 hipBLAS GEMM) | written, compiled |
+| `lens_device.hip` (binary16 J on the GPU, FP32 hipBLAS GEMM) | written, compiled, **measured** (`gpu.lens_tiny` D1 1.63e-7; L1) |
 | `lens_provider.cpp`, `lens_runtime.cpp` (provider 2, `--muse-lens`, engine and tokenizer through `__has_include`) | written, compiled; the engine and tokenizer paths are compiled only in the integrated tree |
-| `muse_glimmer.gpu.lens_tiny`, `muse_glimmer.gpu.lens_parity` (gate L1) | written, compiled; not run |
+| `muse_glimmer.gpu.lens_tiny`, `muse_glimmer.gpu.lens_parity` (gate L1) | **measured**: both pass (L1 after fix round 1); see "Device round (U2)" below |
 | `extension.json` 0.2.0, `models.lock.json` lens entry | written (last commit of the branch) |
 
 ### Lens integration (package P8)
@@ -300,4 +300,29 @@ integrated build. Device payloads for U2 are `tools/dev/payloads/muse-lens-*.sh`
 | `ctest -L cpu -R '^muse_glimmer\.'` with the model and lens directories given: 15 of 15 passed (the 11 of `main` plus `lens_file`, `lens_file_real` on the real 4.5 GB lens file, `lens_contract`, `lens_reference_tiny`) | cpu-tested (`docs/evidence/ctest-lens.log`) |
 | SDK-route install into an empty store and empty HOME, no GPU visible: `Installed muse_glimmer 0.2.0`; providers `muse_glimmer` and `muse_glimmer_jlens` both listed as available | compiled (`docs/evidence/sdk-install-lens.log`, `diagnose-lens.json`) |
 | lint, clang-format | clean (`docs/evidence/lint-lens.log`, `format-lens.log`); lint is run from the checkout, not from a staged copy of a git worktree (its `.git` file names the checkout path) |
-| Every device step, gate L1 | not run |
+| Every device step, gate L1 | measured: see "Device round (U2)" below |
+
+### Device round (U2), 2026-12-13
+
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 SDK, every step a job of the compute
+host's GPU kit; `out/...` names the kit output directory. Details and the
+numbers: [LENS.md](LENS.md) section 9; logs under `docs/evidence/device/`,
+response bodies and the per-cell L1 table under `docs/artifacts/`.
+
+| Claim | Label | Kit output |
+| --- | --- | --- |
+| `gpu.lens_tiny` passes (D1 1.63e-7, D2, D3 241/252) | measured | `out/muse-lens-tiny-20261213T022953Z` |
+| The v1 capture has its lens part (2 prompts, 11 tokens each, 51 layers) | reference-captured | `out/muse-ref-v1-20261213T023113Z` (`docs/artifacts/reference-v1.json`) |
+| L1 run 1 fails: 0.9118 top-1 agreement (math alone 0.9135, anchor 22/22) | measured | `out/muse-lens-u2-20261213T034234Z/parity` |
+| Cause: BF16 soft-cap in the lens head; fix `Engine::LensHeadReadout` (FP32 soft-cap on the BF16 head output) | written, compiled, cpu-tested (15/15, `docs/evidence/ctest-lens-fix1.log`) | commit "Lens read-out: soft-cap in FP32 as the lens reference does" |
+| L1 run 2 passes: 0.9733 top-1 agreement, 0.0012 mean top-1 probability difference | measured | `out/muse-lens-u2-20261213T040239Z/parity` |
+| `gufo serve decision` from an SDK-route install answers two `POST /v1/systemone` requests (51 rows in 0.65 s, 24 rows in 0.35 s), ready after 12.0 s | measured (beside other CPU jobs: speeds not clean) | `out/muse-lens-u2-20261213T040239Z/serve` |
+| Peak GTT 61.48 GB (served), 61.31 GB (parity); 63.58 GiB in use on the device after load | measured | both of the above |
+| Install by URL from the tagged public commit | not run (at filing) | |
+
+The measured build is the fix commit rebased on `main` at 4b04da7 (lens
+code unchanged since; `main` has since changed the text runner only). The
+commits after it change formatting, payload comments and documentation.
+`lens` is `main` plus the lens commits and merges into `main` as a fast
+forward after `v0.1.0` is tagged.
+
