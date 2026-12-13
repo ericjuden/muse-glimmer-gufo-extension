@@ -70,3 +70,30 @@ Scoring a device dump:
 
 Exit 0: all requested gates ran and passed; 1: a gate failed; 2: no failure but
 some gate did not run.
+
+## GGUF reference (package q4/cpuref)
+
+A second, test-only oracle for the quantized file: `tools/reference/make_tiny_gguf.py`
+builds `tests/fixtures/tiny/tiny_q4.gguf` (random valid Q4_K / Q5_K blocks) and
+`tiny_q4_capture.safetensors` (ids, taps, logits, greedy ids of cases `short`
+and `window`, the sliding mask, SHA-256 of gguf-py's dequantization of every
+tensor, probes of Q6_K and Q8_0 blocks). The graph is written in FP32 torch from
+llama.cpp b11719's `muse-glimmer.cpp`, not from this repository's C++
+(`docs/MODEL-CONTRACTS.md`, "GGUF graph, as read from llama.cpp b11719").
+
+    python3 -I tools/reference/make_tiny_gguf.py --llama-cpp LLAMA_CPP_B11719 \
+        --out tests/fixtures/tiny [--fp32-out tiny_q4_fp32.safetensors]
+
+`LLAMA_CPP_B11719` is a clone of `https://github.com/ggml-org/llama.cpp` at tag
+`b11719` (only its `gguf-py/` is used). Environment on the compute host: the
+Python of `/var/tmp/extension-tests/venv/python` (torch 2.14.1 CPU, numpy 2.5.3,
+safetensors), no network. `muse_glimmer.gguf_reference_tiny` runs the C++
+`ReferenceEngine` from the GGUF (`LoadGgufReference`, CPU dequantization in
+`reference_dequant.cpp`) and checks it against the capture (relative L2 <= 1e-5
+on every tap and the logits, greedy ids equal, incremental append equal to one
+full append to 1e-6, dequantization equal to gguf-py bit for bit) and runs eight
+negative controls (the four named in the plan: q-norm weight ignored, post-norm
+eps 1e-5, attention gate dropped, a Q5_K tensor read as Q4_K; plus RoPE on a
+full-attention layer, window + 1, softcap dropped, embedding norm dropped),
+each of which must break the comparison. `ReferenceEngine` also implements
+`DraftHost` (`gguf/draft_host.hpp`: `EmbedRows`, `HeadArgmax`).

@@ -178,6 +178,13 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_gguf_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "muse_glimmer_tokenizer_test": {
       "requires": [
         "linux",
@@ -301,6 +308,10 @@
     {
       "target": "muse_glimmer_reference_tiny_test",
       "ctest": "muse_glimmer\\.reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_gguf_reference_tiny_test",
+      "ctest": "muse_glimmer\\.gguf_reference_tiny"
     },
     {
       "target": "muse_glimmer_tokenizer_test",

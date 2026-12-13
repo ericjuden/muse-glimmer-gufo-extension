@@ -125,6 +125,33 @@ if(TARGET muse_glimmer_reference_tiny_test)
 endif()
 # ---- end P3 ----------------------------------------------------------------
 
+# ---- Q3 cpuref: FP32 CPU reference of the GGUF graph (muse-q4) -------------
+# TEST-ONLY: reference.cpp, reference_gguf.cpp and reference_dequant.cpp are
+# never sources of a provider target. reference_dequant.cpp is a private,
+# credited copy of Gufo v0.41.0 ggml_dequant.cpp (MIT); it is compiled without
+# fused multiply-add so its results equal gguf-py's bit for bit.
+gufo_extension_target(
+  NAME muse_glimmer_gguf_reference_tiny_test
+  SOURCES
+    tests/gguf_reference_tiny_test.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/reference_gguf.cpp
+    src/muse_glimmer/reference_dequant.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_gguf_reference_tiny_test)
+  target_include_directories(muse_glimmer_gguf_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_source_files_properties("${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/reference_dequant.cpp"
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.gguf_reference_tiny COMMAND muse_glimmer_gguf_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.gguf_reference_tiny PROPERTIES LABELS "muse_glimmer;cpu;reference")
+endif()
+# ---- end Q3 cpuref ---------------------------------------------------------
+
 # ---- P4: HIP text engine (sources, probe and GPU tests added by P4) --------
 # The device code is compiled with FP contraction off (no fused multiply-add
 # the CPU torch graph does not have) and correctly rounded FP32 division and

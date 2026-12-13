@@ -106,11 +106,6 @@ double Silu(double x) {
   return x * Sigmoid(x);
 }
 
-struct LayerWeights {
-  std::vector<float> input_norm, q, k, v, gate, o, post_attn_norm, pre_ff_norm,
-      mlp_gate, mlp_up, mlp_down, post_ff_norm;
-};
-
 }  // namespace
 
 bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q,
@@ -248,7 +243,10 @@ struct ReferenceEngine::Impl {
       float value = out[v] * static_cast<float>(cfg.output_multiplier);
       if (!faults.drop_softcap) {
         const float cap = static_cast<float>(cfg.softcap);
-        value = std::tanh(value / cap) * cap;
+        // llama.cpp scales by 1/cap, tanh, scales by cap (muse-glimmer.cpp:190-192).
+        value = cfg.graph == ReferenceGraph::kGguf
+                    ? std::tanh(value * (1.0F / cap)) * cap
+                    : std::tanh(value / cap) * cap;
       }
       out[v] = value;
     }
@@ -279,7 +277,155 @@ struct ReferenceEngine::Impl {
     }
   }
 
+
+  // RoPE of llama.cpp's LLAMA_ROPE_TYPE_NORM on one head vector in place:
+  // consecutive pairs (2i, 2i + 1); the angle starts at the position and is
+  // multiplied by powf(freq_base, -2 / n_dims) once per pair, in float,
+  // exactly as ggml_rope_cache_init does (ggml-cpu/ops.cpp:6274-6288), then
+  // x0' = x0 cos - x1 sin, x1' = x0 sin + x1 cos (ops.cpp:6360-6377).
+  void RopeNorm(float* head, std::size_t pos) const {
+    const std::size_t n = cfg.head_dim;
+    const float theta_scale =
+        std::pow(static_cast<float>(cfg.rope_theta),
+                 -2.0F / static_cast<float>(n));
+    float theta = static_cast<float>(pos);
+    for (std::size_t i0 = 0; i0 < n; i0 += 2) {
+      const float c = std::cos(theta), s = std::sin(theta);
+      const float x0 = head[i0], x1 = head[i0 + 1];
+      head[i0] = x0 * c - x1 * s;
+      head[i0 + 1] = x0 * s + x1 * c;
+      theta *= theta_scale;
+    }
+  }
+
+  // One decoder layer of the GGUF graph (llama.cpp b11719
+  // src/models/muse-glimmer.cpp:78-175; docs/MODEL-CONTRACTS.md).
+  void LayerGguf(std::size_t l, std::size_t rows, std::size_t first_pos,
+                 float* x) {
+    const auto& w = layers[l];
+    const std::size_t H = cfg.hidden, hd = cfg.head_dim;
+    const std::size_t qw = q_width(), kw = kv_width();
+    const double eps = cfg.rms_eps;
+    const double post_eps =
+        faults.post_norm_eps >= 0 ? faults.post_norm_eps : cfg.post_norm_eps;
+    const bool rope = cfg.layer_rope_theta[l] != 0.0 || faults.rope_on_nope;
+
+    // attn_norm: ggml_rms_norm(eps) * weight (:91).
+    std::vector<float> normed(rows * H), q(rows * qw), k(rows * kw),
+        v(rows * kw), gate(rows * qw);
+    for (std::size_t r = 0; r < rows; ++r)
+      RmsNormWeighted(x + r * H, w.input_norm.data(), H, eps,
+                      normed.data() + r * H);
+    Linear(normed.data(), rows, H, w.q.data(), qw, q.data());
+    Linear(normed.data(), rows, H, w.k.data(), kw, k.data());
+    Linear(normed.data(), rows, H, w.v.data(), kw, v.data());
+    if (!faults.drop_gate)
+      Linear(normed.data(), rows, H, w.gate.data(), qw, gate.data());  // :102
+
+    // QK norm with the stored weights (:107-108), then RoPE on the sliding
+    // layers only (:88, :112-124). No separate qk_scale_factor: the
+    // converter folded it into attn_q_norm.
+    std::vector<float> tmp(hd);
+    for (std::size_t r = 0; r < rows; ++r) {
+      for (std::size_t h = 0; h < cfg.heads; ++h) {
+        float* head = q.data() + r * qw + h * hd;
+        RmsNormWeighted(head, w.q_norm.data(), hd, eps, tmp.data());
+        if (faults.ignore_q_norm_weight)
+          RmsNormPlain(head, hd, eps, tmp.data());
+        std::copy(tmp.begin(), tmp.end(), head);
+        if (rope)
+          RopeNorm(head, first_pos + r);
+      }
+      for (std::size_t h = 0; h < cfg.kv_heads; ++h) {
+        float* head = k.data() + r * kw + h * hd;
+        RmsNormWeighted(head, w.k_norm.data(), hd, eps, tmp.data());
+        std::copy(tmp.begin(), tmp.end(), head);
+        if (rope)
+          RopeNorm(head, first_pos + r);
+      }
+    }
+    k_cache[l].insert(k_cache[l].end(), k.begin(), k.end());
+    v_cache[l].insert(v_cache[l].end(), v.begin(), v.end());
+
+    // Attention: scores * 1/sqrt(head_dim) (:76, :127-129), sliding mask
+    // is_masked_swa STANDARD (llama-hparams.h:512), softmax, @ V.
+    const float kq_scale = 1.0F / std::sqrt(static_cast<float>(hd));
+    const std::size_t group = cfg.heads / cfg.kv_heads;
+    std::vector<float> attn(rows * qw, 0.0F);
+    std::vector<double> p;
+    for (std::size_t r = 0; r < rows; ++r) {
+      const std::size_t pos = first_pos + r;
+      for (std::size_t h = 0; h < cfg.heads; ++h) {
+        const std::size_t kvh = h / group;
+        const float* qh = q.data() + r * qw + h * hd;
+        p.assign(pos + 1, 0.0);
+        double maxv = -1e300;
+        for (std::size_t t = 0; t <= pos; ++t) {
+          if (!AttendsTo(cfg.kinds[l], window(), pos, t))
+            continue;
+          const float* kh = k_cache[l].data() + t * kw + kvh * hd;
+          double dot = 0.0;
+          for (std::size_t i = 0; i < hd; ++i)
+            dot += static_cast<double>(qh[i]) * static_cast<double>(kh[i]);
+          p[t] = dot * static_cast<double>(kq_scale);
+          maxv = std::max(maxv, p[t]);
+        }
+        double sum = 0.0;
+        for (std::size_t t = 0; t <= pos; ++t) {
+          if (!AttendsTo(cfg.kinds[l], window(), pos, t)) {
+            p[t] = 0.0;
+            continue;
+          }
+          p[t] = std::exp(p[t] - maxv);
+          sum += p[t];
+        }
+        for (std::size_t i = 0; i < hd; ++i) {
+          double acc = 0.0;
+          for (std::size_t t = 0; t <= pos; ++t)
+            if (p[t] != 0.0)
+              acc += p[t] / sum *
+                     static_cast<double>(v_cache[l][t * kw + kvh * hd + i]);
+          attn[r * qw + h * hd + i] = static_cast<float>(acc);
+        }
+      }
+    }
+    // attn * sigmoid(gate) before the output projection (:132-134).
+    if (!faults.drop_gate)
+      for (std::size_t i = 0; i < attn.size(); ++i)
+        attn[i] =
+            static_cast<float>(static_cast<double>(attn[i]) * Sigmoid(gate[i]));
+    std::vector<float> o(rows * H), post(H);
+    Linear(attn.data(), rows, qw, w.o.data(), H, o.data());
+    // ggml_rms_norm(1e-8) * attn_post_norm, then the residual add (:141-150).
+    for (std::size_t r = 0; r < rows; ++r) {
+      RmsNormWeighted(o.data() + r * H, w.post_attn_norm.data(), H, post_eps,
+                      post.data());
+      for (std::size_t i = 0; i < H; ++i)
+        x[r * H + i] += post[i];
+    }
+
+    // ffn_norm, SwiGLU (silu(gate) * up) -> down, post norm, residual (:154-170).
+    std::vector<float> g(rows * cfg.mlp), u(rows * cfg.mlp), m(rows * cfg.mlp),
+        d(rows * H);
+    for (std::size_t r = 0; r < rows; ++r)
+      RmsNormWeighted(x + r * H, w.pre_ff_norm.data(), H, eps,
+                      normed.data() + r * H);
+    Linear(normed.data(), rows, H, w.mlp_gate.data(), cfg.mlp, g.data());
+    Linear(normed.data(), rows, H, w.mlp_up.data(), cfg.mlp, u.data());
+    for (std::size_t i = 0; i < m.size(); ++i)
+      m[i] = static_cast<float>(Silu(g[i]) * static_cast<double>(u[i]));
+    Linear(m.data(), rows, cfg.mlp, w.mlp_down.data(), H, d.data());
+    for (std::size_t r = 0; r < rows; ++r) {
+      RmsNormWeighted(d.data() + r * H, w.post_ff_norm.data(), H, post_eps,
+                      post.data());
+      for (std::size_t i = 0; i < H; ++i)
+        x[r * H + i] += post[i];
+    }
+  }
+
   void Layer(std::size_t l, std::size_t rows, std::size_t first_pos, float* x) {
+    if (cfg.graph == ReferenceGraph::kGguf)
+      return LayerGguf(l, rows, first_pos, x);
     const auto& w = layers[l];
     const std::size_t H = cfg.hidden, hd = cfg.head_dim;
     const std::size_t qw = q_width(), kw = kv_width();
@@ -407,19 +553,7 @@ ReferenceEngine::~ReferenceEngine() = default;
 
 std::unique_ptr<ReferenceEngine> ReferenceEngine::Load(
     const std::filesystem::path& model_dir, const ReferenceFaults& faults) {
-  auto impl = std::make_unique<Impl>();
-  impl->cfg = ReadReferenceConfig(model_dir);
-  impl->faults = faults;
-  const auto& c = impl->cfg;
-  const std::uint64_t params =
-      2ULL * c.vocab * c.hidden +
-      c.layers *
-          (2ULL * c.hidden * c.heads * c.head_dim * 2 +
-           2ULL * c.hidden * c.kv_heads * c.head_dim + 3ULL * c.hidden * c.mlp);
-  if (params > 50'000'000ULL)
-    Bad("model too large for the test reference (" + std::to_string(params) +
-        " parameters)");
-
+  const auto c = ReadReferenceConfig(model_dir);
   auto tensors = ReadSmallSafetensors(model_dir / "model.safetensors");
   auto take = [&](Role role, int layer, std::vector<std::uint64_t> shape) {
     const auto name = TensorName(role, layer);
@@ -432,9 +566,10 @@ std::unique_ptr<ReferenceEngine> ReferenceEngine::Load(
   };
   const std::uint64_t H = c.hidden, qw = c.heads * c.head_dim,
                       kw = c.kv_heads * c.head_dim;
-  impl->embed = take(Role::kEmbedTokens, -1, {c.vocab, H});
-  impl->final_norm = take(Role::kFinalNorm, -1, {H});
-  impl->lm_head = take(Role::kLmHead, -1, {c.vocab, H});
+  ReferenceWeights weights;
+  weights.embed = take(Role::kEmbedTokens, -1, {c.vocab, H});
+  weights.final_norm = take(Role::kFinalNorm, -1, {H});
+  weights.lm_head = take(Role::kLmHead, -1, {c.vocab, H});
   for (std::size_t l = 0; l < c.layers; ++l) {
     const int i = static_cast<int>(l);
     LayerWeights w;
@@ -450,9 +585,66 @@ std::unique_ptr<ReferenceEngine> ReferenceEngine::Load(
     w.mlp_up = take(Role::kUpProj, i, {c.mlp, H});
     w.mlp_down = take(Role::kDownProj, i, {H, c.mlp});
     w.post_ff_norm = take(Role::kPostFfNorm, i, {H});
-    impl->layers.push_back(std::move(w));
+    weights.layers.push_back(std::move(w));
   }
+  return Create(c, std::move(weights), faults);
+}
+
+std::unique_ptr<ReferenceEngine> ReferenceEngine::Create(
+    const ReferenceConfig& config, ReferenceWeights weights,
+    const ReferenceFaults& faults) {
+  auto impl = std::make_unique<Impl>();
+  impl->cfg = config;
+  impl->faults = faults;
+  const auto& c = impl->cfg;
+  const std::uint64_t params =
+      2ULL * c.vocab * c.hidden +
+      c.layers *
+          (2ULL * c.hidden * c.heads * c.head_dim * 2 +
+           2ULL * c.hidden * c.kv_heads * c.head_dim + 3ULL * c.hidden * c.mlp);
+  if (params > 50'000'000ULL)
+    Bad("model too large for the test reference (" + std::to_string(params) +
+        " parameters)");
+  if (c.kinds.size() != c.layers || c.layer_rope_theta.size() != c.layers)
+    Bad("layer kinds and rope thetas must list every layer");
+
+  const std::size_t H = c.hidden, qw = c.heads * c.head_dim,
+                    kw = c.kv_heads * c.head_dim;
+  const bool gguf = c.graph == ReferenceGraph::kGguf;
+  const auto check = [](const std::vector<float>& v, std::size_t n,
+                        const char* what) {
+    if (v.size() != n)
+      Bad(std::string("weight has the wrong size: ") + what);
+  };
+  check(weights.embed, c.vocab * H, "embed");
+  check(weights.final_norm, H, "final_norm");
+  check(weights.lm_head, c.vocab * H, "lm_head");
+  if (weights.layers.size() != c.layers)
+    Bad("weights must list every layer");
+  for (const auto& w : weights.layers) {
+    check(w.input_norm, H, "input_norm");
+    check(w.q, qw * H, "q");
+    check(w.k, kw * H, "k");
+    check(w.v, kw * H, "v");
+    check(w.gate, qw * H, "gate");
+    check(w.o, H * qw, "o");
+    check(w.post_attn_norm, H, "post_attn_norm");
+    check(w.pre_ff_norm, H, "pre_ff_norm");
+    check(w.mlp_gate, c.mlp * H, "mlp_gate");
+    check(w.mlp_up, c.mlp * H, "mlp_up");
+    check(w.mlp_down, H * c.mlp, "mlp_down");
+    check(w.post_ff_norm, H, "post_ff_norm");
+    if (gguf) {
+      check(w.q_norm, c.head_dim, "q_norm");
+      check(w.k_norm, c.head_dim, "k_norm");
+    }
+  }
+  impl->embed = std::move(weights.embed);
+  impl->final_norm = std::move(weights.final_norm);
+  impl->lm_head = std::move(weights.lm_head);
+  impl->layers = std::move(weights.layers);
   // inv_freq = 1 / theta^(2i / head_dim), float32 (rope_theta of the config).
+  // The GGUF graph builds its own angles (RopeNorm).
   for (std::size_t i = 0; i < c.head_dim / 2; ++i)
     impl->inv_freq.push_back(static_cast<float>(
         1.0 / std::pow(c.rope_theta, static_cast<double>(2 * i) /
@@ -594,6 +786,35 @@ std::vector<std::vector<TopEntry>> ReferenceEngine::HeadReadout(
     result.push_back(std::move(entries));
   }
   return result;
+}
+
+std::vector<float> ReferenceEngine::EmbedRows(std::span<const TokenId> ids) {
+  const auto& s = *impl_;
+  std::vector<float> rows;
+  rows.reserve(ids.size() * s.cfg.hidden);
+  for (const auto id : ids) {
+    if (id < 0 || static_cast<std::size_t>(id) >= s.cfg.vocab)
+      throw std::invalid_argument("token id outside the vocabulary");
+    const auto row = s.Embed(id);
+    rows.insert(rows.end(), row.begin(), row.end());
+  }
+  return rows;
+}
+
+std::vector<TokenId> ReferenceEngine::HeadArgmax(
+    std::span<const float> normed_rows, std::size_t n_rows) {
+  const auto& s = *impl_;
+  if (normed_rows.size() != n_rows * s.cfg.hidden)
+    throw std::invalid_argument("head rows have the wrong size");
+  std::vector<TokenId> ids;
+  std::vector<float> logits(s.cfg.vocab);
+  for (std::size_t r = 0; r < n_rows; ++r) {
+    Linear(normed_rows.data() + r * s.cfg.hidden, 1, s.cfg.hidden,
+           s.lm_head.data(), s.cfg.vocab, logits.data());
+    ids.push_back(static_cast<TokenId>(
+        std::max_element(logits.begin(), logits.end()) - logits.begin()));
+  }
+  return ids;
 }
 
 std::size_t ReferenceEngine::ContextLimit() const {
