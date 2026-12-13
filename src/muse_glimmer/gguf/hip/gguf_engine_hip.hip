@@ -71,6 +71,7 @@ struct GgufEngine::Impl {
   native::DeviceBuffer ids, overrides, x, norm, branch, q, k, v, gate,
       attention, mlp_gate, mlp_up;
   native::DeviceBuffer kept, head_in, head_norm, head_out, head_ids;
+  native::DeviceBuffer q8k_input;  // emulate_q8k_activations only
   std::size_t length = 0;
   // Kept residual rows (after the last layer, before the final norm) of the
   // last Append: positions kept_first .. kept_first + kept_count - 1.
@@ -185,15 +186,29 @@ struct GgufEngine::Impl {
     head_norm.Resize(plan::kHeadRows * H() * f);
     head_out.Resize(plan::kHeadRows * t.vocab * f);
     head_ids.Resize(plan::kHeadRows * 4);
+    if (options.emulate_q8k_activations)
+      q8k_input.Resize(r * std::max({H(), QW(), t.mlp}) * f);
     // Padding rows of a group of sixteen are computed and ignored; clearing
     // once keeps them finite and the runs reproducible.
     for (auto* buffer : {&x, &norm, &branch, &q, &gate, &attention, &k, &v,
-                         &mlp_gate, &mlp_up, &kept, &head_in, &head_norm})
+                         &mlp_gate, &mlp_up, &kept, &head_in, &head_norm,
+                         &q8k_input})
       Zero(*buffer);
   }
 
+  // A one-row product goes through the single-row GEMV when gemv_decode is
+  // set (same bits as the sixteen-row kernel: gpu.q4_kernels); otherwise
+  // every product is a padded sixteen-row launch.
   void Project(const GgufDeviceTensor& w, const float* in, float* out,
-               std::size_t padded_rows) {
+               std::size_t rows, std::size_t padded_rows) {
+    if (options.emulate_q8k_activations) {
+      gguf_ops::Q8KRoundTrip(in, F(q8k_input), rows, w.cols, stream);
+      in = F(q8k_input);
+    }
+    if (options.gemv_decode && rows == 1) {
+      gguf_ops::Gemv(w.type, w.data, in, out, w.rows, w.cols, stream);
+      return;
+    }
     gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols, padded_rows,
                            options.grouped, stream);
   }
@@ -210,10 +225,10 @@ struct GgufEngine::Impl {
     // attention, sigmoid gate, output projection.
     gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows,
                       H(), eps, stream);
-    Project(m.Get(GgufRole::kAttnQ, L), F(norm), F(q), padded);
-    Project(m.Get(GgufRole::kAttnK, L), F(norm), F(k), padded);
-    Project(m.Get(GgufRole::kAttnV, L), F(norm), F(v), padded);
-    Project(m.Get(GgufRole::kAttnGate, L), F(norm), F(gate), padded);
+    Project(m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows, padded);
+    Project(m.Get(GgufRole::kAttnK, L), F(norm), F(k), rows, padded);
+    Project(m.Get(GgufRole::kAttnV, L), F(norm), F(v), rows, padded);
+    Project(m.Get(GgufRole::kAttnGate, L), F(norm), F(gate), rows, padded);
     gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
                           t.heads, t.head_dim, QW(), eps, stream);
     gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
@@ -228,7 +243,8 @@ struct GgufEngine::Impl {
                         t.Sliding(l) ? t.window : 0, scale, options.kv_fp32,
                         stream);
     gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
-    Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), padded);
+    Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), rows,
+            padded);
     // :141-150 post-attention norm (eps 1e-8), residual add.
     gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
                       F(branch), rows, H(), post, stream);
@@ -236,10 +252,10 @@ struct GgufEngine::Impl {
     // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
     gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
                       H(), eps, stream);
-    Project(m.Get(GgufRole::kFfnGate, L), F(norm), F(mlp_gate), padded);
-    Project(m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up), padded);
+    Project(m.Get(GgufRole::kFfnGate, L), F(norm), F(mlp_gate), rows, padded);
+    Project(m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up), rows, padded);
     gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
-    Project(m.Get(GgufRole::kFfnDown, L), F(mlp_gate), F(branch), padded);
+    Project(m.Get(GgufRole::kFfnDown, L), F(mlp_gate), F(branch), rows, padded);
     gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
                       F(branch), rows, H(), post, stream);
     gguf_ops::Add(F(x), F(branch), rows * H(), stream);
@@ -395,8 +411,15 @@ struct GgufEngine::Impl {
     const auto& out = model->Get(GgufRole::kOutput);
     gguf_ops::RmsNorm(residual, model->Get(GgufRole::kOutputNorm).f32(),
                       F(head_norm), rows, H(), t.rms_eps, stream);
-    gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
-                           out.rows, out.cols, plan::kHeadRows, false, stream);
+    if (options.emulate_q8k_activations)
+      gguf_ops::Q8KRoundTrip(F(head_norm), F(head_norm), rows, H(), stream);
+    if (options.gemv_decode && rows == 1)
+      gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
+                     out.cols, stream);
+    else
+      gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
+                             out.rows, out.cols, plan::kHeadRows, false,
+                             stream);
     gguf_ops::Softcap(F(head_out), rows * t.vocab, t.logit_scale, t.softcap,
                       stream);
   }

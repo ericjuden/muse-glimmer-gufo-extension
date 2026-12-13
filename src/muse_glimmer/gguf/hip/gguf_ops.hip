@@ -400,6 +400,43 @@ __global__ void ArgmaxRowsKernel(const float* values, std::size_t width,
     out[blockIdx.x] = best_index[0];
 }
 
+// Diagnostic only (see gguf_ops.hpp, Q8KRoundTrip): one work-group per
+// (256-value block, row), one value per thread. ggml quantize_row_q8_K_ref:
+// the value of largest magnitude (first on ties) gives iscale = -127 / max,
+// q = nearest (half to even) of iscale * x capped at 127, d = 1 / iscale.
+__global__ void Q8KRoundTripKernel(const float* in, float* out,
+                                   std::size_t width) {
+  __shared__ float best_abs[256];
+  __shared__ float best_value[256];
+  __shared__ unsigned best_at[256];
+  const unsigned t = threadIdx.x;
+  const std::size_t at = blockIdx.y * width + blockIdx.x * 256 + t;
+  const float x = in[at];
+  best_abs[t] = fabsf(x);
+  best_value[t] = x;
+  best_at[t] = t;
+  __syncthreads();
+  for (unsigned s = 128; s > 0; s >>= 1) {
+    if (t < s) {
+      const float other = best_abs[t + s];
+      if (other > best_abs[t] ||
+          (other == best_abs[t] && best_at[t + s] < best_at[t])) {
+        best_abs[t] = other;
+        best_value[t] = best_value[t + s];
+        best_at[t] = best_at[t + s];
+      }
+    }
+    __syncthreads();
+  }
+  if (best_abs[0] == 0.F) {
+    out[at] = 0.F;
+    return;
+  }
+  const float iscale = -127.F / best_value[0];
+  const int q = min(127, static_cast<int>(rintf(iscale * x)));
+  out[at] = (1.F / iscale) * static_cast<float>(q);
+}
+
 dim3 PointGrid(std::size_t count) {
   const auto grid = native::PointwiseLaunchGrid(count, kPointThreads);
   return dim3(grid.x, grid.y);
@@ -589,6 +626,19 @@ void Gemv(QuantType type, const void* w, const float* x, float* y,
           std::size_t m, std::size_t k, hipStream_t stream) {
   kq::LaunchGEMV(w, ToKernelType(type), x, y, m, k, stream);
   CheckLaunch("gemv");
+}
+
+void Q8KRoundTrip(const float* in, float* out, std::size_t rows,
+                  std::size_t width, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (width % 256)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: Q8_K round trip needs whole 256-value blocks");
+  Q8KRoundTripKernel<<<dim3(static_cast<unsigned>(width / 256),
+                            static_cast<unsigned>(rows)),
+                       256, 0, stream>>>(in, out, width);
+  CheckLaunch("q8_k round trip");
 }
 
 }  // namespace muse_glimmer::gguf_ops

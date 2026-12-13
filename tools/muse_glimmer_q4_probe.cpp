@@ -9,8 +9,10 @@
 //       --out DUMP.safetensors
 //       [--taps none|last|all] [--tap-layers all|1,13,25,...]
 //       [--logits last|all] [--greedy N] [--context N]
-//       [--kv f16|f32] [--grouped 0|1]
+//       [--kv f16|f32] [--grouped 0|1] [--gemv 0|1]
 //
+// --gemv 0 turns off the single-row GEMV route of one-token appends and the
+// one-row head (GgufEngineOptions::gemv_decode, on by default).
 // --gguf names the main GGUF or the directory holding it; --tiny accepts a
 // test model of other dimensions (the official dimensions are required
 // otherwise). --ids-file reads the ids.<case> tensors of a capture (all of
@@ -66,6 +68,7 @@ struct Arguments {
                    kv = "f16";
   std::size_t greedy = 0, context = 8192;
   bool grouped = false;
+  bool gemv = muse_glimmer::GgufEngineOptions{}.gemv_decode;
 };
 
 Arguments Parse(int argc, char** argv) {
@@ -103,6 +106,8 @@ Arguments Parse(int argc, char** argv) {
       a.kv = value;
     else if (flag == "--grouped")
       a.grouped = value == "1";
+    else if (flag == "--gemv")
+      a.gemv = value == "1";
     else
       throw std::invalid_argument("unknown flag " + flag);
   }
@@ -160,6 +165,7 @@ int Main(int argc, char** argv) {
   options.kv_fp32 = a.kv == "f32";
   options.keep_all_rows = a.logits == "all";
   options.grouped = a.grouped;
+  options.gemv_decode = a.gemv;
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   const auto open_start = Clock::now();
   auto engine = muse_glimmer::GgufEngine::Open(files, options);

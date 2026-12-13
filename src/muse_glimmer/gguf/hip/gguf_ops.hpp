@@ -102,4 +102,13 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
 void Gemv(QuantType type, const void* w, const float* x, float* y,
           std::size_t m, std::size_t k, hipStream_t stream);
 
+// Diagnostic only, never on a served path: out = the FP32 values of `rows`
+// rows of `width` (a multiple of 256) after a round trip through llama.cpp's
+// Q8_K activation format (ggml quantize_row_q8_K_ref), which its CPU matmul
+// applies before every K-quant dot product. Used to show how much of the
+// distance to the llama.cpp CPU reference is that rounding
+// (GgufEngineOptions::emulate_q8k_activations).
+void Q8KRoundTrip(const float* in, float* out, std::size_t rows,
+                  std::size_t width, hipStream_t stream);
+
 }  // namespace muse_glimmer::gguf_ops

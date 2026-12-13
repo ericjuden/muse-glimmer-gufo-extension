@@ -137,6 +137,16 @@ int Main() {
   const auto files = muse_glimmer::OpenGgufFiles(*main);
   muse_glimmer::GgufEngineOptions options;
   options.keep_all_rows = true;
+  // Diagnostic: GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1 rounds every projection
+  // input through llama.cpp's Q8_K activation format (never a served path);
+  // with GUFO_MUSE_GLIMMER_Q4_GEMV=0 every product is a sixteen-row launch.
+  const char* emulate = std::getenv("GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K");
+  options.emulate_q8k_activations = emulate && std::string(emulate) == "1";
+  const char* gemv = std::getenv("GUFO_MUSE_GLIMMER_Q4_GEMV");
+  if (gemv && std::string(gemv) == "0")
+    options.gemv_decode = false;
+  std::printf("options: gemv_decode %d, emulate_q8k_activations %d\n",
+              int(options.gemv_decode), int(options.emulate_q8k_activations));
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   const auto open_start = Clock::now();
   auto engine = GgufEngine::Open(files, options);
@@ -187,6 +197,9 @@ int Main() {
   writer.Metadata("producer", "muse_glimmer.gpu.q4_parity");
   writer.Metadata("context", std::to_string(engine->ContextLimit()));
   writer.Metadata("kv_cache", "binary16");
+  writer.Metadata("gemv_decode", options.gemv_decode ? "1" : "0");
+  writer.Metadata("emulate_q8k_activations",
+                  options.emulate_q8k_activations ? "1" : "0");
   writer.Write(dump);
   std::cout << "device dump: " << dump.string() << "\n"
             << "score: tools/compare_reference.py --reference <q4v1 dir> "

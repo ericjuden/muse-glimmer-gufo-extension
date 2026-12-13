@@ -49,6 +49,19 @@ struct GgufEngineOptions {
   // four single-group launches. Off until muse_glimmer.gpu.q4_kernels has
   // shown on the device that both give the same bits (docs/HARDWARE.md).
   bool grouped = false;
+  // Single-row work (a one-token append, the one-row head of LastLogits)
+  // through the vendored single-row GEMV instead of a padded sixteen-row
+  // launch. muse_glimmer.gpu.q4_kernels showed on the device that the GEMV
+  // gives the bits of the sixteen-row kernel for every (type, shape) class
+  // of the UD-Q4_K_XL file ("GEMV bits same"), and gpu.q4_tiny checks G-inv
+  // end to end with this route, so one-token appends keep the bits of
+  // multi-row appends (docs/HARDWARE.md, "Q4: decode route").
+  bool gemv_decode = true;
+  // Diagnostic only, never set by the provider: round every projection's
+  // FP32 input through llama.cpp's Q8_K activation format first
+  // (gguf_ops::Q8KRoundTrip), to measure how much of the distance to the
+  // llama.cpp CPU reference (gate Q-T5) comes from that rounding.
+  bool emulate_q8k_activations = false;
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
