@@ -186,8 +186,8 @@ def main() -> int:
     else:
         if not (args.gufo_bin and args.extensions_dir and args.model_dir):
             raise SystemExit("need --gufo-bin, --extensions-dir and --model-dir (or --base-url)")
-        if args.port == 8731 or not 1024 <= args.port <= 65535:
-            raise SystemExit("use a private port (not 8731)")
+        if not 1024 <= args.port <= 65535 - 16 or args.port <= 8731 < args.port + 16:
+            raise SystemExit("use a private port range (a port per draft maximum, not 8731)")
         try:
             maxima = [int(value) for value in args.draft_maxes.split(",") if value.strip()]
         except ValueError:
@@ -205,10 +205,12 @@ def main() -> int:
 
     code = 0
     try:
-        for label, draft_max in plan:
+        for index, (label, draft_max) in enumerate(plan):
             process, base = None, (args.base_url or "").rstrip("/")
             if draft_max is not None:
-                process, base = start_server(args, draft_max, args.port, args.out)
+                # a port per server: the previous server's closed connections hold its port in
+                # TIME_WAIT, so binding it again fails with "Address already in use"
+                process, base = start_server(args, draft_max, args.port + index, args.out)
             try:
                 loaded = wait_ready(base, process, args.load_timeout)
                 # one short request first: the first request after a load is cold

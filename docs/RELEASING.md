@@ -40,7 +40,7 @@ read:
 5. Digest from a clean clone (`tools/registry.py digest`), add the 0.3.0
    release to `extensions/muse_glimmer.json` on the registry pull request's
    branch (update `description`, `quantization` to `["BF16", "UD-Q4_K_XL"]`,
-   `drafting` to `["dflash"]` only if D1 and D2 passed, `image_input` as
+   `drafting` to `["dflash2"]` only if D1 and D2 passed, `image_input` as
    measured), then `index`, `check`, `verify muse_glimmer`, push, and edit the
    pull request's title and body: the quantized model first, the measured
    undrafted and drafted tokens/s with acceptance, memory, the gates with
@@ -80,8 +80,10 @@ public when this is read, 0.3.0 carries the lens too (it is in the tree).
 6. Catalogue fields: `base_model` `Muse-Glimmer 30B` (a model name, as the
    registry's other entries use), `quantization` `["BF16"]` for 0.1.0 and 0.2.0
    and `["BF16", "UD-Q4_K_XL"]` for 0.3.0, `drafting` `[]` before 0.3.0 and
-   `["dflash"]` for 0.3.0 only if D1 and D2 passed (the registry's spelling
-   closest to it if the schema restricts values; say so), `image_input` true
+   `["dflash2"]` for 0.3.0 only if D1 and D2 passed (`tools/registry.py
+   verify` requires every `speculative` id of the manifest in `drafting`, and
+   the provider declares the host's id `dflash2`, docs/RUNNER.md; the method
+   is DFlash), `image_input` true
    only if V1 to V3 passed on the device (as written, or restated with the
    numbers disclosed), otherwise false with the build text-only
    ([RECIPES.md](RECIPES.md), "Text-only build"); for the quantized model only
