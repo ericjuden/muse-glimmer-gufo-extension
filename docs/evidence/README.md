@@ -14,8 +14,9 @@ Logs from the integration run on the compute host (CPU side), and under
 | `build-lens.log`, `ctest-lens.log`, `sdk-install-lens.log`, `diagnose-lens.json`, `lint-lens.log`, `format-lens.log` | the same steps on the lens tree before the device round (release 0.2.0) |
 | `ctest-lens-fix1.log`, `sdk-install-lens-fix1.log` | the lens tree after fix round 1: CPU tests 15 of 15, SDK-route install of 0.2.0 |
 | `build-q4-engine.log`, `build-q4-engine-full.log`, `ctest-q4-engine.log`, `sdk-install-q4-engine.log`, `lint-q4-engine.log`, `format-q4-engine.log` | package Q2 (branch `q4/engine`, the GGUF K-quant engine): the full in-tree build of every manifest target and the incremental rebuild after formatting; ctest's own log of `cpu-tests.sh` with the Q4 GGUF directory given (19 of 19 passed); SDK-route install; lint; clang-format over every C++ file outside `third_party/`; `ctest-q4-engine-real-{q4,q5,q6}.log`: the two real-file tests, verbose, on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files |
+| `build-q4-integrated.log`, `ctest-q4-integrated.log`, `sdk-install-q4-integrated.log`, `diagnose-q4-integrated.json`, `lint-q4-integrated.log`, `format-q4-integrated.log` | the integrated 0.3.0 tree (branch `q4-int`): in-tree build of every manifest target (36), `cpu-tests.sh` with the Q4 GGUF directory, the model directory and the tokenizer directory given (30 tests, 29 passed, `lens_file_real` skipped), SDK-route install (three providers available), lint, clang-format 21 |
 
-Reproduce with `docs/RECIPES.md`, section 1.
+Reproduce with `docs/RECIPES.md`, section 1 (and section 8 for the quantized model).
 
 ## Device round (`device/`)
 

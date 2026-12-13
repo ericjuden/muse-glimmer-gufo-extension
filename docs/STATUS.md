@@ -8,6 +8,33 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Release 0.3.0 integration (package Q8, 2026-12-13): what branch `q4-int` contains
+
+Labels as above. Nothing of the quantized model has run on a device: every
+device gate (K1, G-inv, K2, Q-T2 to Q-T5, D1, D2, V-Q) and every speed or
+memory figure is **not run**. The package sections below keep the labels they
+had when written; this section supersedes them for the integrated tree.
+
+| Item | State |
+| --- | --- |
+| Base | dev commit `b0d4db9`, whose tree equals the public `v0.2.0` tree (checked: both `cda24bd8`); `results/muse-lens-filing` says 0.2.0 is filed. 0.3.0 therefore carries no lens work of its own beyond what 0.2.0 holds |
+| Branches merged | `q4/draft-hip` (itself `q4/engine` + `q4/draft-core` + `q4/runner`), `q4/ref`, `q4/cpuref`, `q4/vision`: all seven packages are in, none was left out |
+| Branch name | the integrated branch is `q4-int`: git cannot hold a branch `q4` beside the package branches `q4/ref`, `q4/engine`, ... (Deviations in the plan) |
+| Union of manifest and CMake | `extension.json` (version 0.3.0, three providers, the model with four components, 36 targets, 33 tests) and the delimited blocks of `extension.cmake`; `lock.py --check` passes |
+| One CPU dequantizer | the three private copies (`reference_dequant.cpp`, `draft/dflash_dequant.cpp`, `vision/kquant_dequant.cpp`) are gone; their headers forward to the vendored Gufo `third_party/gufo-qwen-kernels/ggml_dequant.cpp` (compiled `-ffp-contract=off`). It is also a source of the provider now (the mmproj loader reads Q4_K and Q6_K with it) |
+| Stand-ins dropped | `DraftHost` is declared once (`gguf/draft_host.hpp`); the engine/drafter `__has_include` stand-ins of `gguf/runner_seams.cpp` are removed; `CreateGgufRunner` passes the projector to `CreateGgufImageHook` (written, compiled; not run); the V-Q test's stage B calls `CreateGgufEngine` through the provider target (`MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY` for builds with an image switch OFF) |
+| Remaining switch stand-ins | `image_hook_none.cpp` and `vision/gguf_hook_none.cpp` stay: they are the text-only builds of the two image switches, not link stand-ins |
+| clang-format 21 | the merged tree is clean over every C++ file outside `third_party/` (the packages' new files were not all formatted before) |
+| In-tree build, every manifest target | compiled (HIP gfx1151 included, six GPU tests among them), exit 0 under `build.lock`, 32 GiB cap, 24 jobs: `docs/evidence/build-q4-integrated.log` |
+| `tools/dev/cpu-tests.sh`, one ctest run, no device visible, `GUFO_MUSE_GLIMMER_GGUF`, `_MODEL`, `_TOKENIZER` set | cpu-tested: 30 tests, 29 passed, 1 skipped (`lens_file_real`, its variable is unset: the lens file belongs to 0.2.0); the new and merged tests included: `gguf_files(_real)`, `gguf_kquant_cpu(_real)`, `gguf_reference_tiny`, `dflash_files(_real)`, `dflash_reference_tiny`, `dflash_plan(_real)`, `speculation`, `gguf_session`, `chat_template_gguf`, `mmproj_map_synthetic`, `mmproj_map` (`docs/evidence/ctest-q4-integrated.log`) |
+| SDK-route install into an empty store and HOME, no GPU visible | compiled: `gufo extension install` of this tree, exit 0, "Installed muse_glimmer 0.3.0"; `gufo diagnose --section extensions --json` lists `muse_glimmer`, `muse_glimmer_jlens` and `muse_glimmer_gguf`, all available (`docs/evidence/sdk-install-q4-integrated.log`, `diagnose-q4-integrated.json`) |
+| `tools/dev/check.sh lint` | clean (`docs/evidence/lint-q4-integrated.log`) |
+| Kit payloads `muse-q4-{tiny,parity,speed,dflash,serve,vision}.sh` and `_q4.inc` (`bash -n` clean; copied into the kit's payloads directory) | written; not run; their commands are in `docs/RECIPES.md` section 8 |
+| Documents | README, QUALITY (gates "written before results", "In short" empty, "not run" list), STATUS, RECIPES section 8, RELEASING (0.3.0 as one commit on `v0.2.0`), HEADERS, THIRD_PARTY_NOTICES, UPSTREAM |
+| Scrub of the tree | no host, home, mount or personal name in the tree outside the dev history's commit author (the public history is one commit per release, so the dev history is not published) |
+| Q5 and Q6 files (UD-Q5_K_XL, UD-Q6_K_XL) | the engine accepts their tensor types and `gguf_files_real` and `gguf_kquant_cpu_real` pass on them (cpu-tested, package Q2 evidence); no model id, lock entry or device run for them: next release |
+| Known open points for the hardware unit | (1) `EmbedRows` normed against raw: the drafter uses raw rows (`RawEmbedRows`); D2 decides, `MUSE_Q4_EMBED=normed` is the fallback. (2) Two speculation loops exist: the served path uses `gguf/spec_decoder`, the GPU tests use `draft/speculation` (both sample-then-match; D1 in `gpu.dflash` is through `speculation`, the serving check covers `spec_decoder`). (3) The GGUF chat template is an older revision (docs/RUNNER.md). (4) The optional kernel routes (grouped launch, GEMV decode) stay off until `gpu.q4_kernels` reports equal bits. (5) The first build error on a device is more likely in `hip_drafter.hip` and `draft_ops.hip` (never run) than in the engine |
+
 ## Quantized reference (package Q1, 2026-12-13)
 
 | Item | State |
@@ -22,7 +49,7 @@ their labels as they were then; the device round below supersedes them.
 | Drafted llama.cpp CPU run (`--spec-type draft-dflash`, draft max 15, greedy, 256 new tokens; `docs/artifacts/draft_llama-q4.json`) | reference-captured, information only (box under heavy load, speeds not clean): prose 944 drafted / 189 accepted (0.20; about 3.0 accepted per round of 15); tool call 540 / 205 (0.38; about 5.7 per round; ended at EOS after 242 tokens). The drafted ids differ from llama.cpp's own undrafted ids (prose from token 224, tool call from token 6): llama.cpp's CPU batch arithmetic depends on the batch width, so D1 must be judged against the device's own undrafted run, not against these |
 | Image run, mmproj-kquant, synthetic 448 image, 16 greedy ids (`docs/artifacts/image_llama-q4.json`; 321 prompt tokens) | reference-captured through `llama-server` (ids from logprobs): 328, 19669, 200023, 51212, 544, 3371, 310, 1085, 17705, 1574, 954, 3371, 5689, 262, 77414, 86958; text " to=self<|message|>Describe this image in one sentence.\n\nThe image shows a colorful checker". No margins were captured, so V-Q's "first difference at margin < 0.5" clause cannot be applied from this file |
 
-Run command (from the storage host), after staging the tree as `<work>/muse-q4-ref` and the payload in the kit:
+Run command (from the machine you edit on), after staging the tree as `<work>/muse-q4-ref` and the payload in the kit:
 `runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc <kit>/gpu_job.sh muse-q4-ref <kit>/payloads/muse-q4-ref.sh 3600 8`
 (`MUSE_Q4_FORCE=1` redoes a finished capture.)
 
@@ -406,7 +433,7 @@ from `origin/main` (0.2.0). No HIP code ran.
 | `vision/weights.*`, `vision.{hpp,hip}`: `VisionWeightSource` seam; the tower's constructor takes the official safetensors (unchanged behaviour) or any source | written, compiled (gfx1151); the released path's CPU tests pass |
 | `vision/tower_hook.hpp`, `gguf_hook.{hpp,cpp}`, `gguf_hook_none.cpp`: the gguf provider's image hook, shared with the released hook (`session_hook.cpp` now uses `TowerImageHook`) | written, compiled; not executed (needs the gguf provider of Q5/Q8 to call `CreateGgufImageHook(mmproj_path, &error)`) |
 | Switch `MUSE_GLIMMER_GGUF_IMAGE_INPUT` (default ON) | compiled ON and OFF (OFF links `gguf_hook_none.cpp`); also with `MUSE_GLIMMER_IMAGE_INPUT=OFF` |
-| `muse_glimmer.mmproj_map_synthetic` (123 checks), `muse_glimmer.mmproj_map` (real files, 2,432 checks) | cpu-tested and measured on compute-host under `ref.lock`, 16G, runtime-test. All 809 tensors map; min cosine per class: 1.0 for every F32/BF16 tensor (relative L2 0, exact), Q4_K attn_q/k/out and ffn_up 0.9956 to 0.9971 (relative L2 mean 0.072 to 0.076, max 0.094), Q6_K attn_v and ffn_down 0.9992 (relative L2 mean 0.027 to 0.032, max 0.040), patch embedding cosine 0.9974 with either frame (frame-sum relative L2 0.002); peak host working set 33.6 MB |
+| `muse_glimmer.mmproj_map_synthetic` (123 checks), `muse_glimmer.mmproj_map` (real files, 2,432 checks) | cpu-tested and measured on the compute host under `ref.lock`, 16G, runtime-test. All 809 tensors map; min cosine per class: 1.0 for every F32/BF16 tensor (relative L2 0, exact), Q4_K attn_q/k/out and ffn_up 0.9956 to 0.9971 (relative L2 mean 0.072 to 0.076, max 0.094), Q6_K attn_v and ffn_down 0.9992 (relative L2 mean 0.027 to 0.032, max 0.040), patch embedding cosine 0.9974 with either frame (frame-sum relative L2 0.002); peak host working set 33.6 MB |
 | `muse_glimmer.gpu.q4_vision` (V-Q: stage A features vs the official tower, stage B 16 greedy ids through the quantized engine) | written, compiled; not run. Stage B needs `-DMUSE_GLIMMER_GPU_Q4_ENGINE` and the one adaptation function `MakeQuantizedEngine` once Q2's seam lands |
 
 Integration notes (Q8): add the Q6 block of `extension.cmake` and the two

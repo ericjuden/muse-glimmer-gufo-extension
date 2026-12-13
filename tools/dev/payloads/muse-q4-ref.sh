@@ -4,7 +4,7 @@
 # Kit payload: the llama.cpp b11719 CPU reference capture "q4v1" of Muse-Glimmer-30B-UD-Q4_K_XL, the Q-T1
 # tokenizer check, and (information only) the drafted and image runs. CPU only, never opens a GPU. The
 # main GGUF is only memory-mapped read-only (page cache), so need_GiB is 8. $1 = kit output dir.
-# Stage this file as <kit>/payloads/muse-q4-ref.sh and the source tree as $W/muse-q4-ref; launch from storage host:
+# Stage this file as <kit>/payloads/muse-q4-ref.sh and the source tree as $W/muse-q4-ref; launch from the machine you edit on:
 #
 #   runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
 #     <kit>/gpu_job.sh muse-q4-ref <kit>/payloads/muse-q4-ref.sh 3600 8
