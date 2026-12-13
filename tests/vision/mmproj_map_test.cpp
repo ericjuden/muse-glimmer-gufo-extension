@@ -8,7 +8,7 @@
 //       independent ggml-style reference loop, the BF16 rounding, the
 //       patch-embedding layout, chunking and the working-set bound.
 //   muse_glimmer_mmproj_map_test real [mmproj-dir [model-dir]]
-//       The real mmproj-kquant.gguf (GUFO_MUSE_GLIMMER_GGUF = its directory)
+//       The real mmproj-kquant.gguf (GUFO_MUSE_GLIMMER_MMPROJ = the file, or GUFO_MUSE_GLIMMER_GGUF = its directory)
 //       against the official BF16 tensors (GUFO_MUSE_GLIMMER_MODEL): for every
 //       one of the 809 mapped tensors cosine similarity >= 0.98, relative L2
 //       reported per tensor class. This proves the names, the transposes and
@@ -30,7 +30,10 @@
 #include "muse_glimmer/vision/kquant_dequant.hpp"
 #include "muse_glimmer/vision/mmproj_gguf.hpp"
 #include "muse_glimmer/vision/weights.hpp"
+#include <optional>
+
 #include "test_support.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 
@@ -619,9 +622,8 @@ std::vector<float> ToFloat(const std::vector<std::uint16_t>& bf16) {
   return out;
 }
 
-int Real(const char* gguf_dir, const char* model_dir) {
+int Real(const fs::path& path, const char* model_dir) {
   t::Checker check;
-  const auto path = fs::path(gguf_dir) / "mmproj-kquant.gguf";
   auto file = v::MmprojFile::Open(path);  // the real expectation
   check.Expect(file->tensor_count() == 809, "809 tensors");
   std::map<Type, std::size_t> types;
@@ -737,16 +739,21 @@ int main(int argc, char** argv) try {
   }
   if (mode == "real") {
     // Test-only: the directories come from the environment.
-    const char* gguf =
-        argc > 2 ? argv[2] : std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+    // The projector: argv[2] (a directory, as before), else
+    // GUFO_MUSE_GLIMMER_MMPROJ (the file), else GUFO_MUSE_GLIMMER_GGUF.
+    std::optional<fs::path> projector;
+    if (argc > 2 && *argv[2])
+      projector = fs::path(argv[2]) / "mmproj-kquant.gguf";
+    else
+      projector = muse_test::MmprojFile();
     const char* model =
         argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_MODEL");
-    if (!gguf || !*gguf || !model || !*model) {
-      std::cout << "skipped: set GUFO_MUSE_GLIMMER_GGUF (directory with "
-                   "mmproj-kquant.gguf) and GUFO_MUSE_GLIMMER_MODEL\n";
+    if (!projector || !model || !*model) {
+      std::cout << "skipped: set GUFO_MUSE_GLIMMER_MMPROJ (or "
+                   "GUFO_MUSE_GLIMMER_GGUF) and GUFO_MUSE_GLIMMER_MODEL\n";
       return kSkip;
     }
-    return Real(gguf, model);
+    return Real(*projector, model);
   }
   std::cerr << "usage: muse_glimmer_mmproj_map_test synthetic | real [gguf-dir "
                "[model-dir]]\n";

@@ -32,6 +32,64 @@ parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
 - **0.1.0**: Muse-Glimmer-30B BF16 text generation with image input on the GPU
   (`muse_glimmer`, model id `muse-glimmer-30b`).
 
+## Q5 and Q6
+
+Two more files of the same unsloth release are served by the same provider
+(`muse_glimmer_gguf`, key `gguf:muse-glimmer`): `muse-glimmer-30b-ud-q5-k-xl`
+(UD-Q5_K_XL, 21.79 GB) and `muse-glimmer-30b-ud-q6-k-xl` (UD-Q6_K_XL, 26.27
+GB), at the same revision as the Q4 file (`faa5b025c584`). Each model id has
+the same four components as the Q4 one (its own main GGUF; the same
+`dflash-kquant.gguf` and `mmproj-kquant.gguf`; the tokenizer). The model id a
+loaded file is served under follows from its tensor types, not from a fixed
+choice. Both files hold only types the engine already runs
+([docs/artifacts/gguf-types-q5.md](docs/artifacts/gguf-types-q5.md),
+[gguf-types-q6.md](docs/artifacts/gguf-types-q6.md)): Q5 = F32 313, Q8_0 164,
+Q5_K 104, Q6_K 150; Q6 = F32 313, Q8_0 314, Q6_K 104. The Q8_0 and Q6_K
+classes of the main model have not run in the single-row decode route on the
+device before.
+
+**Status: written, compiled and cpu-tested; nothing here is measured on the
+device.** The CPU checks (file binding, K-quant mirrors on every class,
+drafter plan) pass with each of the three files. Every measured cell below is
+`not run` until the ladder step has run (`docs/RECIPES.md`, "Q5 and Q6").
+
+| File | Device memory claim at context 8192 (computed) | `need_GiB` of a kit job |
+| --- | ---: | ---: |
+| UD-Q4_K_XL | 16.34 GB (measured 16.96 GB) | 22 |
+| UD-Q5_K_XL | 22.25 GB | 28 |
+| UD-Q6_K_XL | 26.73 GB | 32 |
+
+The drafter adds 1.87 GB and the image tower 3.84 GB on the first image. The
+claim line printed at load is computed from the file in use: its weights are
+the sum of that file's tensors.
+
+The ladder, from `tools/ladder_table.py` (the llama.cpp column is the
+article's decode figure, taken in the order Q4, Q5, Q6; every other cell is
+`not run`):
+
+| Quant | File size (GB) | llama.cpp decode (tok/s, article) | Load (s) | Decode, no drafter, GEMV (tok/s) | Prefill 512 (tok/s) | Peak GTT (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 15.88 | 11.65 | not run | not run | not run | not run |
+| UD-Q5_K_XL | 21.79 | 6.70 | not run | not run | not run | not run |
+| UD-Q6_K_XL | 26.27 | 7.30 | not run | not run | not run | not run |
+
+Drafted decode, prose (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | not run | not run | not run | not run | not run |
+| UD-Q5_K_XL | not run | not run | not run | not run | not run |
+| UD-Q6_K_XL | not run | not run | not run | not run | not run |
+
+Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | not run | not run | not run | not run | not run |
+| UD-Q5_K_XL | not run | not run | not run | not run | not run |
+| UD-Q6_K_XL | not run | not run | not run | not run | not run |
+
+
 ## Results
 
 ### Quantized model with the drafter (0.3.0), measured
@@ -206,8 +264,8 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   quantized model is on by default (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`): its
   answer on the test image matches llama.cpp's 16 tokens as text, and the
   K-quant projector's features are 0.138 from the official BF16 tower.
-  UD-Q5_K_XL and UD-Q6_K_XL files open and decode correctly on the CPU, but this
-  release names no model id for them.
+  UD-Q5_K_XL and UD-Q6_K_XL have model ids (section "Q5 and Q6") but are not
+  measured on the device.
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
 - **Slow dense decode (BF16).** All 30 billion parameters are read for every
   token: 3.4 to 3.5 tokens/s measured.

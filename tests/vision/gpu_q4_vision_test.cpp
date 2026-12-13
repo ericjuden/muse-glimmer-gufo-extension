@@ -2,7 +2,7 @@
 // Own work (MIT). Written and compiled in the code round; NOT executed.
 //
 //   muse_glimmer_gpu_q4_vision_test
-//     Stage A (needs a GPU, GUFO_MUSE_GLIMMER_GGUF = directory with
+//     Stage A (needs a GPU, GUFO_MUSE_GLIMMER_MMPROJ = the file or GUFO_MUSE_GLIMMER_GGUF = directory with
 //       mmproj-kquant.gguf, GUFO_MUSE_GLIMMER_MODEL = the official BF16
 //       checkpoint): the tower fed from the mmproj GGUF encodes the synthetic
 //       image (P2's pattern_v1(448), no resize) and the tower fed from the
@@ -45,6 +45,7 @@
 #if !defined(MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY)
 #include "muse_glimmer/gguf/gguf_engine.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
+#include "tests/support/muse_files_env.hpp"
 #endif
 
 namespace {
@@ -105,15 +106,9 @@ std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(const fs::path&,
 // The quantized engine of release 0.3.0 (gguf/gguf_engine.hpp), linked from
 // the provider target.
 std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
-    const fs::path& gguf_dir, std::uint32_t context, std::string* error) {
+    const fs::path& main_file, std::uint32_t context, std::string* error) {
   try {
-    const auto main = muse_glimmer::FindMainGguf(gguf_dir);
-    if (!main) {
-      if (error)
-        *error = "no muse-glimmer GGUF in " + gguf_dir.string();
-      return nullptr;
-    }
-    const auto files = muse_glimmer::OpenGgufFiles(*main);
+    const auto files = muse_glimmer::OpenGgufFiles(main_file);
     return muse_glimmer::CreateGgufEngine(files, context, error);
   } catch (const std::exception& failure) {
     if (error)
@@ -124,17 +119,17 @@ std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
 #endif
 
 int Run() {
-  const char* gguf = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+  const auto projector = muse_test::MmprojFile();
   const char* model = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
   const char* reference = std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
-  if (!gguf || !*gguf || !model || !*model) {
-    std::cout << "skipped: set GUFO_MUSE_GLIMMER_GGUF and "
-                 "GUFO_MUSE_GLIMMER_MODEL\n";
+  if (!projector || !model || !*model) {
+    std::cout << "skipped: set GUFO_MUSE_GLIMMER_MMPROJ (or "
+                 "GUFO_MUSE_GLIMMER_GGUF) and GUFO_MUSE_GLIMMER_MODEL\n";
     return kSkip;
   }
   t::Checker check;
   const auto mmproj =
-      v::MmprojFile::Open(fs::path(gguf) / "mmproj-kquant.gguf");
+      v::MmprojFile::Open(*projector);
   const auto& geometry = mmproj->geometry();
   const auto image = PatternV1(448);
   const auto prepared =
@@ -228,8 +223,18 @@ int Run() {
     return check.Finish("muse_glimmer.gpu.q4_vision");
 
   std::string error;
+  auto main_file = muse_test::MainFileVariable();
+  if (!main_file) {
+    if (const auto directory = muse_test::DirectoryVariable())
+      main_file = muse_glimmer::FindMainGguf(*directory);
+  }
+  if (!main_file) {
+    std::cerr << "engine: no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE "
+                 "or GUFO_MUSE_GLIMMER_GGUF\n";
+    return 1;
+  }
   auto engine = MakeQuantizedEngine(
-      gguf, static_cast<std::uint32_t>(ids.size() + greedy.size() + 8), &error);
+      *main_file, static_cast<std::uint32_t>(ids.size() + greedy.size() + 8), &error);
   if (!engine) {
     std::cerr << "engine: " << error << "\n";
     return 1;

@@ -1,5 +1,39 @@
 # Quality
 
+## Q5 and Q6 (UD-Q5_K_XL and UD-Q6_K_XL; package M1, branch `q2/ladder`)
+
+Nothing in this section is measured on the device: every measured cell is `not run`.
+The gates were written before any run (plan `muse-quant-2`, section 1.1) and are
+copied here.
+
+### Gates, per file (Q4, Q5, Q6), on the device
+
+| Gate | Statement | Q4 | Q5 | Q6 |
+| --- | --- | --- | --- | --- |
+| K2 | kernel check per (type, shape) class against the CPU oracle, 1e-5; grouped and GEMV bits equal to the single launches (`gpu.q4_kernels`) | not run (Q4 passed in 0.3.0) | not run | not run |
+| L-T2 | teacher-forced top-1 against llama.cpp on the same file: 100% where llama.cpp's margin is at least 1.0, at least 97% over all positions (`compare_reference.py --gates L-T2`) | not run | not run | not run |
+| L-T3 | 32 greedy ids against llama.cpp, at least 2 prompts (`short`, `toolcall`; all 8 if captured): a prompt passes if identical, or if the first difference is at a position where llama.cpp's own margin is below 0.5; every measured prompt must pass (`--gates L-T3`) | not run (0.3.0: 5 of 8, failed as written) | not run | not run |
+| L-T5 | residual distance to llama.cpp at the taps; reported, not gated | not run | not run | not run |
+| D1 | drafted ids equal undrafted ids, 8 prompts x 64 tokens at maxima 4 and 15 (hard) | not run (Q4 passed in 0.3.0) | not run | not run |
+| D2 | accepted draft tokens per round, tool prompt at 15; reported for Q5 and Q6, not a gate there | not run | not run | not run |
+
+### What ran (CPU, no device)
+
+| Check | Result | Label |
+| --- | --- | --- |
+| Tensor types of the three files read from the header (`tools/gguf_types.py`, `docs/artifacts/gguf-types-q{4,5,6}.md`) | Q4 = F32 313, Q4_K 410, Q5_K 8; Q5 = F32 313, Q8_0 164, Q5_K 104, Q6_K 150; Q6 = F32 313, Q8_0 314, Q6_K 104; no other type in any file, so no file is left out | read from the header |
+| `muse_glimmer.gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_plan_real` with each of the three files (`GUFO_MUSE_GLIMMER_GGUF_FILE`, `GUFO_MUSE_GLIMMER_DFLASH`) | pass with each file (`docs/evidence/ctest-m1-real-q{4,5,6}.log`; the drafter claim is 1.806 GB at 8192 for all three) | cpu-tested |
+| `muse_glimmer.gguf_session` (model id from the tensor types: Q4_K present gives Q4, else Q5_K gives Q5, else Q6_K gives Q6) | pass | cpu-tested |
+| `tools/test_compare_reference.py` (the L-T2 and L-T3 rules on synthetic captures) | ok | cpu-tested |
+| Device tests with the file variables, `--ref-dir`, `--d2` | compiled | compiled |
+
+### Not run
+
+- Every device measurement of Q5 and Q6: kernels (the Q8_0 and Q6_K classes of the main model have never run in the
+  single-row route), parity against llama.cpp (captures `q5v1` and `q6v1` are package M2), D1, speeds, memory, serving.
+- The article's llama.cpp decode figures (11.65 / 6.70 / 7.30 tokens/s) are quoted, in the order Q4, Q5, Q6 as given; their
+  mapping to files was not checked here.
+
 ## Quantized model (release 0.3.0)
 
 ### In short

@@ -22,8 +22,9 @@
 //   gguf_kquant_cpu_test           hand-built blocks (random and edge cases)
 //   gguf_kquant_cpu_test --real    bytes of every (type, shape) class of the
 //                                  real GGUF, 64 rows of token_embd and of
-//                                  output.weight; exit 77 when
-//                                  GUFO_MUSE_GLIMMER_GGUF is unset
+//                                  output.weight; exit 77 when neither
+//                                  GUFO_MUSE_GLIMMER_GGUF_FILE (the file) nor
+//                                  GUFO_MUSE_GLIMMER_GGUF (a directory) is set
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -39,6 +40,7 @@
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
+#include "tests/support/muse_files_env.hpp"
 #include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 #include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
 
@@ -458,12 +460,15 @@ void HandBuilt() {
 }
 
 int Real() {
-  const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  if (!dir || !*dir)
+  if (!muse_test::AnyMainConfigured())
     return 77;
-  const auto main = FindMainGguf(dir);
+  auto main = muse_test::MainFileVariable();
+  if (!main)
+    main = FindMainGguf(*muse_test::DirectoryVariable());
   if (!main) {
-    Expect(false, "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+    Expect(false,
+           "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE or "
+           "GUFO_MUSE_GLIMMER_GGUF");
     return 1;
   }
   const auto files = OpenGgufFiles(*main);

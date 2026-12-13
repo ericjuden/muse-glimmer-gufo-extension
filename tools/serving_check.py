@@ -143,6 +143,7 @@ def main() -> int:
     parser.add_argument("--draft-max", type=int,
                         help="pass --muse-draft-max N to the server it starts (0 turns drafting off)")
     parser.add_argument("--draft-model", type=Path, help="pass --muse-dflash FILE")
+    parser.add_argument("--mmproj", type=Path, help="pass --muse-mmproj FILE")
     parser.add_argument("--tokenizer-dir", type=Path, help="pass --muse-tokenizer DIR")
     parser.add_argument("--compare-with", type=Path,
                         help="an earlier receipt: the greedy texts must be equal (draft on against off)")
@@ -184,6 +185,7 @@ def main() -> int:
              "--muse-ctx", str(args.context)]
             + (["--muse-draft-max", str(args.draft_max)] if args.draft_max is not None else [])
             + (["--muse-dflash", str(args.draft_model)] if args.draft_model else [])
+            + (["--muse-mmproj", str(args.mmproj)] if args.mmproj else [])
             + (["--muse-tokenizer", str(args.tokenizer_dir)] if args.tokenizer_dir else []),
             stdout=log, stderr=subprocess.STDOUT,
             env={**os.environ, "GUFO_EXTENSIONS_DIR": str(args.extensions_dir)},
