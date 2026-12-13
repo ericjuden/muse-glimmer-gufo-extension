@@ -6,7 +6,11 @@
 // tools/reference/capture_tokenizer.py (transformers); request-to-template
 // mapping checks for text, system, multi-turn, image and refusal cases.
 //
-// usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json [DIR]
+// usage: muse_glimmer_tokenizer_test tokenizer|chat|chat-gguf GOLDEN.json [DIR]
+//        [TEMPLATE]
+// chat-gguf renders with the chat template string of the quantized model's GGUF
+// (TEMPLATE, tests/fixtures/gguf_chat_template.jinja) instead of the model
+// directory's chat_template.jinja, against the same goldens.
 // DIR defaults to $GUFO_MUSE_GLIMMER_TOKENIZER, else $GUFO_MUSE_GLIMMER_MODEL
 // (a directory holding tokenizer.json, tokenizer_config.json, config.json,
 // generation_config.json and chat_template.jinja). Neither set: exit 77.
@@ -148,6 +152,17 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
     request.reasoning.effort = gufo::ReasoningEffort::kXHigh;
     request.reasoning.enabled = true;
     same("req-high", request);
+    // The mapping of every effort level: minimal and low -> low, medium ->
+    // medium, high, xhigh and max -> high; thinking switched off -> low.
+    request.reasoning.effort = gufo::ReasoningEffort::kMinimal;
+    same("req-low", request);
+    request.reasoning.effort = gufo::ReasoningEffort::kHigh;
+    same("req-high", request);
+    request.reasoning.effort = gufo::ReasoningEffort::kMax;
+    same("req-high", request);
+    request.reasoning.effort.reset();
+    request.reasoning.enabled = false;
+    same("req-low", request);
   }
   // Unsupported requests are refused, never silently reshaped.
   auto rejects = [&](const gufo::ext::ChatRequest& invalid, const char* what) {
@@ -187,8 +202,9 @@ int main(int argc, char** argv) {
           "usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json "
           "[DIR]");
     const std::string mode = argv[1];
-    const char* dir =
-        argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
+    const char* dir = argc > 3 && *argv[3]
+                          ? argv[3]
+                          : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
     if (!dir || !*dir)
       dir = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
     if (!dir || !*dir) {
@@ -197,8 +213,24 @@ int main(int argc, char** argv) {
              "to a directory with the model's tokenizer files\n";
       return 77;
     }
-    const muse_glimmer::Tokenizer tokenizer(dir);
     const auto root = Load(argv[2]);
+    if (mode == "chat-gguf") {
+      if (argc < 5)
+        throw std::runtime_error("chat-gguf needs the template file");
+      std::ifstream in(argv[4], std::ios::binary);
+      if (!in)
+        throw std::runtime_error(std::string("cannot read ") + argv[4]);
+      muse_glimmer::GgufTokenizerSource source;
+      source.chat_template.assign(std::istreambuf_iterator<char>(in), {});
+      source.bos_id = 200000;
+      source.stop_ids = {200001, 200008};
+      const muse_glimmer::Tokenizer gguf_tokenizer(dir, source);
+      Require(gguf_tokenizer.IsStop(200001) && gguf_tokenizer.IsStop(200008) &&
+                  !gguf_tokenizer.IsStop(200000),
+              "stop ids come from the GGUF");
+      return RunChat(gguf_tokenizer, root);
+    }
+    const muse_glimmer::Tokenizer tokenizer(dir);
     if (mode == "tokenizer")
       return RunTokenizer(tokenizer, root);
     if (mode == "chat")

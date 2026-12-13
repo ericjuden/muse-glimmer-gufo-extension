@@ -235,3 +235,48 @@ window split is load-bearing.
 `model.vision_adapter.fc{1,2}.weight` and `model.vision_projection.weight` are
 in shard 2 (about 0.14 GB). The device reads each tensor with `pread` in
 chunks of at most 16 MiB and uploads it once, on the first image request.
+
+## GGUF chat template (release 0.3.0, written by package Q5)
+
+The quantized model's main GGUF carries the chat template as
+`tokenizer.chat_template` (7,167 bytes, SHA-256
+`114f55ebdc1804c1af371197b9fdf2d6bb925966c9dfe46b73782a71bc07965e`; the
+DFlash drafter file carries the same string). The official
+`chat_template.jinja` of meta-models/Muse-Glimmer-30B @ `1297fd7d` is 10,621
+bytes (SHA-256 `a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99`).
+**They are not byte-identical.** Differences found by reading both:
+
+1. The official file starts with a `{# ... #}` comment block (template name,
+   ATEM protocol summary, whitespace note); the GGUF string has none.
+2. The official file is indented over many lines; the GGUF string is the same
+   macros and statements minified onto one line (every tag already uses the
+   `{%- -%}` / `{{- -}}` stripping markers, so the indentation contributes
+   nothing to the output).
+3. The `raise_exception` text in `render_atem` names the template: "Muse
+   Glimmer ATEM chat template requires ..." (official) against "Onyx ATEM chat
+   template requires ..." (GGUF). Only an error message differs.
+4. No trailing newline in the GGUF string.
+
+The statements, the macros and every literal that reaches the output were not
+diffed token by token; they were compared by behaviour: the 22 chat goldens of
+`tests/fixtures/chat_goldens.json` (captured from transformers 5.17.0 with the
+official file: text, languages, system, multi-turn, image, the three reasoning
+efforts, consecutive turns, tool definitions and tool calls, a response
+format) are rendered from their raw contexts through the GGUF template and
+must equal the captured strings and token ids, and the request mappings of
+`tokenizer_test chat` must equal the same goldens
+(`muse_glimmer.chat_template_gguf`; result in docs/STATUS.md of the integrated
+branch).
+
+Reasoning control (both templates): `reasoning_strength` is read as
+`reasoning_strength if defined and truthy else 'high'` and printed as
+`Reasoning strength: <value>.` in the system block. Request mapping (shared
+with the BF16 provider): minimal, low -> `low`; medium -> `medium`; high,
+xhigh, max -> `high`; thinking explicitly off -> `low`; nothing asked -> the
+template default. The mapping beyond `low`/`medium`/`high` is this extension's
+choice (the card names no other values).
+
+Token ids: the bridge's ids were proven equal to transformers' for the BF16
+model; the GGUF vocabulary is the same 202,048 rows. That the GGUF's own
+tokenizer (`gpt2`/`llama4`) tokenizes the rendered prompts like the bridge is
+package Q1's check (Q-T1) and is not claimed here.

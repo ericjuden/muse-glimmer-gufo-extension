@@ -486,6 +486,51 @@ if(TARGET muse_glimmer_gpu_lens_parity_test)
 endif()
 # ---- end P7 ----------------------------------------------------------------
 
+# ---- Q5: the quantized model's runner (provider muse_glimmer_gguf) ---------
+# Third provider of the extension, on the same HIP target: probe by GGUF
+# architecture, component discovery, the host's speculative contract (dflash2
+# backend, --muse-dflash) and the speculative decoding step. The engine and
+# the drafter come from packages Q2 and Q7 through runner_seams.cpp, which
+# falls back to stand-ins that fail clearly while their headers are absent.
+# TEST-ONLY sources: none; every file below is also a provider source.
+set(_muse_q5_root "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer")
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${_muse_q5_root}/gguf/components.cpp"
+    "${_muse_q5_root}/gguf/spec_decoder.cpp"
+    "${_muse_q5_root}/gguf/runner_seams.cpp")
+endif()
+
+# CPU: discovery on tiny GGUF headers, the draft-length rules, and the
+# speculative step on a scripted engine (draft on and off give equal ids).
+gufo_extension_target(
+  NAME muse_glimmer_gguf_session_test
+  SOURCES
+    tests/gguf_session_test.cpp
+    "${_muse_q5_root}/gguf/components.cpp"
+    "${_muse_q5_root}/gguf/spec_decoder.cpp"
+    "${_muse_q5_root}/session.cpp"
+    "${_muse_q5_root}/generation.cpp"
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_gguf_session_test)
+  target_include_directories(muse_glimmer_gguf_session_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.gguf_session COMMAND muse_glimmer_gguf_session_test)
+  set_tests_properties(muse_glimmer.gguf_session PROPERTIES LABELS "muse_glimmer;cpu;session;gguf")
+endif()
+
+# The reasoning control on the template string of the quantized model's GGUF:
+# the chat goldens of the released template, rendered by the GGUF's own
+# (minified) template. Needs the model's tokenizer files (exit 77 without).
+if(TARGET muse_glimmer_tokenizer_test)
+  add_test(NAME muse_glimmer.chat_template_gguf COMMAND muse_glimmer_tokenizer_test chat-gguf
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/chat_goldens.json" ""
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/gguf_chat_template.jinja")
+  set_tests_properties(muse_glimmer.chat_template_gguf PROPERTIES
+    LABELS "muse_glimmer;cpu;tokenizer;gguf" SKIP_RETURN_CODE 77)
+endif()
+# ---- end Q5 ----------------------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"
