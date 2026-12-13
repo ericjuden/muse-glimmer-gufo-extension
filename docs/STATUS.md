@@ -320,9 +320,10 @@ response bodies and the per-cell L1 table under `docs/artifacts/`.
 | Peak GTT 61.48 GB (served), 61.31 GB (parity); 63.58 GiB in use on the device after load | measured | both of the above |
 | Install by URL from the tagged public commit | not run (at filing) | |
 
-The measured build is the fix commit rebased on `main` at 4b04da7 (lens
-code unchanged since; `main` has since changed the text runner only). The
-commits after it change formatting, payload comments and documentation.
+The measured build is the fix commit on `main` at 4b04da7. `lens` was then
+rebased on `main` at 61aec46, whose new commits change the text runner, the
+vision test and tools only; no file of the lens path changed. The commits
+after the fix change formatting, payload comments and documentation.
 `lens` is `main` plus the lens commits and merges into `main` as a fast
 forward after `v0.1.0` is tagged.
 
