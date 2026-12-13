@@ -10,6 +10,17 @@
 //       [--taps none|last|all] [--tap-layers all|1,13,25,...]
 //       [--logits last|all] [--greedy N] [--context N]
 //       [--kv f16|f32] [--grouped 0|1] [--gemv 0|1]
+//       [--replay-in EXACT.safetensors --replay-layers all|1,13,...]
+//
+// --taps all dumps the output of every layer (all 52 unless --tap-layers
+// narrows them) at every position: taps.<case> [layers][T][H]. It is the
+// device half of the bisect (tools/bisect_layers.py; payload
+// muse-q2-bisect.sh); --taps last keeps one row per layer.
+// --replay-in turns on the one-layer replay: for each listed layer L the
+// engine runs layer L alone on the input rows resid.<case> of layer L - 1
+// from EXACT (tools/reference/exact_layers.cpp; for L = 0 the embedded rows)
+// and the dump gets replay.<case> [layers][T][H] and replay_layers [layers].
+// A replay needs no --taps and runs before the ordinary forward.
 //
 // --gemv 0 turns off the single-row GEMV route of one-token appends and the
 // one-row head (GgufEngineOptions::gemv_decode, on by default).
@@ -30,6 +41,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -66,6 +78,8 @@ struct Arguments {
   std::vector<std::string> cases;
   std::string ids, taps = "last", tap_layers = "all", logits = "last",
                    kv = "f16";
+  fs::path replay_in;
+  std::string replay_layers = "all";
   std::size_t greedy = 0, context = 8192;
   bool grouped = muse_glimmer::GgufEngineOptions{}.grouped;
   bool gemv = muse_glimmer::GgufEngineOptions{}.gemv_decode;
@@ -104,6 +118,10 @@ Arguments Parse(int argc, char** argv) {
       a.context = std::stoull(value);
     else if (flag == "--kv")
       a.kv = value;
+    else if (flag == "--replay-in")
+      a.replay_in = value;
+    else if (flag == "--replay-layers")
+      a.replay_layers = value;
     else if (flag == "--grouped")
       a.grouped = value == "1";
     else if (flag == "--gemv")
@@ -211,7 +229,50 @@ int Main(int argc, char** argv) {
 
   muse_glimmer::testing::SafetensorsWriter writer;
   writer.Ints("tap_layers", {layers.size()}, layers);
+  std::optional<muse_glimmer::testing::Safetensors> exact;
+  std::vector<std::size_t> replay;
+  if (!a.replay_in.empty()) {
+    exact.emplace(a.replay_in);
+    if (a.replay_layers == "all") {
+      for (std::size_t l = 0; l < t.layers; ++l)
+        replay.push_back(l);
+    } else {
+      replay = ParseList(a.replay_layers);
+    }
+    std::vector<std::int32_t> listed(replay.begin(), replay.end());
+    writer.Ints("replay_layers", {listed.size()}, listed);
+  }
   for (const auto& [c, ids] : inputs) {
+    if (exact) {
+      const auto n = static_cast<std::size_t>(ids.size());
+      const auto resid = exact->Floats("resid." + c);
+      const auto exact_ids = exact->Ints("ids." + c);
+      if (exact_ids != ids)
+        throw std::invalid_argument("replay: the ids of " + c +
+                                    " differ from the exact run's");
+      if (resid.size() % (n * t.hidden) != 0)
+        throw std::invalid_argument("replay: resid." + c + " has another size");
+      std::vector<float> all_out;
+      for (const auto l : replay) {
+        std::vector<float> input;
+        if (l == 0) {
+          input = engine->EmbedRows(ids);
+        } else {
+          if ((l - 1 + 1) * n * t.hidden > resid.size())
+            throw std::invalid_argument("replay: the exact run lacks layer " +
+                                        std::to_string(l - 1));
+          input.assign(resid.begin() + (l - 1) * n * t.hidden,
+                       resid.begin() + l * n * t.hidden);
+        }
+        engine->Reset();
+        const auto out = engine->ReplayLayer(l, input, n);
+        engine->Reset();
+        all_out.insert(all_out.end(), out.begin(), out.end());
+      }
+      writer.Floats("replay." + c, {replay.size(), n, t.hidden}, all_out);
+      std::printf("replay %s: %zu layers x %zu rows\n", c.c_str(),
+                  replay.size(), n);
+    }
     engine->Reset();
     muse_glimmer::TapOutput taps;
     auto start = Clock::now();

@@ -2,6 +2,11 @@
 // TEST-ONLY. See reference_gguf.hpp.
 #include "reference_gguf.hpp"
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -19,7 +24,7 @@ namespace {
 
 class Cursor {
 public:
-  explicit Cursor(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
+  explicit Cursor(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
   std::size_t position() const { return at_; }
   template<typename T>
   T Read() {
@@ -45,7 +50,7 @@ public:
   }
 
 private:
-  const std::vector<std::uint8_t>& bytes_;
+  std::span<const std::uint8_t> bytes_;
   std::size_t at_ = 0;
 };
 
@@ -150,6 +155,36 @@ std::size_t TypeBlockBytes(GgmlType t) {
 
 }  // namespace
 
+namespace {
+std::vector<float> DecodeBytes(GgmlType type, const std::uint8_t* bytes,
+                               std::size_t n) {
+  std::vector<float> out(n);
+  switch (type) {
+    case GgmlType::kF32:
+      std::memcpy(out.data(), bytes, n * 4);
+      break;
+    case GgmlType::kF16:
+      for (std::size_t i = 0; i < n; ++i)
+        out[i] = HalfToFloat(
+            static_cast<std::uint16_t>(bytes[2 * i] | (bytes[2 * i + 1] << 8U)));
+      break;
+    case GgmlType::kQ8_0:
+      DequantizeQ8_0(bytes, out.data(), n);
+      break;
+    case GgmlType::kQ4_K:
+      DequantizeQ4K(bytes, out.data(), n);
+      break;
+    case GgmlType::kQ5_K:
+      DequantizeQ5K(bytes, out.data(), n);
+      break;
+    case GgmlType::kQ6_K:
+      DequantizeQ6K(bytes, out.data(), n);
+      break;
+  }
+  return out;
+}
+}  // namespace
+
 const char* GgmlTypeName(GgmlType type) {
   switch (type) {
     case GgmlType::kF32:
@@ -175,15 +210,58 @@ std::uint64_t GgufTensorInfo::elements() const {
   return n;
 }
 
+namespace {
+struct Mapping {
+  void* base = MAP_FAILED;
+  std::size_t size = 0;
+  ~Mapping() {
+    if (base != MAP_FAILED)
+      munmap(base, size);
+  }
+};
+}  // namespace
+
 GgufFile GgufFile::Open(const std::filesystem::path& file) {
   std::ifstream input(file, std::ios::binary);
   if (!input)
     Bad("cannot open " + file.string());
+  auto bytes = std::make_shared<std::vector<std::uint8_t>>(
+      std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  if (bytes->size() > (64U << 20U))
+    Bad("not a small GGUF file: " + file.string() +
+        " (OpenMapped reads large files)");
   GgufFile out;
-  out.data_.assign(std::istreambuf_iterator<char>(input), {});
-  if (out.data_.size() > (64U << 20U))
-    Bad("not a small GGUF file: " + file.string());
-  Cursor c(out.data_);
+  out.view_ = {bytes->data(), bytes->size()};
+  out.keep_ = bytes;
+  out.Parse();
+  return out;
+}
+
+GgufFile GgufFile::OpenMapped(const std::filesystem::path& file) {
+  const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    Bad("cannot open " + file.string());
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || st.st_size <= 0) {
+    ::close(fd);
+    Bad("cannot stat " + file.string());
+  }
+  auto mapping = std::make_shared<Mapping>();
+  mapping->size = static_cast<std::size_t>(st.st_size);
+  mapping->base = ::mmap(nullptr, mapping->size, PROT_READ, MAP_SHARED, fd, 0);
+  ::close(fd);
+  if (mapping->base == MAP_FAILED)
+    Bad("cannot map " + file.string());
+  GgufFile out;
+  out.view_ = {static_cast<const std::uint8_t*>(mapping->base), mapping->size};
+  out.keep_ = mapping;
+  out.Parse();
+  return out;
+}
+
+void GgufFile::Parse() {
+  GgufFile& out = *this;
+  Cursor c(view_);
   if (c.Read<std::uint32_t>() != 0x46554747U)  // "GGUF"
     Bad("bad magic");
   if (c.Read<std::uint32_t>() != 3)
@@ -232,9 +310,8 @@ GgufFile GgufFile::Open(const std::filesystem::path& file) {
   }
   out.data_start_ = (c.position() + alignment - 1) / alignment * alignment;
   for (const auto& t : out.tensors_)
-    if (out.data_start_ + t.offset + t.nbytes > out.data_.size())
+    if (out.data_start_ + t.offset + t.nbytes > out.view_.size())
       Bad("tensor beyond the end of the file: " + t.name);
-  return out;
 }
 
 const GgufValue* GgufFile::Find(const std::string& key) const {
@@ -265,7 +342,7 @@ const GgufTensorInfo* GgufFile::FindTensor(const std::string& name) const {
 
 std::span<const std::uint8_t> GgufFile::Bytes(
     const GgufTensorInfo& info) const {
-  return {data_.data() + data_start_ + info.offset, info.nbytes};
+  return {view_.data() + data_start_ + info.offset, info.nbytes};
 }
 
 std::vector<float> GgufFile::Dequantize(const GgufTensorInfo& info,
@@ -275,31 +352,20 @@ std::vector<float> GgufFile::Dequantize(const GgufTensorInfo& info,
   if (n % TypeBlockElements(type) != 0 ||
       n / TypeBlockElements(type) * TypeBlockBytes(type) > info.nbytes)
     Bad("cannot read " + info.name + " as " + GgmlTypeName(type));
-  const auto bytes = Bytes(info);
-  std::vector<float> out(n);
-  switch (type) {
-    case GgmlType::kF32:
-      std::memcpy(out.data(), bytes.data(), n * 4);
-      break;
-    case GgmlType::kF16:
-      for (std::size_t i = 0; i < n; ++i)
-        out[i] = HalfToFloat(static_cast<std::uint16_t>(
-            bytes[2 * i] | (bytes[2 * i + 1] << 8U)));
-      break;
-    case GgmlType::kQ8_0:
-      DequantizeQ8_0(bytes.data(), out.data(), n);
-      break;
-    case GgmlType::kQ4_K:
-      DequantizeQ4K(bytes.data(), out.data(), n);
-      break;
-    case GgmlType::kQ5_K:
-      DequantizeQ5K(bytes.data(), out.data(), n);
-      break;
-    case GgmlType::kQ6_K:
-      DequantizeQ6K(bytes.data(), out.data(), n);
-      break;
-  }
-  return out;
+  return DecodeBytes(type, Bytes(info).data(), n);
+}
+
+std::vector<float> GgufFile::DequantizeRows(const GgufTensorInfo& info,
+                                            std::size_t first,
+                                            std::size_t count) const {
+  const std::size_t row = info.ne[0];
+  const std::size_t rows = info.elements() / row;
+  if (first + count > rows)
+    Bad("rows beyond the end of " + info.name);
+  const std::size_t row_bytes =
+      row / TypeBlockElements(info.type) * TypeBlockBytes(info.type);
+  return DecodeBytes(info.type, Bytes(info).data() + first * row_bytes,
+                     count * row);
 }
 
 // --------------------------------------------------------------------------
@@ -395,6 +461,38 @@ ReferenceWeights LoadGgufWeights(const GgufFile& f, const ReferenceConfig& c,
     w.layers.push_back(std::move(x));
   }
   return w;
+}
+
+LayerWeights LoadGgufLayer(const GgufFile& f, const ReferenceConfig& c,
+                           std::size_t l) {
+  const std::uint64_t H = c.hidden, qw = c.heads * c.head_dim,
+                      kw = c.kv_heads * c.head_dim;
+  const std::string b = "blk." + std::to_string(l) + ".";
+  const auto take = [&](const std::string& name,
+                        std::vector<std::uint64_t> ne) {
+    const auto* t = f.FindTensor(b + name);
+    if (!t)
+      Bad("tensor missing: " + b + name);
+    if (t->ne != ne)
+      Bad("tensor has the wrong shape: " + b + name);
+    return f.Dequantize(*t);
+  };
+  LayerWeights x;
+  x.input_norm = take("attn_norm.weight", {H});
+  x.q = take("attn_q.weight", {H, qw});
+  x.k = take("attn_k.weight", {H, kw});
+  x.v = take("attn_v.weight", {H, kw});
+  x.gate = take("attn_gate.weight", {H, qw});
+  x.o = take("attn_output.weight", {qw, H});
+  x.q_norm = take("attn_q_norm.weight", {c.head_dim});
+  x.k_norm = take("attn_k_norm.weight", {c.head_dim});
+  x.post_attn_norm = take("post_attention_norm.weight", {H});
+  x.pre_ff_norm = take("ffn_norm.weight", {H});
+  x.mlp_gate = take("ffn_gate.weight", {H, c.mlp});
+  x.mlp_up = take("ffn_up.weight", {H, c.mlp});
+  x.mlp_down = take("ffn_down.weight", {c.mlp, H});
+  x.post_ff_norm = take("post_ffw_norm.weight", {H});
+  return x;
 }
 
 std::unique_ptr<ReferenceEngine> LoadGgufReference(

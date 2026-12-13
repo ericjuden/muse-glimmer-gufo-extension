@@ -321,6 +321,13 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_exact_layers": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "muse_glimmer_tokenizer_test": {
       "requires": [
         "linux",
@@ -560,6 +567,10 @@
     {
       "target": "muse_glimmer_gguf_reference_tiny_test",
       "ctest": "muse_glimmer\\.gguf_reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_exact_layers",
+      "ctest": "muse_glimmer\\.exact_layers_tiny"
     },
     {
       "target": "muse_glimmer_tokenizer_test",

@@ -55,6 +55,9 @@ struct Tap {
   std::set<int> seen_layers;       // every l_out-<n> offered by the graph
   std::set<std::string> families;  // tensor names with digits folded to N
   std::uint32_t width{0};
+  bool all_layers{false};  // --all-layers: every l_out-<n>, every row
+  std::map<int, std::vector<float>> full;  // layer -> [rows][width]
+  std::int64_t full_rows{0};
 };
 
 std::string Family(const std::string& name) {
@@ -83,12 +86,22 @@ bool TapCallback(struct ggml_tensor* t, bool ask, void* user) {
   const int layer = std::atoi(name.c_str() + 6);
   if (ask) {
     tap->seen_layers.insert(layer);
-    return tap->active && tap->wanted.count(layer) != 0 &&
-           t->type == GGML_TYPE_F32;
+    return tap->active && t->type == GGML_TYPE_F32 &&
+           (tap->all_layers || tap->wanted.count(layer) != 0);
   }
-  if (!tap->active || tap->wanted.count(layer) == 0 || t->type != GGML_TYPE_F32)
+  if (!tap->active || t->type != GGML_TYPE_F32 ||
+      (!tap->all_layers && tap->wanted.count(layer) == 0))
     return true;
   const std::int64_t width = t->ne[0], rows = t->ne[1];
+  if (tap->all_layers) {
+    std::vector<float> every(static_cast<std::size_t>(width * rows));
+    ggml_backend_tensor_get(t, every.data(), 0, every.size() * sizeof(float));
+    tap->width = static_cast<std::uint32_t>(width);
+    tap->full_rows = rows;
+    tap->full[layer] = std::move(every);
+  }
+  if (tap->wanted.count(layer) == 0)
+    return true;
   std::vector<float> last(static_cast<std::size_t>(width));
   ggml_backend_tensor_get(t, last.data(),
                           static_cast<std::size_t>(rows - 1) * t->nb[1],
@@ -165,7 +178,10 @@ void Usage() {
                "...] --output "
                "capture.safetensors --meta meta.json\n"
                "       [--taps 1,13,25,37,49,51] [--greedy 32] [--threads N] "
-               "[--batch 512]\n");
+               "[--batch 512]\n"
+               "       [--all-layers] (resid.<case> [layers][T][H]: every "
+               "l_out, every position)\n"
+               "       [--kv f16|f32] [--flash auto|off]\n");
   std::exit(2);
 }
 
@@ -178,6 +194,7 @@ int main(int argc, char** argv) {
   std::vector<int> tap_order;
   int greedy_n = 32, threads = 24;
   std::uint32_t batch = 512;
+  std::string kv = "f16", flash = "auto";
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const auto value = [&]() -> std::string {
@@ -197,6 +214,12 @@ int main(int argc, char** argv) {
       threads = std::stoi(value());
     else if (arg == "--batch")
       batch = std::stoul(value());
+    else if (arg == "--kv")
+      kv = value();
+    else if (arg == "--flash")
+      flash = value();
+    else if (arg == "--all-layers")
+      tap.all_layers = true;
     else if (arg == "--case") {
       const std::string v = value();
       const auto eq = v.find('=');
@@ -242,7 +265,17 @@ int main(int argc, char** argv) {
   cparams.cb_eval = TapCallback;
   cparams.cb_eval_user_data = &tap;
   // K/V types and flash attention stay at the library defaults (f16 K/V, flash
-  // AUTO).
+  // AUTO) unless --kv f32 or --flash off is given (the bisect of package M6).
+  if (kv != "f16" && kv != "f32")
+    Die("--kv must be f16 or f32");
+  if (flash != "auto" && flash != "off")
+    Die("--flash must be auto or off");
+  if (kv == "f32") {
+    cparams.type_k = GGML_TYPE_F32;
+    cparams.type_v = GGML_TYPE_F32;
+  }
+  if (flash == "off")
+    cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
   llama_context* ctx = llama_init_from_model(model, cparams);
   if (ctx == nullptr)
     Die("cannot create context");
@@ -265,6 +298,7 @@ int main(int argc, char** argv) {
 
     llama_memory_clear(llama_get_memory(ctx), true);
     tap.rows.clear();
+    tap.full.clear();
     tap.active = true;
     llama_batch b = llama_batch_init(static_cast<std::int32_t>(batch), 0, 1);
     b.n_tokens = static_cast<std::int32_t>(n);
@@ -325,6 +359,19 @@ int main(int argc, char** argv) {
       out.push_back(
           Make("taps." + name, "F32", {tap_order.size(), tap.width}, taps));
     }
+    if (tap.all_layers) {
+      const auto layers = static_cast<std::uint64_t>(tap.full.size());
+      if (layers == 0 || tap.full_rows != static_cast<std::int64_t>(n))
+        Die("--all-layers: l_out tensors do not hold every position");
+      std::vector<float> resid;
+      std::uint64_t expect = 0;
+      for (const auto& [layer, values] : tap.full) {  // ascending layer order
+        if (static_cast<std::uint64_t>(layer) != expect++)
+          Die("--all-layers: a layer is missing");
+        resid.insert(resid.end(), values.begin(), values.end());
+      }
+      out.push_back(Make("resid." + name, "F32", {layers, n, tap.width}, resid));
+    }
     out.push_back(Make("greedy." + name, "I64", {greedy.size()}, greedy));
     out.push_back(
         Make("greedy_margin." + name, "F32", {greedy.size()}, greedy_margin));
@@ -344,8 +391,10 @@ int main(int argc, char** argv) {
       << ",\"n_layer\":" << llama_model_n_layer(model)
       << ",\"threads\":" << threads
       << ",\"n_gpu_layers\":0,\"n_ctx\":" << cparams.n_ctx
-      << ",\"n_batch\":" << batch << ",\"flash_attn_requested\":\"auto\""
-      << ",\"cache_type_k\":\"f16\",\"cache_type_v\":\"f16\",\"system_info\":"
+      << ",\"n_batch\":" << batch << ",\"flash_attn_requested\":\"" << flash << "\""
+      << ",\"cache_type_k\":\"" << kv << "\",\"cache_type_v\":\"" << kv << "\""
+      << ",\"all_layers\":" << (tap.all_layers ? "true" : "false")
+      << ",\"system_info\":"
          "\"";
     for (const char* p = llama_print_system_info(); *p; ++p) {
       if (*p == '"' || *p == '\\')

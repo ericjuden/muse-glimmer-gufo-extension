@@ -12,6 +12,7 @@
 #include <iterator>
 #include <numeric>
 #include <stdexcept>
+#include <thread>
 
 #include "model_files.hpp"
 
@@ -49,20 +50,38 @@ float Bf16ToFloat(std::uint16_t bits) {
   return value;
 }
 
+// Worker threads of Linear (SetReferenceThreads). One by default.
+unsigned g_threads = 1;
+
 // y[r][o] = sum_i x[r][i] * w[o][i] (nn.Linear without bias), double
-// accumulation.
+// accumulation. Every output is one sequential sum over i whatever the thread
+// count, so the result does not depend on it. The loop order (output row
+// outside, input row inside) streams each weight row once for all input rows.
 void Linear(const float* x, std::size_t rows, std::size_t in, const float* w,
             std::size_t out, float* y) {
-  for (std::size_t r = 0; r < rows; ++r) {
-    const float* xr = x + r * in;
-    for (std::size_t o = 0; o < out; ++o) {
+  const auto range = [&](std::size_t o_begin, std::size_t o_end) {
+    for (std::size_t o = o_begin; o < o_end; ++o) {
       const float* wo = w + o * in;
-      double sum = 0.0;
-      for (std::size_t i = 0; i < in; ++i)
-        sum += static_cast<double>(xr[i]) * static_cast<double>(wo[i]);
-      y[r * out + o] = static_cast<float>(sum);
+      for (std::size_t r = 0; r < rows; ++r) {
+        const float* xr = x + r * in;
+        double sum = 0.0;
+        for (std::size_t i = 0; i < in; ++i)
+          sum += static_cast<double>(xr[i]) * static_cast<double>(wo[i]);
+        y[r * out + o] = static_cast<float>(sum);
+      }
     }
+  };
+  const std::size_t threads =
+      std::min<std::size_t>(g_threads, std::max<std::size_t>(out / 64, 1));
+  if (threads <= 1) {
+    range(0, out);
+    return;
   }
+  std::vector<std::thread> pool;
+  for (std::size_t t = 0; t < threads; ++t)
+    pool.emplace_back(range, out * t / threads, out * (t + 1) / threads);
+  for (auto& t : pool)
+    t.join();
 }
 
 double MeanSquare(const float* x, std::size_t n) {
@@ -546,6 +565,36 @@ struct ReferenceEngine::Impl {
     }
   }
 };
+
+void SetReferenceThreads(unsigned threads) {
+  g_threads = std::max(threads, 1U);
+}
+
+std::vector<float> ReferenceEmbedRow(const ReferenceConfig& config,
+                                     const float* raw) {
+  std::vector<float> out(config.hidden);
+  RmsNormPlain(raw, config.hidden, config.rms_eps, out.data());
+  return out;
+}
+
+void RunGgufLayer(const ReferenceConfig& config, std::size_t layer,
+                  LayerWeights& weights, std::size_t rows, float* x) {
+  if (config.graph != ReferenceGraph::kGguf || layer >= config.layers)
+    Bad("RunGgufLayer needs a GGUF-graph config and a layer of the model");
+  Impl impl;
+  impl.cfg = config;
+  impl.layers.resize(layer + 1);
+  impl.k_cache.resize(layer + 1);
+  impl.v_cache.resize(layer + 1);
+  std::swap(impl.layers[layer], weights);
+  try {
+    impl.LayerGguf(layer, rows, 0, x);
+  } catch (...) {
+    std::swap(impl.layers[layer], weights);
+    throw;
+  }
+  std::swap(impl.layers[layer], weights);
+}
 
 ReferenceEngine::ReferenceEngine(std::unique_ptr<Impl> impl)
     : impl_(std::move(impl)) {}
