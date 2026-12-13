@@ -1,0 +1,465 @@
+// The device DFlash drafter. Own work (MIT). The graph is llama.cpp b11719's
+// plain DFlash (docs/MODEL-CONTRACTS.md, "DFlash drafter": items cited below
+// as [n]); its CPU transcription is draft/dflash_reference.cpp (test only).
+// The structure follows this repository's GGUF engine
+// (gguf/hip/gguf_engine_hip.hip: Impl, the memory claim before allocation,
+// whole groups of sixteen rows per projection); Gufo v0.41.0's
+// src/models/qwen/hip/dflash.hpp and families/qwen/kernels/dflash_kernels.hip
+// were read for the split into a context pass and a block pass, nothing was
+// copied from them.
+#pragma STDC FP_CONTRACT OFF
+#pragma clang fp contract(off)
+
+#include <hip/hip_runtime.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <gufo/ext/experimental/weight_upload.hpp>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "muse_glimmer/draft/hip/draft_ops.hpp"
+#include "muse_glimmer/draft/hip/hip_drafter.hpp"
+#include "muse_glimmer/gguf/gguf_config.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/hip/native_ops.hpp"
+
+namespace muse_glimmer {
+namespace {
+using native::Check;
+namespace plan = draft_plan;
+
+float* F(native::DeviceBuffer& buffer, std::size_t offset_floats = 0) {
+  return static_cast<float*>(buffer.data()) + offset_floats;
+}
+
+void Zero(native::DeviceBuffer& buffer) {
+  if (buffer.size())
+    Check(hipMemset(buffer.data(), 0, buffer.size()),
+          "clear Muse-Glimmer DFlash scratch");
+}
+
+// One tensor on the device, as stored.
+struct DeviceTensor {
+  native::DeviceBuffer buffer;
+  QuantType type = QuantType::kF32;
+  std::size_t in = 0;   // contraction width (GGUF ne[0])
+  std::size_t out = 1;  // output rows (GGUF ne[1])
+  const float* f32() const { return static_cast<const float*>(buffer.data()); }
+};
+
+struct DeviceBlock {
+  DeviceTensor attn_norm, attn_q, attn_k, attn_v, attn_output;
+  DeviceTensor attn_q_norm, attn_k_norm;
+  DeviceTensor ffn_norm, ffn_gate, ffn_up, ffn_down;
+};
+
+QuantType ToQuant(gufo::core::GgmlType type) {
+  const auto code = static_cast<std::uint32_t>(type);
+  if (!IsAcceptedType(code))
+    throw std::invalid_argument("Muse-Glimmer DFlash drafter: tensor type " +
+                                std::to_string(code) +
+                                " is not one the device kernels take");
+  return static_cast<QuantType>(code);
+}
+
+}  // namespace
+
+struct HipDrafter::Impl {
+  HipDrafterOptions options;
+  DflashConfig c;
+  HipDrafterReport report;
+  std::size_t context = 0;
+  std::size_t capacity = 0;  // cache rows: context + block size
+  float scale = 0.F;
+  hipStream_t stream = nullptr;
+
+  DeviceTensor fc, enc_norm, output_norm;
+  std::vector<DeviceBlock> blocks;
+  std::vector<native::DeviceBuffer> keys, values;  // per layer [capacity][kv]
+  native::DeviceBuffer cos_table, sin_table;
+  // Context chunk: features, fused, normed, k, v. Block pass: x (= fused),
+  // norm (= normed), branch, q, attention, k, v, gate, up.
+  native::DeviceBuffer features, fused, normed, k, v, branch, q, attention,
+      gate, up;
+  std::size_t length = 0;
+  std::vector<float> last_hidden;
+
+  std::size_t H() const { return c.hidden; }
+  std::size_t QW() const { return c.q_width(); }
+  std::size_t KW() const { return c.kv_width(); }
+  std::size_t FW() const { return c.feature_width(); }
+
+  void Log(const std::string& message) const {
+    if (options.log)
+      options.log(message);
+  }
+
+  Impl(const DflashFiles& files, HipDrafterOptions settings)
+      : options(std::move(settings)), c(files.config()) {
+    context = options.context ? options.context : gguf_plan::kDefaultContext;
+    if (context > gguf_plan::kMaxContext)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter context must be 1.." +
+          std::to_string(gguf_plan::kMaxContext));
+    if (c.block_size < 2 || c.block_size > plan::kBlockRows)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: block size must be 2..16");
+    if (c.head_dim < 64 || c.head_dim > 256 || c.head_dim % 32 || !c.kv_heads ||
+        c.heads % c.kv_heads || c.hidden % 16 || c.ffn % 16 ||
+        c.target_layers.empty() || c.blocks == 0)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: unsupported dimensions");
+    if (c.sliding_window && c.sliding_window < c.block_size)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: window shorter than the block");
+    capacity = context + c.block_size;
+    scale = 1.0F / std::sqrt(static_cast<float>(c.head_dim));  // [5]
+    report.claim =
+        plan::PlanMemory(c, files.tensor_bytes(), context, options.kv_fp32);
+    Log(plan::DescribeMemory(report.claim, context, options.kv_fp32));
+    Check(hipMemGetInfo(&report.device_free_before, &report.device_total),
+          "query Muse-Glimmer device memory");
+    Log("Muse-Glimmer DFlash drafter: device reports " +
+        std::to_string(report.device_free_before) + " free of " +
+        std::to_string(report.device_total) + " bytes before loading");
+    Check(hipStreamCreate(&stream), "create Muse-Glimmer DFlash stream");
+    try {
+      Load(files);
+      const std::size_t element = options.kv_fp32 ? 4 : 2;
+      keys.resize(c.blocks);
+      values.resize(c.blocks);
+      for (std::size_t l = 0; l < c.blocks; ++l) {
+        keys[l].Resize(capacity * KW() * element);
+        values[l].Resize(capacity * KW() * element);
+        Zero(keys[l]);
+        Zero(values[l]);
+      }
+      std::vector<float> cosines, sines;
+      gguf_plan::RopeTables(c.rope_base, c.head_dim, capacity, cosines, sines);
+      cos_table.Upload(std::as_bytes(std::span(cosines)));
+      sin_table.Upload(std::as_bytes(std::span(sines)));
+      Reserve();
+      Check(hipMemGetInfo(&report.device_free_after, &report.device_total),
+            "query Muse-Glimmer device memory");
+      Log("Muse-Glimmer DFlash drafter: device reports " +
+          std::to_string(report.device_free_after) +
+          " bytes free after weights, K/V and scratch");
+    } catch (...) {
+      Release();
+      throw;
+    }
+  }
+  ~Impl() { Release(); }
+
+  void Release() noexcept {
+    if (stream) {
+      (void)hipStreamSynchronize(stream);
+      (void)hipStreamDestroy(stream);
+      stream = nullptr;
+    }
+  }
+
+  // Every tensor allocated first, then uploaded as stored (K-quant blocks
+  // unchanged, F32 norms) through the SDK's WeightUpload from the drafter
+  // file's own mapping.
+  void Load(const DflashFiles& files) {
+    std::vector<std::pair<DeviceTensor*, const DflashTensor*>> all;
+    const auto add = [&](DeviceTensor& target, const DflashTensor& source) {
+      target.type = ToQuant(source.type);
+      target.in = static_cast<std::size_t>(source.in);
+      target.out = static_cast<std::size_t>(source.out);
+      if (target.type != QuantType::kF32 &&
+          RowBytes(target.type, target.in) * target.out != source.bytes)
+        throw std::invalid_argument(
+            "Muse-Glimmer DFlash drafter: tensor byte size mismatch");
+      target.buffer.Resize(source.bytes);
+      report.resident_weight_bytes += source.bytes;
+      all.emplace_back(&target, &source);
+    };
+    add(fc, files.fc());
+    add(enc_norm, files.enc_output_norm());
+    add(output_norm, files.output_norm());
+    blocks.resize(files.blocks().size());
+    for (std::size_t b = 0; b < blocks.size(); ++b) {
+      const auto& s = files.blocks()[b];
+      auto& d = blocks[b];
+      add(d.attn_norm, s.attn_norm);
+      add(d.attn_q, s.attn_q);
+      add(d.attn_k, s.attn_k);
+      add(d.attn_v, s.attn_v);
+      add(d.attn_output, s.attn_output);
+      add(d.attn_q_norm, s.attn_q_norm);
+      add(d.attn_k_norm, s.attn_k_norm);
+      add(d.ffn_norm, s.ffn_norm);
+      add(d.ffn_gate, s.ffn_gate);
+      add(d.ffn_up, s.ffn_up);
+      add(d.ffn_down, s.ffn_down);
+    }
+    if (fc.in != FW() || fc.out != H() || fc.type == QuantType::kF32)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: fc is not [features x hidden] blocks");
+    Log("Muse-Glimmer DFlash drafter: allocated " +
+        std::to_string(report.resident_weight_bytes) + " device bytes for " +
+        std::to_string(all.size()) + " tensors as stored; uploading");
+    const auto begin = std::chrono::steady_clock::now();
+    std::string error;
+    auto upload =
+        gufo::hip::WeightUpload::Create(files.mapped_regions(), &error);
+    if (!upload)
+      throw std::runtime_error("Muse-Glimmer DFlash weight upload: " + error);
+    try {
+      for (const auto& [target, source] : all)
+        if (!upload->CopyMapped(source->data, source->bytes,
+                                target->buffer.data(), &error))
+          throw std::runtime_error("Muse-Glimmer DFlash weight upload: " +
+                                   error);
+      if (!upload->Finish(&error))
+        throw std::runtime_error("Muse-Glimmer DFlash weight upload: " + error);
+    } catch (...) {
+      // Queued copies still write into this object's buffers.
+      std::string ignored;
+      (void)upload->Finish(&ignored);
+      throw;
+    }
+    report.load_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - begin)
+            .count();
+    Log("Muse-Glimmer DFlash drafter: uploaded " +
+        std::to_string(report.resident_weight_bytes) + " weight bytes in " +
+        std::to_string(report.load_seconds) + " s");
+  }
+
+  void Reserve() {
+    const auto f = sizeof(float);
+    const auto chunk = plan::kChunkRows;
+    const auto block = plan::kBlockRows;
+    features.Resize(chunk * FW() * f);
+    fused.Resize(chunk * H() * f);
+    normed.Resize(chunk * H() * f);
+    k.Resize(chunk * KW() * f);
+    v.Resize(chunk * KW() * f);
+    branch.Resize(block * H() * f);
+    q.Resize(block * QW() * f);
+    attention.Resize(block * QW() * f);
+    gate.Resize(block * c.ffn * f);
+    up.Resize(block * c.ffn * f);
+    // Padding rows of a group of sixteen are computed and ignored; clearing
+    // once keeps them finite.
+    for (auto* buffer : {&features, &fused, &normed, &k, &v, &branch, &q,
+                         &attention, &gate, &up})
+      Zero(*buffer);
+  }
+
+  void Project(const DeviceTensor& w, const float* in, float* out,
+               std::size_t rows) {
+    gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
+                           gguf_plan::PaddedRows(rows), false, stream);
+  }
+
+  // Per-head K norm and NEOX RoPE of `rows` keys at positions start.., then
+  // K and V into layer l's cache.
+  void StoreKv(std::size_t l, std::size_t rows, std::size_t start) {
+    const auto& b = blocks[l];
+    gguf_ops::HeadRmsNorm(F(k), b.attn_k_norm.f32(), rows, c.kv_heads,
+                          c.head_dim, KW(), c.rms_eps, stream);
+    draft_ops::RopeNeox(F(k), rows, c.kv_heads, c.head_dim, KW(), start,
+                        F(cos_table), F(sin_table), stream);
+    gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
+                      start, options.kv_fp32, stream);
+  }
+
+  // [2], [3]: fc, enc.output_norm, then per layer K = wk g (k norm, RoPE at
+  // the target position), V = wv g (no norm), into the cache.
+  void AppendContext(std::span<const float> rows_in, std::uint32_t first) {
+    if (first != length)
+      throw std::invalid_argument(
+          "DFlash AppendContext: first_position " + std::to_string(first) +
+          " is not the context length " + std::to_string(length));
+    if (rows_in.size() % FW() != 0)
+      throw std::invalid_argument("DFlash AppendContext: row size mismatch");
+    const std::size_t rows = rows_in.size() / FW();
+    if (length + rows > context)
+      throw std::length_error("DFlash AppendContext: context limit");
+    for (std::size_t at = 0; at < rows; at += plan::kChunkRows) {
+      const auto n = std::min(plan::kChunkRows, rows - at);
+      Check(hipMemcpyAsync(features.data(), rows_in.data() + at * FW(),
+                           n * FW() * sizeof(float), hipMemcpyHostToDevice,
+                           stream),
+            "upload Muse-Glimmer DFlash features");
+      Project(fc, F(features), F(fused), n);
+      gguf_ops::RmsNorm(F(fused), enc_norm.f32(), F(normed), n, H(), c.rms_eps,
+                        stream);
+      for (std::size_t l = 0; l < c.blocks; ++l) {
+        Project(blocks[l].attn_k, F(normed), F(k), n);
+        Project(blocks[l].attn_v, F(normed), F(v), n);
+        StoreKv(l, n, length + at);
+      }
+      // The host rows and the features buffer are reused: wait per chunk.
+      Check(hipStreamSynchronize(stream),
+            "wait for Muse-Glimmer DFlash context");
+    }
+    length += rows;
+  }
+
+  void Truncate(std::uint32_t n) {
+    if (n > length)
+      throw std::invalid_argument("DFlash Truncate beyond the context length");
+    length = n;
+  }
+
+  std::vector<float> BlockInput(std::span<const TokenId> ids, DraftHost& host) {
+    if (options.embedding == DraftEmbedding::kRaw)
+      if (auto* engine = dynamic_cast<GgufEngine*>(&host))
+        return engine->RawEmbedRows(ids);  // [4], dflash.cpp:947
+    return host.EmbedRows(ids);
+  }
+
+  // [4] to [7]: the block [anchor, mask * n] at positions position..position
+  // + n, five layers non-causal over the windowed context and the block,
+  // output_norm, the target's head.
+  std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
+                               std::uint32_t n, DraftHost& host) {
+    if (n == 0 || n + 1 > c.block_size)
+      throw std::invalid_argument(
+          "DFlash Propose: n must be in [1, block_size - 1]");
+    if (position != length)
+      throw std::invalid_argument(
+          "DFlash Propose: the context holds " + std::to_string(length) +
+          " positions, expected " + std::to_string(position));
+    const std::size_t rows = std::size_t{n} + 1;
+    std::vector<TokenId> ids(rows, static_cast<TokenId>(c.mask_token_id));
+    ids[0] = anchor;
+    const auto input = BlockInput(ids, host);
+    if (input.size() != rows * H())
+      throw std::runtime_error(
+          "DFlash Propose: EmbedRows returned the wrong size");
+    // The residual lives in `fused` and the normed rows in `normed`: the
+    // context pass is not running (one stream, one caller).
+    Check(hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
+                         hipMemcpyHostToDevice, stream),
+          "upload Muse-Glimmer DFlash block rows");
+    const std::size_t last_key = position + n;
+    for (std::size_t l = 0; l < c.blocks; ++l) {
+      const auto& b = blocks[l];
+      // [6] h = rms(x) * attn_norm; q, k, v; q/k head norms; NEOX RoPE.
+      gguf_ops::RmsNorm(F(fused), b.attn_norm.f32(), F(normed), rows, H(),
+                        c.rms_eps, stream);
+      Project(b.attn_q, F(normed), F(q), rows);
+      Project(b.attn_k, F(normed), F(k), rows);
+      Project(b.attn_v, F(normed), F(v), rows);
+      gguf_ops::HeadRmsNorm(F(q), b.attn_q_norm.f32(), rows, c.heads,
+                            c.head_dim, QW(), c.rms_eps, stream);
+      draft_ops::RopeNeox(F(q), rows, c.heads, c.head_dim, QW(), position,
+                          F(cos_table), F(sin_table), stream);
+      // The block's K/V go into the cache past the context (llama.cpp's
+      // build_attn writes them; they are dropped after the draft, [6]).
+      StoreKv(l, rows, position);
+      // [5] context keys in the window plus the whole block.
+      draft_ops::BlockAttention(F(q), keys[l].data(), values[l].data(),
+                                F(attention), rows, position, last_key, c.heads,
+                                c.kv_heads, c.head_dim, c.sliding_window, scale,
+                                options.kv_fp32, stream);
+      // x += wo . attention (no post norm, no gate).
+      Project(b.attn_output, F(attention), F(branch), rows);
+      gguf_ops::Add(F(fused), F(branch), rows * H(), stream);
+      // x += down(silu(gate h2) * up h2), h2 = rms(x) * ffn_norm.
+      gguf_ops::RmsNorm(F(fused), b.ffn_norm.f32(), F(normed), rows, H(),
+                        c.rms_eps, stream);
+      Project(b.ffn_gate, F(normed), F(gate), rows);
+      Project(b.ffn_up, F(normed), F(up), rows);
+      gguf_ops::SwiGlu(F(gate), F(up), rows * c.ffn, stream);
+      Project(b.ffn_down, F(gate), F(branch), rows);
+      gguf_ops::Add(F(fused), F(branch), rows * H(), stream);
+    }
+    // [7] output_norm over rows 1..n; the anchor row is not read.
+    gguf_ops::RmsNorm(F(fused, H()), output_norm.f32(), F(normed), n, H(),
+                      c.rms_eps, stream);
+    last_hidden.resize(std::size_t{n} * H());
+    Check(hipMemcpyAsync(last_hidden.data(), normed.data(),
+                         last_hidden.size() * sizeof(float),
+                         hipMemcpyDeviceToHost, stream),
+          "read Muse-Glimmer DFlash block rows");
+    Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer DFlash block");
+    auto proposals = host.HeadArgmax(last_hidden, n);
+    if (proposals.size() != n)
+      throw std::runtime_error(
+          "DFlash Propose: HeadArgmax returned the wrong size");
+    return proposals;
+  }
+};
+
+HipDrafter::HipDrafter(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+HipDrafter::~HipDrafter() = default;
+
+std::unique_ptr<HipDrafter> HipDrafter::Open(const DflashFiles& files,
+                                             const HipDrafterOptions& options) {
+  return std::unique_ptr<HipDrafter>(
+      new HipDrafter(std::make_unique<Impl>(files, options)));
+}
+
+void HipDrafter::AppendContext(std::span<const float> tap_rows,
+                               std::uint32_t first_position) {
+  impl_->AppendContext(tap_rows, first_position);
+}
+void HipDrafter::Truncate(std::uint32_t n) {
+  impl_->Truncate(n);
+}
+std::vector<TokenId> HipDrafter::Propose(TokenId anchor, std::uint32_t position,
+                                         std::uint32_t n, DraftHost& host) {
+  return impl_->Propose(anchor, position, n, host);
+}
+std::size_t HipDrafter::BlockSize() const {
+  return impl_->c.block_size;
+}
+std::size_t HipDrafter::ContextLength() const {
+  return impl_->length;
+}
+std::size_t HipDrafter::ContextLimit() const {
+  return impl_->context;
+}
+const std::vector<float>& HipDrafter::LastHidden() const {
+  return impl_->last_hidden;
+}
+const DflashConfig& HipDrafter::config() const {
+  return impl_->c;
+}
+const HipDrafterOptions& HipDrafter::options() const {
+  return impl_->options;
+}
+const HipDrafterReport& HipDrafter::report() const {
+  return impl_->report;
+}
+void HipDrafter::Synchronize() {
+  Check(hipStreamSynchronize(impl_->stream),
+        "wait for Muse-Glimmer DFlash stream");
+}
+
+std::unique_ptr<Drafter> CreateHipDrafter(const DflashFiles& files,
+                                          std::uint32_t context,
+                                          std::string* error) {
+  try {
+    HipDrafterOptions options;
+    options.context = context ? context : gguf_plan::kDefaultContext;
+    // The device memory claim goes to the server log before any allocation.
+    options.log = [](std::string_view line) {
+      std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),
+                   line.data());
+    };
+    return HipDrafter::Open(files, options);
+  } catch (const std::exception& failure) {
+    if (error)
+      *error = failure.what();
+  } catch (...) {
+    if (error)
+      *error = "Muse-Glimmer DFlash drafter: unknown failure";
+  }
+  return nullptr;
+}
+
+}  // namespace muse_glimmer

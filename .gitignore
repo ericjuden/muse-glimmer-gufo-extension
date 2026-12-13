@@ -2,3 +2,6 @@
 /build/
 __pycache__/
 *.pyc
+
+# regenerable (22 MB), see tools/reference/make_tiny_gguf.py
+tests/fixtures/tiny/tiny_q4_fp32.safetensors

@@ -70,3 +70,85 @@ Scoring a device dump:
 
 Exit 0: all requested gates ran and passed; 1: a gate failed; 2: no failure but
 some gate did not run.
+
+## The quantized reference: llama.cpp b11719 on the CPU, capture `q4v1`
+
+Release 0.3.0 serves `Muse-Glimmer-30B-UD-Q4_K_XL.gguf` (Q4_K and Q5_K matrices, F32 norms). The oracle for that
+file is llama.cpp tag **b11719**, commit `5aeac37a35b44fde4bdffaec9159f2fcb253b622`, CPU backend only, on the same
+GGUF. It is a reference for tests and never part of the manifest. llama.cpp quantizes activations to Q8_K before
+the K-quant dot on the CPU, so the device (FP32 activations) is compared with the margin-aware gates Q-T2, Q-T3 and
+Q-T5, not bit for bit.
+
+Build recipe (clone on one machine, build on the compute host, no nix build, no network at build time):
+
+    git clone --depth 1 --branch b11719 https://github.com/ggml-org/llama.cpp        # commit 5aeac37a3
+    rsync -a --exclude .git llama.cpp/ <host>:<work>/muse-q4-llama/src/
+    # on the host, inside the checked toolchain shell, under the build lock, MemoryMax=32G, 24 jobs:
+    nix develop <work>/sdk/checked-profile --command bash -c '
+      cmake -S <work>/muse-q4-llama/src -B <work>/muse-q4-llama/build -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_HIP=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=OFF \
+        -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_UI=OFF &&
+      cmake --build <work>/muse-q4-llama/build -j24 \
+        --target llama-cli llama-server llama-tokenize llama-mtmd-cli llama'
+
+Two details of this recipe: (1) without `-DLLAMA_USE_PREBUILT_UI=OFF` the b11719 tree tries to download Web UI
+assets from the network at build time and the build stops; the UI is not needed here. (2) The tree was copied
+without `.git`, so `--version` prints "build 0, commit unknown": the commit above comes from the tag, and the
+payload writes it into `capture.json`. The result has no GPU backend library (the capture tool refuses a build
+that does).
+
+The capture tool `tools/reference/llama_capture.cpp` (adapted from the medgemma extension's `llama_logits.cpp`,
+same author) is built against that tree by `tools/reference/build_llama_capture.sh <llama.cpp build dir>`. It
+reads int32 ids, evaluates each prompt in one batch with logits at every position (n_gpu_layers 0, default f16
+K/V cache, flash attention at the library default `auto`), and writes the tensors named as in `v1`:
+`ids.<p>`, `top1.<p>`, `margin.<p>` (top-1 minus top-2 logit at every position), `logits_last.<p>`,
+`taps.<p>` ([6, 6656], the last-position residual `l_out-<n>` after layers 1, 13, 25, 37, 49 and 51; layer 51 is
+the last block before the final norm), `greedy.<p>` (32 ids from its own greedy loop on the same context, no EOS
+stop, lowest index on ties) and `greedy_margin.<p>`. The graph of this architecture
+(`src/models/muse-glimmer.cpp`) names every layer output `l_out`, so the taps exist. The v1 tap set differs
+(`[0, 13, 25, 37, 50, 51]`, with 51 the post-norm output), so T5 is only ever computed against `q4v1`'s rows.
+
+`tools/reference/make_q4v1.py` writes the inputs (the ids stored in the v1 capture and the bridge-rendered prompt
+strings of its `capture.json`), runs the **Q-T1** check (`llama-tokenize -f <string> --no-escape --ids --no-bos`,
+special tokens parsed, on the 8 rendered strings against the v1 ids) and writes `capture.json` and the `DONE`
+marker. `DONE` is written only with all 8 prompts and Q-T1 passing. The kit payload is
+`tools/dev/payloads/muse-q4-ref.sh` (CPU lane, `need_GiB` 8: the GGUF is only mapped); the information runs
+(`tools/reference/llama_extras.py`: DFlash drafted run on `prompts_draft.json`, image run with the mmproj) follow
+the capture and never decide its exit code.
+
+Gate names against `q4v1`: `compare_reference.py --gates Q-T2,Q-T3,Q-T5` (aliases of T2, T3, T5, same
+thresholds), and `--drift-vs v1 --v1 <v1 capture>` adds the agreement of the reference and of the device dump
+with the BF16 capture (top-1 over all positions and over margin >= 1.0, greedy identical cases and first
+difference). The drift is information, not a gate.
+
+## GGUF reference (package q4/cpuref)
+
+A second, test-only oracle for the quantized file: `tools/reference/make_tiny_gguf.py`
+builds `tests/fixtures/tiny/tiny_q4.gguf` (random valid Q4_K / Q5_K blocks) and
+`tiny_q4_capture.safetensors` (ids, taps, logits, greedy ids of cases `short`
+and `window`, the sliding mask, SHA-256 of gguf-py's dequantization of every
+tensor, probes of Q6_K and Q8_0 blocks). The graph is written in FP32 torch from
+llama.cpp b11719's `muse-glimmer.cpp`, not from this repository's C++
+(`docs/MODEL-CONTRACTS.md`, "GGUF graph, as read from llama.cpp b11719").
+
+    python3 -I tools/reference/make_tiny_gguf.py --llama-cpp LLAMA_CPP_B11719 \
+        --out tests/fixtures/tiny [--fp32-out tiny_q4_fp32.safetensors]
+
+`LLAMA_CPP_B11719` is a clone of `https://github.com/ggml-org/llama.cpp` at tag
+`b11719` (only its `gguf-py/` is used). Environment on the compute host: the
+a Python 3.13 environment with torch 2.14.1 (CPU), numpy 2.5.3 and
+safetensors, no network. `muse_glimmer.gguf_reference_tiny` runs the C++
+`ReferenceEngine` from the GGUF (`LoadGgufReference`, CPU dequantization in
+the vendored `ggml_dequant.cpp`) and checks it against the capture (relative L2 <= 1e-5
+on every tap and the logits, greedy ids equal, incremental append equal to one
+full append to 1e-6, dequantization equal to gguf-py bit for bit) and runs eight
+negative controls (the four named in the plan: q-norm weight ignored, post-norm
+eps 1e-5, attention gate dropped, a Q5_K tensor read as Q4_K; plus RoPE on a
+full-attention layer, window + 1, softcap dropped, embedding norm dropped),
+each of which must break the comparison. `ReferenceEngine` also implements
+`DraftHost` (`gguf/draft_host.hpp`: `EmbedRows`, `HeadArgmax`).
+
+`tools/reference/check_tiny_llama.py` runs the real llama.cpp b11719 CPU build
+(package q4/ref's `llama_capture`) on the same tiny GGUF and compares last-position
+residuals, logits and greedy ids with the oracle: information, not a gate
+(`docs/artifacts/tiny-q4-llama-crosscheck.json`).

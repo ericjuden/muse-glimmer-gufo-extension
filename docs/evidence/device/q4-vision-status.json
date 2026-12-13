@@ -1,0 +1,10 @@
+{
+ "step": "muse-q4-vision",
+ "rc": 8,
+ "started": "2026-12-13T08:54:48Z",
+ "ended": "2026-12-13T08:58:18Z",
+ "peak_gtt": 23463899136,
+ "min_avail_kib": 104768564,
+ "contention": false,
+ "note": "payload finished"
+}

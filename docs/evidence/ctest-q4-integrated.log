@@ -1,0 +1,85 @@
+Test project <work>/muse-q4.build
+      Start 216: muse_glimmer.config
+ 1/30 Test #216: muse_glimmer.config ..................   Passed    0.09 sec
+      Start 217: muse_glimmer.weight_map
+ 2/30 Test #217: muse_glimmer.weight_map ..............   Passed    0.14 sec
+      Start 218: muse_glimmer.weight_map_real
+ 3/30 Test #218: muse_glimmer.weight_map_real .........   Passed    0.10 sec
+      Start 219: muse_glimmer.tokenizer
+ 4/30 Test #219: muse_glimmer.tokenizer ...............   Passed    1.33 sec
+      Start 220: muse_glimmer.chat_template
+ 5/30 Test #220: muse_glimmer.chat_template ...........   Passed    1.25 sec
+      Start 221: muse_glimmer.reference_tiny
+ 6/30 Test #221: muse_glimmer.reference_tiny ..........   Passed    0.21 sec
+      Start 222: muse_glimmer.gguf_reference_tiny
+ 7/30 Test #222: muse_glimmer.gguf_reference_tiny .....   Passed    4.28 sec
+      Start 223: muse_glimmer.engine_plan
+ 8/30 Test #223: muse_glimmer.engine_plan .............   Passed    0.23 sec
+      Start 224: muse_glimmer.engine_numerics
+ 9/30 Test #224: muse_glimmer.engine_numerics .........   Passed    0.13 sec
+      Start 227: muse_glimmer.session
+10/30 Test #227: muse_glimmer.session .................   Passed    0.09 sec
+      Start 228: muse_glimmer.image
+11/30 Test #228: muse_glimmer.image ...................   Passed    0.88 sec
+      Start 229: muse_glimmer.vision_reference_tiny
+12/30 Test #229: muse_glimmer.vision_reference_tiny ...   Passed    0.12 sec
+      Start 233: muse_glimmer.mmproj_map_synthetic
+13/30 Test #233: muse_glimmer.mmproj_map_synthetic ....   Passed    0.15 sec
+      Start 234: muse_glimmer.mmproj_map
+14/30 Test #234: muse_glimmer.mmproj_map ..............   Passed   32.62 sec
+      Start 236: muse_glimmer.lens_file
+15/30 Test #236: muse_glimmer.lens_file ...............   Passed    0.08 sec
+      Start 237: muse_glimmer.lens_file_real
+16/30 Test #237: muse_glimmer.lens_file_real ..........***Skipped   0.08 sec
+      Start 238: muse_glimmer.lens_contract
+17/30 Test #238: muse_glimmer.lens_contract ...........   Passed    0.08 sec
+      Start 239: muse_glimmer.lens_reference_tiny
+18/30 Test #239: muse_glimmer.lens_reference_tiny .....   Passed    0.14 sec
+      Start 242: muse_glimmer.gguf_files
+19/30 Test #242: muse_glimmer.gguf_files ..............   Passed    0.12 sec
+      Start 243: muse_glimmer.gguf_files_real
+20/30 Test #243: muse_glimmer.gguf_files_real .........   Passed    0.10 sec
+      Start 244: muse_glimmer.gguf_kquant_cpu
+21/30 Test #244: muse_glimmer.gguf_kquant_cpu .........   Passed    0.09 sec
+      Start 245: muse_glimmer.gguf_kquant_cpu_real
+22/30 Test #245: muse_glimmer.gguf_kquant_cpu_real ....   Passed    0.18 sec
+      Start 249: muse_glimmer.dflash_files
+23/30 Test #249: muse_glimmer.dflash_files ............   Passed    0.08 sec
+      Start 250: muse_glimmer.dflash_files_real
+24/30 Test #250: muse_glimmer.dflash_files_real .......   Passed    0.10 sec
+      Start 251: muse_glimmer.dflash_reference_tiny
+25/30 Test #251: muse_glimmer.dflash_reference_tiny ...   Passed    0.18 sec
+      Start 252: muse_glimmer.speculation
+26/30 Test #252: muse_glimmer.speculation .............   Passed    0.12 sec
+      Start 253: muse_glimmer.gguf_session
+27/30 Test #253: muse_glimmer.gguf_session ............   Passed    0.16 sec
+      Start 254: muse_glimmer.chat_template_gguf
+28/30 Test #254: muse_glimmer.chat_template_gguf ......   Passed    1.03 sec
+      Start 255: muse_glimmer.dflash_plan
+29/30 Test #255: muse_glimmer.dflash_plan .............   Passed    0.07 sec
+      Start 256: muse_glimmer.dflash_plan_real
+30/30 Test #256: muse_glimmer.dflash_plan_real ........   Passed    0.08 sec
+
+100% tests passed out of 30
+
+Label Time Summary:
+cpu             =  44.31 sec*proc (30 tests)
+draft           =   0.65 sec*proc (6 tests)
+engine-plan     =   0.23 sec*proc (1 test)
+gguf            =   1.67 sec*proc (6 tests)
+kernels         =   0.27 sec*proc (2 tests)
+lens            =   0.37 sec*proc (4 tests)
+metadata        =   0.33 sec*proc (3 tests)
+muse_glimmer    =  44.31 sec*proc (30 tests)
+numerics        =   0.13 sec*proc (1 test)
+real            =  33.26 sec*proc (7 tests)
+reference       =   4.81 sec*proc (4 tests)
+session         =   0.37 sec*proc (3 tests)
+tokenizer       =   3.61 sec*proc (3 tests)
+vision          =  33.77 sec*proc (4 tests)
+
+Total Test time (real) =  44.33 sec
+
+The following tests did not run:
+	237 - muse_glimmer.lens_file_real (Skipped)
+rc=0

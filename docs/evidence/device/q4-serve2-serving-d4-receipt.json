@@ -1,0 +1,433 @@
+{
+  "schema": "muse_glimmer.serving-check.v1",
+  "status": "passed",
+  "model": "muse-glimmer-30b-ud-q4-k-xl",
+  "context": 8192,
+  "base": "http://127.0.0.1:57269",
+  "draft_max": 4,
+  "max_tokens": 64,
+  "checks": {
+    "nonstream_status_200": {
+      "ok": true
+    },
+    "nonstream_has_text": {
+      "ok": true
+    },
+    "stream_ends_with_done": {
+      "ok": true
+    },
+    "stream_equals_nonstream_greedy": {
+      "ok": true
+    },
+    "stop_status_200": {
+      "ok": true
+    },
+    "stop_sequence_cut_the_text": {
+      "ok": true
+    },
+    "stop_finish_reason": {
+      "ok": true,
+      "detail": "stop"
+    },
+    "context_limit_is_a_client_error": {
+      "ok": true,
+      "detail": "status 400"
+    },
+    "context_limit_message": {
+      "ok": true,
+      "detail": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+    },
+    "serves_after_refusal": {
+      "ok": true
+    },
+    "prefill_long_status_200": {
+      "ok": true
+    },
+    "tool_prompt_status_200": {
+      "ok": true
+    },
+    "tool_prompt_has_text": {
+      "ok": true
+    },
+    "native_tools_refused_clearly": {
+      "ok": true,
+      "detail": "status 400: {\"error\":{\"message\":\"Muse-Glimmer does not support tool calling in this release\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+    },
+    "reasoning_effort_low_status_200": {
+      "ok": true
+    },
+    "reasoning_effort_high_status_200": {
+      "ok": true
+    },
+    "greedy_text_equals_receipt.json_nonstream": {
+      "ok": true,
+      "detail": "draft_max 0 against 4"
+    },
+    "greedy_text_equals_receipt.json_tool_prompt": {
+      "ok": true,
+      "detail": "draft_max 0 against 4"
+    }
+  },
+  "timings_s": {
+    "load_to_ready": 6.015,
+    "nonstream_request": 5.717,
+    "stream_request": 4.141,
+    "stream_first_event": 0.003,
+    "stop_request": 0.693,
+    "context_limit_request": 0.012,
+    "prefill_long_request": 33.223,
+    "tool_prompt_request": 6.195
+  },
+  "nonstream": {
+    "finish_reason": "length",
+    "usage": {
+      "prompt_tokens": 65,
+      "completion_tokens": 64,
+      "total_tokens": 129,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 72.36367729131774,
+      "completion_tokens_per_second": 13.289660209618908,
+      "draft_tokens": 80,
+      "draft_tokens_accepted": 42,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 21,
+        "prefill_tokens": 65,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 65,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 0.904081,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 898.240698,
+        "decode_ms": 4815.773991999999,
+        "ttft_ms": 1170.500874,
+        "mean_inter_token_ms": 72.13606947619049,
+        "max_inter_token_ms": 292.106855,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 898.240698,
+      "prompt_per_token_ms": 13.819087661538461,
+      "prompt_per_second": 72.36367729131774,
+      "predicted_n": 64,
+      "predicted_ms": 4815.773991999999,
+      "predicted_per_token_ms": 75.24646862499999,
+      "predicted_per_second": 13.289660209618908,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 21,
+      "draft_n": 80,
+      "draft_n_accepted": 42
+    },
+    "server_timing": "ttft;dur=1170.501, inter_token;dur=72.136, max_inter_token;dur=292.107",
+    "text": " to=self<|message|>Name three primary colours, one per line.\n\nName three primary colours, one per line.\n\nWe need to output three primary colours, one per line.\n\nPrimary colours depends on context: additive RGB: red, green, blue. Subtractive RYB: red, yellow, blue. Or CMYK? Primary colours",
+    "text_sha256": "3900e4411e2f3c6de800ced92d9b60112067aab2e919cc9ee923ad5df811d6f8",
+    "tokens_per_s_end_to_end": 11.195
+  },
+  "stream": {
+    "events": 67,
+    "finish_reason": "length",
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 83.566966,
+      "prompt_per_token_ms": 1.2856456307692308,
+      "prompt_per_second": 777.8193119994329,
+      "predicted_n": 64,
+      "predicted_ms": 4055.0828739999997,
+      "predicted_per_token_ms": 63.360669906249996,
+      "predicted_per_second": 15.782661412507547,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 21,
+      "draft_n": 80,
+      "draft_n_accepted": 42
+    }
+  },
+  "context_limit": {
+    "status": 400,
+    "message": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+  },
+  "prefill_long": {
+    "usage": {
+      "prompt_tokens": 1925,
+      "completion_tokens": 1,
+      "total_tokens": 1926,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 57.97469364603248,
+      "completion_tokens_per_second": 70.86058336116973,
+      "draft_tokens": 0,
+      "draft_tokens_accepted": 0,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 0,
+        "prefill_tokens": 1925,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 1925,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 3.404848,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 33204.142686,
+        "decode_ms": 14.112218,
+        "ttft_ms": 33221.668627,
+        "mean_inter_token_ms": 0,
+        "max_inter_token_ms": 0,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 1925,
+      "prompt_ms": 33204.142686,
+      "prompt_per_token_ms": 17.24890529142857,
+      "prompt_per_second": 57.97469364603248,
+      "predicted_n": 1,
+      "predicted_ms": 14.112218,
+      "predicted_per_token_ms": 14.112218,
+      "predicted_per_second": 70.86058336116973,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    },
+    "server_timing": "ttft;dur=33221.669, inter_token;dur=0.000, max_inter_token;dur=0.000"
+  },
+  "tool_prompt": {
+    "usage": {
+      "prompt_tokens": 121,
+      "completion_tokens": 72,
+      "total_tokens": 193,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 99.69565421518425,
+      "completion_tokens_per_second": 14.460266823325767,
+      "draft_tokens": 96,
+      "draft_tokens_accepted": 48,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 24,
+        "prefill_tokens": 121,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 121,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 0.589149,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 1213.693826,
+        "decode_ms": 4979.161234000001,
+        "ttft_ms": 1422.905828,
+        "mean_inter_token_ms": 67.19266808450703,
+        "max_inter_token_ms": 235.24802,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 121,
+      "prompt_ms": 1213.693826,
+      "prompt_per_token_ms": 10.030527487603305,
+      "prompt_per_second": 99.69565421518425,
+      "predicted_n": 72,
+      "predicted_ms": 4979.161234000001,
+      "predicted_per_token_ms": 69.15501713888891,
+      "predicted_per_second": 14.460266823325767,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 24,
+      "draft_n": 96,
+      "draft_n_accepted": 48
+    },
+    "finish_reason": "stop",
+    "text": " to=self<|message|>What is the weather in Lisbon, in celsius?\n\nWe need weather in Lisbon, in celsius. Use get_weather tool. city = Lisbon, unit = celsius.\n\nWe need to call tool.<|eom|><|start|>assistant to=get_weather<|message|><call name=\"get_weather\">{\"city\": \"Lisbon\", \"unit\": \"celsius\"}</call>",
+    "text_sha256": "652cfb12960c0f260abffb73e6e287313812fe37a2000e8e68bb4cdbdfd8d1a4"
+  },
+  "reasoning_effort": {
+    "low": {
+      "usage": {
+        "prompt_tokens": 65,
+        "completion_tokens": 64,
+        "total_tokens": 129,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "cached_tokens": 0,
+        "prompt_tokens_per_second": 115.13913221428678,
+        "completion_tokens_per_second": 14.740713446228352,
+        "draft_tokens": 83,
+        "draft_tokens_accepted": 42,
+        "gufo": {
+          "cache_hit": false,
+          "cache_miss_reason": "no_checkpoint",
+          "cache_common_prefix_tokens": 0,
+          "cache_checkpoint_tokens": 0,
+          "cache_restore_bytes": 0,
+          "cache_snapshot_bytes": 0,
+          "cache_disk_queued_bytes": 0,
+          "cache_shared_bytes": 0,
+          "cache_restore_ms": 0,
+          "cache_snapshot_ms": 0,
+          "cache_disk_enqueue_ms": 0,
+          "cache_disk_hit": false,
+          "draft_rounds": 21,
+          "prefill_tokens": 65,
+          "prefill_chunks": 1,
+          "active_decode_prefill_chunks": 0,
+          "max_prefill_chunk_tokens": 65,
+          "max_prefill_layer_groups": 1,
+          "prefill_yield_rounds": 0,
+          "queue_depth_at_submit": 1,
+          "client_queue_depth_at_submit": 1,
+          "resident_requests_at_admission": 1,
+          "requested_logical_concurrency": 1,
+          "physical_execution_width": 1,
+          "queue_ms": 0.45156,
+          "shared_prefix_wait_ms": 0,
+          "prefill_ms": 564.534392,
+          "decode_ms": 4341.716582,
+          "ttft_ms": 786.625695,
+          "mean_inter_token_ms": 65.40018684126984,
+          "max_inter_token_ms": 234.393944,
+          "execution_plan": "serial-c1"
+        }
+      },
+      "seconds": 4.908,
+      "text": " to=self<|message|>Name three primary colours, one per line.\n\nWe need output three primary colours, one per line. Probably red, blue, yellow. Primary colours in traditional art: red, blue, yellow. In light: red, green, blue.\n\nProbably art primary. Provide three lines.\n\nFollow instruction.<|eom|><|start|>"
+    },
+    "high": {
+      "usage": {
+        "prompt_tokens": 65,
+        "completion_tokens": 64,
+        "total_tokens": 129,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "cached_tokens": 0,
+        "prompt_tokens_per_second": 230.82819658326397,
+        "completion_tokens_per_second": 15.584579376826856,
+        "draft_tokens": 80,
+        "draft_tokens_accepted": 42,
+        "gufo": {
+          "cache_hit": false,
+          "cache_miss_reason": "no_checkpoint",
+          "cache_common_prefix_tokens": 0,
+          "cache_checkpoint_tokens": 0,
+          "cache_restore_bytes": 0,
+          "cache_snapshot_bytes": 0,
+          "cache_disk_queued_bytes": 0,
+          "cache_shared_bytes": 0,
+          "cache_restore_ms": 0,
+          "cache_snapshot_ms": 0,
+          "cache_disk_enqueue_ms": 0,
+          "cache_disk_hit": false,
+          "draft_rounds": 21,
+          "prefill_tokens": 65,
+          "prefill_chunks": 1,
+          "active_decode_prefill_chunks": 0,
+          "max_prefill_chunk_tokens": 65,
+          "max_prefill_layer_groups": 1,
+          "prefill_yield_rounds": 0,
+          "queue_depth_at_submit": 1,
+          "client_queue_depth_at_submit": 1,
+          "resident_requests_at_admission": 1,
+          "requested_logical_concurrency": 1,
+          "physical_execution_width": 1,
+          "queue_ms": 0.739091,
+          "shared_prefix_wait_ms": 0,
+          "prefill_ms": 281.594714,
+          "decode_ms": 4106.623506,
+          "ttft_ms": 473.650082,
+          "mean_inter_token_ms": 62.14902985714286,
+          "max_inter_token_ms": 200.84888,
+          "execution_plan": "serial-c1"
+        }
+      },
+      "seconds": 4.391,
+      "text": " to=self<|message|>Name three primary colours, one per line.\n\nName three primary colours, one per line.\n\nWe need to output three primary colours, one per line.\n\nPrimary colours depends on context: additive RGB: red, green, blue. Subtractive RYB: red, yellow, blue. Or CMYK? Primary colours"
+    },
+    "prompt_tokens_differ": false
+  }
+}

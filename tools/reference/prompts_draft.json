@@ -1,0 +1,92 @@
+{
+ "schema": "muse-glimmer-draft-prompts-v1",
+ "frozen": "2026-12-13, before any drafter output was seen",
+ "current_date": "2026-12-13",
+ "note": "Two prompts for the DFlash drafter measurements (acceptance, drafted speed). Messages and tools are OpenAI-style and are rendered by the chat template embedded in the GGUF (llama.cpp: POST /apply-template; the extension: its MiniJinja path). Greedy decoding, 256 new tokens, no stop on end-of-text before the limit unless the model ends its turn.",
+ "max_new_tokens": 256,
+ "draft_prompts": [
+  {
+   "name": "prose",
+   "kind": "essay",
+   "max_new_tokens": 256,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Write an essay of about five hundred words on how the invention of the printing press changed science, religion and everyday life in Europe. Use clear paragraphs and an engaging style."
+    }
+   ]
+  },
+  {
+   "name": "toolcall",
+   "kind": "tool-calling",
+   "max_new_tokens": 256,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a travel and logistics assistant. Use the provided tools whenever the user asks about current weather or about reserving a table. Call a tool instead of guessing."
+    },
+    {
+     "role": "user",
+     "content": "I am in Lisbon this weekend. Please check the current weather there in celsius, and also book a table for four people at Cervejaria Ramiro on 2026-12-19 at 20:00 under the name Garcia."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_current_weather",
+      "description": "Get the current weather conditions for a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "The city name, for example Lisbon."
+        },
+        "unit": {
+         "type": "string",
+         "enum": ["celsius", "fahrenheit"],
+         "description": "Temperature unit."
+        }
+       },
+       "required": ["city"]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "reserve_table",
+      "description": "Reserve a table at a restaurant.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "restaurant": {
+         "type": "string",
+         "description": "Name of the restaurant."
+        },
+        "date": {
+         "type": "string",
+         "description": "Date in YYYY-MM-DD format."
+        },
+        "time": {
+         "type": "string",
+         "description": "Time in 24-hour HH:MM format."
+        },
+        "party_size": {
+         "type": "integer",
+         "description": "Number of guests."
+        },
+        "name": {
+         "type": "string",
+         "description": "Name for the reservation."
+        }
+       },
+       "required": ["restaurant", "date", "time", "party_size", "name"]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

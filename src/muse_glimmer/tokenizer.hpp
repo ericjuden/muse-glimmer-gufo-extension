@@ -19,12 +19,27 @@ struct ChatRequest;
 
 namespace muse_glimmer {
 
+// What a GGUF container supplies in place of config.json,
+// generation_config.json and chat_template.jinja (release 0.3.0): the chat
+// template string (tokenizer.chat_template), the BOS id and the stop ids
+// (tokenizer.ggml.eos_token_id and eot_token_id).
+struct GgufTokenizerSource {
+  std::string chat_template;
+  std::int32_t bos_id = 0;
+  std::vector<std::int32_t> stop_ids;
+};
+
 // CPU-only Hugging Face tokenizers 0.23.1 plus MiniJinja. No Python, network
 // or GPU at runtime. Reads tokenizer.json, tokenizer_config.json, config.json,
 // generation_config.json and chat_template.jinja from the model directory.
 class Tokenizer {
 public:
   explicit Tokenizer(const std::filesystem::path& model_dir);
+  // tokenizer.json and tokenizer_config.json come from `dir`; the template,
+  // BOS and stop ids from `source`. Everything else is as for the directory
+  // form above.
+  Tokenizer(const std::filesystem::path& dir,
+            const GgufTokenizerSource& source);
   ~Tokenizer();
   Tokenizer(Tokenizer&&) noexcept;
   Tokenizer& operator=(Tokenizer&&) noexcept;

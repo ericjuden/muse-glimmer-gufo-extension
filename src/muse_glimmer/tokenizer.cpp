@@ -159,6 +159,27 @@ Tokenizer::Tokenizer(const std::filesystem::path& model_dir)
   impl_->handle = muse_glimmer_tokenizer_open(Bytes(path), path.size(), &error);
   Check(impl_->handle ? 0 : -1, error);
 }
+Tokenizer::Tokenizer(const std::filesystem::path& dir,
+                     const GgufTokenizerSource& source)
+    : impl_(std::make_unique<Impl>()) {
+  if (source.stop_ids.empty())
+    throw std::invalid_argument("MuseGlimmer tokenizer: no stop ids");
+  std::vector<std::uint32_t> stops;
+  for (const auto id : source.stop_ids) {
+    if (id < 0)
+      throw std::invalid_argument("MuseGlimmer tokenizer: negative stop id");
+    stops.push_back(static_cast<std::uint32_t>(id));
+  }
+  if (source.bos_id < 0)
+    throw std::invalid_argument("MuseGlimmer tokenizer: negative BOS id");
+  MuseGlimmerBytes error{};
+  const auto path = dir.string();
+  impl_->handle = muse_glimmer_tokenizer_open_gguf(
+      Bytes(path), path.size(), Bytes(source.chat_template),
+      source.chat_template.size(), static_cast<std::uint32_t>(source.bos_id),
+      stops.data(), stops.size(), &error);
+  Check(impl_->handle ? 0 : -1, error);
+}
 Tokenizer::~Tokenizer() = default;
 Tokenizer::Tokenizer(Tokenizer&&) noexcept = default;
 Tokenizer& Tokenizer::operator=(Tokenizer&&) noexcept = default;

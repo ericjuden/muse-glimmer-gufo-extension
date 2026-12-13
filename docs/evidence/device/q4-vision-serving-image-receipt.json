@@ -1,0 +1,503 @@
+{
+  "schema": "muse_glimmer.serving-check.v1",
+  "status": "passed",
+  "model": "muse-glimmer-30b-ud-q4-k-xl",
+  "context": 8192,
+  "base": "http://127.0.0.1:47359",
+  "draft_max": 4,
+  "max_tokens": 32,
+  "checks": {
+    "nonstream_status_200": {
+      "ok": true
+    },
+    "nonstream_has_text": {
+      "ok": true
+    },
+    "stream_ends_with_done": {
+      "ok": true
+    },
+    "stream_equals_nonstream_greedy": {
+      "ok": true
+    },
+    "stop_status_200": {
+      "ok": true
+    },
+    "stop_sequence_cut_the_text": {
+      "ok": true
+    },
+    "stop_finish_reason": {
+      "ok": true,
+      "detail": "stop"
+    },
+    "context_limit_is_a_client_error": {
+      "ok": true,
+      "detail": "status 400"
+    },
+    "context_limit_message": {
+      "ok": true,
+      "detail": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+    },
+    "serves_after_refusal": {
+      "ok": true
+    },
+    "prefill_long_status_200": {
+      "ok": true
+    },
+    "tool_prompt_status_200": {
+      "ok": true
+    },
+    "tool_prompt_has_text": {
+      "ok": true
+    },
+    "native_tools_refused_clearly": {
+      "ok": true,
+      "detail": "status 400: {\"error\":{\"message\":\"Muse-Glimmer does not support tool calling in this release\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+    },
+    "reasoning_effort_low_status_200": {
+      "ok": true
+    },
+    "reasoning_effort_high_status_200": {
+      "ok": true
+    },
+    "image_status_200": {
+      "ok": true
+    },
+    "image_has_text": {
+      "ok": true
+    }
+  },
+  "timings_s": {
+    "load_to_ready": 6.016,
+    "nonstream_request": 1.757,
+    "stream_request": 1.273,
+    "stream_first_event": 0.002,
+    "stop_request": 0.594,
+    "context_limit_request": 0.011,
+    "prefill_long_request": 30.535,
+    "tool_prompt_request": 5.389,
+    "image_request": 11.687
+  },
+  "nonstream": {
+    "finish_reason": "length",
+    "usage": {
+      "prompt_tokens": 65,
+      "completion_tokens": 32,
+      "total_tokens": 97,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 116.20737376763064,
+      "completion_tokens_per_second": 26.789248732421495,
+      "draft_tokens": 28,
+      "draft_tokens_accepted": 24,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 7,
+        "prefill_tokens": 65,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 65,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 1.092126,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 559.344884,
+        "decode_ms": 1194.509048,
+        "ttft_ms": 729.553308,
+        "mean_inter_token_ms": 33.07774748387097,
+        "max_inter_token_ms": 172.866277,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 559.344884,
+      "prompt_per_token_ms": 8.605305907692307,
+      "prompt_per_second": 116.20737376763064,
+      "predicted_n": 32,
+      "predicted_ms": 1194.509048,
+      "predicted_per_token_ms": 37.32840775,
+      "predicted_per_second": 26.78924873242149,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 7,
+      "draft_n": 28,
+      "draft_n_accepted": 24
+    },
+    "server_timing": "ttft;dur=729.553, inter_token;dur=33.078, max_inter_token;dur=172.866",
+    "text": " to=self<|message|>Name three primary colours, one per line.\n\nName three primary colours, one per line.\n\nWe need to output three primary colours, one per line",
+    "text_sha256": "cad31805cb9625b563897fb03bffd390f646be4bb110509b7aaf51995f2092c5",
+    "tokens_per_s_end_to_end": 18.216
+  },
+  "stream": {
+    "events": 35,
+    "finish_reason": "length",
+    "gufo_timings": {
+      "prompt_n": 65,
+      "prompt_ms": 79.102627,
+      "prompt_per_token_ms": 1.2169634923076922,
+      "prompt_per_second": 821.7173368970414,
+      "predicted_n": 32,
+      "predicted_ms": 1192.029619,
+      "predicted_per_token_ms": 37.25092559375,
+      "predicted_per_second": 26.84497053592089,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 7,
+      "draft_n": 28,
+      "draft_n_accepted": 24
+    }
+  },
+  "context_limit": {
+    "status": 400,
+    "message": "{\"error\":{\"message\":\"Muse-Glimmer prompt does not fit the configured context of 8192 tokens (raise --muse-ctx, at most 32768)\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}"
+  },
+  "prefill_long": {
+    "usage": {
+      "prompt_tokens": 1925,
+      "completion_tokens": 1,
+      "total_tokens": 1926,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 63.061662094267945,
+      "completion_tokens_per_second": 183.10283128245953,
+      "draft_tokens": 0,
+      "draft_tokens_accepted": 0,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 0,
+        "prefill_tokens": 1925,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 1925,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 2.230369,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 30525.678139,
+        "decode_ms": 5.461412,
+        "ttft_ms": 30533.379168,
+        "mean_inter_token_ms": 0,
+        "max_inter_token_ms": 0,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 1925,
+      "prompt_ms": 30525.678139,
+      "prompt_per_token_ms": 15.857495137142857,
+      "prompt_per_second": 63.061662094267945,
+      "predicted_n": 1,
+      "predicted_ms": 5.461412,
+      "predicted_per_token_ms": 5.461412,
+      "predicted_per_second": 183.10283128245956,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 0,
+      "draft_n": 0,
+      "draft_n_accepted": 0
+    },
+    "server_timing": "ttft;dur=30533.379, inter_token;dur=0.000, max_inter_token;dur=0.000"
+  },
+  "tool_prompt": {
+    "usage": {
+      "prompt_tokens": 121,
+      "completion_tokens": 72,
+      "total_tokens": 193,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 122.42454572561235,
+      "completion_tokens_per_second": 16.370671682115393,
+      "draft_tokens": 96,
+      "draft_tokens_accepted": 48,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 24,
+        "prefill_tokens": 121,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 121,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 0.625928,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 988.363888,
+        "decode_ms": 4398.109094,
+        "ttft_ms": 1170.509457,
+        "mean_inter_token_ms": 59.38908449295774,
+        "max_inter_token_ms": 190.87735,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 121,
+      "prompt_ms": 988.363888,
+      "prompt_per_token_ms": 8.168296595041323,
+      "prompt_per_second": 122.42454572561235,
+      "predicted_n": 72,
+      "predicted_ms": 4398.109094,
+      "predicted_per_token_ms": 61.08484852777778,
+      "predicted_per_second": 16.370671682115393,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 24,
+      "draft_n": 96,
+      "draft_n_accepted": 48
+    },
+    "finish_reason": "stop",
+    "text": " to=self<|message|>What is the weather in Lisbon, in celsius?\n\nWe need weather in Lisbon, in celsius. Use get_weather tool. city = Lisbon, unit = celsius.\n\nWe need to call tool.<|eom|><|start|>assistant to=get_weather<|message|><call name=\"get_weather\">{\"city\": \"Lisbon\", \"unit\": \"celsius\"}</call>",
+    "text_sha256": "652cfb12960c0f260abffb73e6e287313812fe37a2000e8e68bb4cdbdfd8d1a4"
+  },
+  "reasoning_effort": {
+    "low": {
+      "usage": {
+        "prompt_tokens": 65,
+        "completion_tokens": 32,
+        "total_tokens": 97,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "cached_tokens": 0,
+        "prompt_tokens_per_second": 130.94802493994985,
+        "completion_tokens_per_second": 18.693007990533058,
+        "draft_tokens": 35,
+        "draft_tokens_accepted": 21,
+        "gufo": {
+          "cache_hit": false,
+          "cache_miss_reason": "no_checkpoint",
+          "cache_common_prefix_tokens": 0,
+          "cache_checkpoint_tokens": 0,
+          "cache_restore_bytes": 0,
+          "cache_snapshot_bytes": 0,
+          "cache_disk_queued_bytes": 0,
+          "cache_shared_bytes": 0,
+          "cache_restore_ms": 0,
+          "cache_snapshot_ms": 0,
+          "cache_disk_enqueue_ms": 0,
+          "cache_disk_hit": false,
+          "draft_rounds": 9,
+          "prefill_tokens": 65,
+          "prefill_chunks": 1,
+          "active_decode_prefill_chunks": 0,
+          "max_prefill_chunk_tokens": 65,
+          "max_prefill_layer_groups": 1,
+          "prefill_yield_rounds": 0,
+          "queue_depth_at_submit": 1,
+          "client_queue_depth_at_submit": 1,
+          "resident_requests_at_admission": 1,
+          "requested_logical_concurrency": 1,
+          "physical_execution_width": 1,
+          "queue_ms": 0.731828,
+          "shared_prefix_wait_ms": 0,
+          "prefill_ms": 496.380148,
+          "decode_ms": 1711.870022,
+          "ttft_ms": 691.181136,
+          "mean_inter_token_ms": 48.96182980645162,
+          "max_inter_token_ms": 180.607645,
+          "execution_plan": "serial-c1"
+        }
+      },
+      "seconds": 2.211,
+      "text": " to=self<|message|>Name three primary colours, one per line.\n\nWe need output three primary colours, one per line. Probably red, blue, yellow. Primary colours"
+    },
+    "high": {
+      "usage": {
+        "prompt_tokens": 65,
+        "completion_tokens": 32,
+        "total_tokens": 97,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "cached_tokens": 0,
+        "prompt_tokens_per_second": 231.78154613524666,
+        "completion_tokens_per_second": 25.027703223356614,
+        "draft_tokens": 28,
+        "draft_tokens_accepted": 24,
+        "gufo": {
+          "cache_hit": false,
+          "cache_miss_reason": "no_checkpoint",
+          "cache_common_prefix_tokens": 0,
+          "cache_checkpoint_tokens": 0,
+          "cache_restore_bytes": 0,
+          "cache_snapshot_bytes": 0,
+          "cache_disk_queued_bytes": 0,
+          "cache_shared_bytes": 0,
+          "cache_restore_ms": 0,
+          "cache_snapshot_ms": 0,
+          "cache_disk_enqueue_ms": 0,
+          "cache_disk_hit": false,
+          "draft_rounds": 7,
+          "prefill_tokens": 65,
+          "prefill_chunks": 1,
+          "active_decode_prefill_chunks": 0,
+          "max_prefill_chunk_tokens": 65,
+          "max_prefill_layer_groups": 1,
+          "prefill_yield_rounds": 0,
+          "queue_depth_at_submit": 1,
+          "client_queue_depth_at_submit": 1,
+          "resident_requests_at_admission": 1,
+          "requested_logical_concurrency": 1,
+          "physical_execution_width": 1,
+          "queue_ms": 0.69581,
+          "shared_prefix_wait_ms": 0,
+          "prefill_ms": 280.436476,
+          "decode_ms": 1278.583165,
+          "ttft_ms": 471.192006,
+          "mean_inter_token_ms": 35.114149419354845,
+          "max_inter_token_ms": 184.211951,
+          "execution_plan": "serial-c1"
+        }
+      },
+      "seconds": 1.561,
+      "text": " to=self<|message|>Name three primary colours, one per line.\n\nName three primary colours, one per line.\n\nWe need to output three primary colours, one per line"
+    },
+    "prompt_tokens_differ": false
+  },
+  "image": {
+    "text_first": true,
+    "usage": {
+      "prompt_tokens": 321,
+      "completion_tokens": 32,
+      "total_tokens": 353,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cached_tokens": 0,
+      "prompt_tokens_per_second": 132.32547289258335,
+      "completion_tokens_per_second": 13.383420371417905,
+      "draft_tokens": 44,
+      "draft_tokens_accepted": 18,
+      "gufo": {
+        "cache_hit": false,
+        "cache_miss_reason": "no_checkpoint",
+        "cache_common_prefix_tokens": 0,
+        "cache_checkpoint_tokens": 0,
+        "cache_restore_bytes": 0,
+        "cache_snapshot_bytes": 0,
+        "cache_disk_queued_bytes": 0,
+        "cache_shared_bytes": 0,
+        "cache_restore_ms": 0,
+        "cache_snapshot_ms": 0,
+        "cache_disk_enqueue_ms": 0,
+        "cache_disk_hit": false,
+        "draft_rounds": 12,
+        "prefill_tokens": 321,
+        "prefill_chunks": 1,
+        "active_decode_prefill_chunks": 0,
+        "max_prefill_chunk_tokens": 321,
+        "max_prefill_layer_groups": 1,
+        "prefill_yield_rounds": 0,
+        "queue_depth_at_submit": 1,
+        "client_queue_depth_at_submit": 1,
+        "resident_requests_at_admission": 1,
+        "requested_logical_concurrency": 1,
+        "physical_execution_width": 1,
+        "queue_ms": 6868.809487,
+        "shared_prefix_wait_ms": 0,
+        "prefill_ms": 2425.836787,
+        "decode_ms": 2391.0180739999996,
+        "ttft_ms": 9491.117307,
+        "mean_inter_token_ms": 70.79290758064515,
+        "max_inter_token_ms": 193.450084,
+        "execution_plan": "serial-c1"
+      }
+    },
+    "gufo_timings": {
+      "prompt_n": 321,
+      "prompt_ms": 2425.836787,
+      "prompt_per_token_ms": 7.557123947040499,
+      "prompt_per_second": 132.32547289258335,
+      "predicted_n": 32,
+      "predicted_ms": 2391.0180739999996,
+      "predicted_per_token_ms": 74.71931481249999,
+      "predicted_per_second": 13.383420371417905,
+      "cache_n": 0,
+      "cache_restore_ms": 0,
+      "cache_snapshot_ms": 0,
+      "cache_disk_enqueue_ms": 0,
+      "draft_rounds": 12,
+      "draft_n": 44,
+      "draft_n_accepted": 18
+    },
+    "text": " to=self<|message|>Describe this image in one sentence.\n\nThe image shows a colorful checkerboard gradient with a white circle obscuring part and a black diagonal line crossing it"
+  }
+}

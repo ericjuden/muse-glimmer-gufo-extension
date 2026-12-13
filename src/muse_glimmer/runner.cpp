@@ -19,11 +19,16 @@
 #include "config.hpp"
 #include "engine_factory.hpp"
 #include "generation.hpp"
+#include "gguf/components.hpp"
+#include "gguf/draft_options.hpp"
+#include "gguf/runner_seams.hpp"
+#include "gguf/spec_decoder.hpp"
 #include "image_hook.hpp"
 #include "model_files.hpp"
 #include "runner_options.hpp"
 #include "session.hpp"
 #include "tokenizer.hpp"
+#include "vision/gguf_hook.hpp"
 
 namespace muse_glimmer {
 namespace e = gufo::ext;
@@ -69,18 +74,41 @@ struct ImageContext final : e::TextPromptContext {
 
 // The one execution slot. The engine holds the KV state; the host cache sees
 // an empty slot at every request and Session reuses by content.
+// Speculative decoding of the GGUF provider: the drafter and the block size.
+// Empty for the BF16 provider, whose decoding is unchanged.
+struct Speculation {
+  std::shared_ptr<gguf::DraftSource> drafter;
+  std::size_t draft_max = 0;
+  std::size_t valid_vocab = 0;
+  bool Enabled() const { return drafter && draft_max > 0; }
+};
+
 class MuseSlot final : public c::Slot {
 public:
   MuseSlot(std::shared_ptr<Engine> engine, std::vector<std::int32_t> stop_ids,
-           std::atomic<int>& live)
+           std::atomic<int>& live, const Speculation& speculation)
       : engine_(std::move(engine)),
         session(*engine_, std::move(stop_ids)),
-        live_(live) {}
-  ~MuseSlot() override { --live_; }
+        live_(live) {
+    if (speculation.Enabled()) {
+      drafter = speculation.drafter;
+      session.SetObserver(drafter.get());
+      spec = std::make_unique<gguf::SpecDecoder>(
+          session, drafter.get(),
+          gguf::StepConfig{speculation.draft_max, speculation.valid_vocab,
+                           true});
+    }
+  }
+  ~MuseSlot() override {
+    session.SetObserver(nullptr);
+    --live_;
+  }
   bool IsValid() const noexcept override { return true; }
 
   std::shared_ptr<Engine> engine_;
+  std::shared_ptr<gguf::DraftSource> drafter;
   Session session;
+  std::unique_ptr<gguf::SpecDecoder> spec;
   std::size_t prompt_tokens = 0;
   std::shared_ptr<const ImageContext> image;
 
@@ -96,10 +124,12 @@ constexpr std::size_t kMetadataBytes = 16;
 class MuseAdapter final : public c::Adapter {
 public:
   MuseAdapter(std::shared_ptr<Engine> engine,
-              std::vector<std::int32_t> stop_ids, c::Identity identity)
+              std::vector<std::int32_t> stop_ids, c::Identity identity,
+              Speculation speculation)
       : engine_(std::move(engine)),
         stop_ids_(std::move(stop_ids)),
         identity_(std::move(identity)),
+        speculation_(std::move(speculation)),
         components_{
             {{1}, 1, c::ComponentKind::kPrivateState, 0, 0, kMetadataBytes}} {}
 
@@ -128,7 +158,7 @@ public:
       throw std::logic_error(
           "Muse-Glimmer serves one session (use --sessions 1)");
     }
-    return std::make_unique<MuseSlot>(engine_, stop_ids_, live_);
+    return std::make_unique<MuseSlot>(engine_, stop_ids_, live_, speculation_);
   }
   // The host always sees an empty slot: reuse is the session's own business.
   std::vector<c::ComponentPosition> Positions(const c::Slot&) const override {
@@ -170,24 +200,31 @@ private:
   std::shared_ptr<Engine> engine_;
   std::vector<std::int32_t> stop_ids_;
   c::Identity identity_;
+  Speculation speculation_;
   std::vector<c::ComponentDescriptor> components_;
   std::atomic<int> live_{0};
 };
 
 struct RunnerState final : e::TextRunnerState {
-  explicit RunnerState(MuseSlot& value) : slot(value) {}
+  RunnerState(MuseSlot& value, std::size_t drafter_bytes)
+      : slot(value), drafter_state_bytes(drafter_bytes) {}
   void Invalidate() noexcept override {
-    // Nothing to discard: the next prefill reuses what still matches.
+    // Nothing to discard: the next prefill reuses what still matches. A
+    // pending speculative token belongs to the request that is over.
+    if (slot.spec)
+      slot.spec->Reset();
   }
   void SetCancellationCheck(const CancellationCheck& check) override {
     cancelled = check;
   }
   e::TextRunnerMeasuredResources MeasuredResources() const noexcept override {
-    return {.per_request_state_bytes =
-                slot.engine_->ContextLimit() * kStateBytesPerToken,
-            .temporary_scratch_bytes = std::nullopt};
+    return {
+        .per_request_state_bytes = slot.engine_->ContextLimit() *
+                                   (kStateBytesPerToken + drafter_state_bytes),
+        .temporary_scratch_bytes = std::nullopt};
   }
   MuseSlot& slot;
+  std::size_t drafter_state_bytes = 0;
   CancellationCheck cancelled;
   std::shared_ptr<const ImageContext> image;
 };
@@ -214,53 +251,66 @@ std::uint64_t Digest(const std::vector<PromptRow>& rows) {
   return hash;
 }
 
+// What differs between the two providers' runners; everything else (session,
+// cache adapter, scheduling) is shared and unchanged.
+struct RunnerSetup {
+  std::string model_id;
+  std::string state_abi;
+  std::size_t vocabulary = 0;  // engine vocabulary rows
+  std::vector<std::int32_t> stop_ids;
+  s::TextSamplingDefaults sampling;
+  std::size_t weight_bytes = 0;  // resident weights (and drafter) claimed
+  std::size_t identity_bytes = 0;
+  std::string identity_extra;
+  std::size_t drafter_state_bytes_per_token = 0;
+  std::shared_ptr<const ImageHook> image_hook;
+  std::string image_error;
+  Speculation speculation;
+};
+
 class Runner final : public e::HipTextModelRunner {
 public:
-  Runner(const e::TextRunnerOptions& options, std::unique_ptr<ModelFiles> files,
-         std::shared_ptr<Engine> engine, std::size_t context)
+  Runner(std::unique_ptr<ModelFiles> files,
+         std::unique_ptr<Tokenizer> tokenizer, std::shared_ptr<Engine> engine,
+         std::size_t context, RunnerSetup setup)
       : files_(std::move(files)),
         engine_(std::move(engine)),
-        tokenizer_(options.model_path),
+        tokenizer_(std::move(tokenizer)),
         context_(context),
-        vocabulary_(files_->config().text.vocab) {
-    if (tokenizer_.VocabularySize() > vocabulary_)
+        vocabulary_(setup.vocabulary),
+        setup_(std::move(setup)),
+        spec_enabled_(setup_.speculation.Enabled()) {
+    if (tokenizer_->VocabularySize() > vocabulary_)
       throw std::invalid_argument(
           "Muse-Glimmer tokenizer exceeds checkpoint vocabulary");
-    for (const auto id : files_->generation().eos)
-      stop_ids_.push_back(static_cast<std::int32_t>(id));
-    image_hook_ = CreateImageHook(*files_, *engine_, &image_error_);
-    const auto material =
-        std::string(kStateAbi) + "\nctx=" + std::to_string(context_) +
-        "\nbytes=" + std::to_string(files_->total_tensor_bytes()) + "\n";
+    stop_ids_ = setup_.stop_ids;
+    image_hook_ = setup_.image_hook;
+    image_error_ = setup_.image_error;
+    const auto material = setup_.state_abi +
+                          "\nctx=" + std::to_string(context_) +
+                          "\nbytes=" + std::to_string(setup_.identity_bytes) +
+                          setup_.identity_extra + "\n";
     identity_.assign(material.begin(), material.end());
   }
 
   e::TextRunnerDescriptor Descriptor() const override {
-    return {.model_id = "muse-glimmer-30b",
-            .state_abi = kStateAbi,
+    return {.model_id = setup_.model_id,
+            .state_abi = setup_.state_abi,
             .max_context = static_cast<std::uint32_t>(context_),
             .capabilities = {.supports_vision = image_hook_ != nullptr,
                              .incremental_prefill = false,
                              .final_token_advance_required = true,
                              .incremental_text_is_exact = true,
+                             .multi_token_decode = spec_enabled_,
                              .prefix_reuse = false,
                              .prefill_alignment = context_},
-            .sampling_defaults = SamplingDefaultsFor(files_->generation()),
+            .sampling_defaults = setup_.sampling,
             .scheduling = {context_, 1, 1}};
   }
   e::TextRunnerResourceClaim ResourceClaim() const override {
-    std::size_t weights = 0;
-    for (const auto role :
-         {Role::kEmbedTokens, Role::kFinalNorm, Role::kLmHead})
-      weights += files_->Find(role).bytes;
-    for (std::size_t layer = 0; layer < kLayerCount; ++layer)
-      for (const auto role :
-           {Role::kInputNorm, Role::kQProj, Role::kKProj, Role::kVProj,
-            Role::kAttnGate, Role::kOProj, Role::kPostAttnNorm,
-            Role::kPreFfNorm, Role::kGateProj, Role::kUpProj, Role::kDownProj,
-            Role::kPostFfNorm})
-        weights += files_->Find(role, static_cast<int>(layer)).bytes;
-    const auto state = context_ * kStateBytesPerToken;
+    const auto weights = setup_.weight_bytes;
+    const auto state =
+        context_ * (kStateBytesPerToken + setup_.drafter_state_bytes_per_token);
     // Nothing is ever captured (prefix_reuse is false, every transfer is
     // refused), so the RAM prompt cache holds nothing. With a zero claim,
     // Gufo 0.41.0 refuses the load whenever its RAM cache is on: `gufo serve
@@ -285,18 +335,18 @@ public:
   std::shared_ptr<const s::ConstraintVocabulary> BuildConstraintVocabulary()
       const override {
     return std::make_shared<s::ConstraintVocabulary>(
-        tokenizer_.VocabularySize(), [&](std::uint32_t id) {
+        tokenizer_->VocabularySize(), [&](std::uint32_t id) {
           return s::ConstraintVocabulary::Piece{
-              tokenizer_.Pieces().at(id),
+              tokenizer_->Pieces().at(id),
               std::find(stop_ids_.begin(), stop_ids_.end(),
                         static_cast<std::int32_t>(id)) != stop_ids_.end()};
         });
   }
   std::uint32_t VocabularySize() const override {
-    return tokenizer_.VocabularySize();
+    return tokenizer_->VocabularySize();
   }
   std::vector<Token> Tokenize(std::string_view text) const override {
-    return CheckedTokens(tokenizer_.Encode(text, false), vocabulary_);
+    return CheckedTokens(tokenizer_->Encode(text, false), vocabulary_);
   }
 
   // Text prompts. Requests the model path does not serve are refused with a
@@ -309,7 +359,8 @@ public:
         throw std::invalid_argument(
             "Muse-Glimmer image prompts are prepared through PreparePrompt");
     return Fit(CheckedTokens(
-        tokenizer_.Encode(tokenizer_.RenderChat(request), false), vocabulary_));
+        tokenizer_->Encode(tokenizer_->RenderChat(request), false),
+        vocabulary_));
   }
   std::optional<e::TextPreparedPrompt> PreparePrompt(
       const e::ChatRequest& request) const override {
@@ -326,7 +377,7 @@ public:
           image_error_.empty() ? "Muse-Glimmer image input is not available"
                                : image_error_);
     const auto rendered =
-        tokenizer_.Encode(tokenizer_.RenderChat(request), false);
+        tokenizer_->Encode(tokenizer_->RenderChat(request), false);
     auto prompt = image_hook_->Prepare(request, rendered);
     auto tokens = Fit(CheckedTokens(prompt.ids, vocabulary_));
     auto context = std::make_shared<ImageContext>();
@@ -345,7 +396,7 @@ public:
   }
   std::optional<std::string> RenderPrompt(
       const e::ChatRequest& request) const override {
-    return tokenizer_.RenderChat(request);
+    return tokenizer_->RenderChat(request);
   }
   void SetPromptContext(
       e::TextRunnerState& state,
@@ -360,7 +411,7 @@ public:
     State(state).image = std::move(image);
   }
   std::string Decode(std::span<const Token> tokens) const override {
-    return tokenizer_.Decode(
+    return tokenizer_->Decode(
         std::vector<std::int32_t>(tokens.begin(), tokens.end()), false);
   }
 
@@ -379,7 +430,8 @@ public:
   }
   std::unique_ptr<e::TextRunnerState> BindComponentState(
       c::Adapter&, c::Slot& slot) const override {
-    return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot));
+    return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot),
+                                         setup_.drafter_state_bytes_per_token);
   }
   // The host calls this after every restore and after every cold start, with
   // the position it restored. Nothing is ever restored here (every transfer is
@@ -392,7 +444,8 @@ public:
       throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
   }
   bool HasDecodeFrontier(const e::TextRunnerState& value) const override {
-    return State(value).slot.session.HasFrontier();
+    const auto& slot = State(value).slot;
+    return slot.session.HasFrontier() || (slot.spec && slot.spec->HasPending());
   }
   bool CanContinue(const e::TextRunnerState&, std::size_t) const override {
     return false;
@@ -423,6 +476,8 @@ public:
     const auto cancelled = [&state] {
       return state.cancelled && state.cancelled();
     };
+    if (state.slot.spec)
+      state.slot.spec->Reset();  // a new prompt: no pending token survives
     state.slot.session.Prefill(request, cancelled);
     state.slot.prompt_tokens = prompt.size();
     return {prompt.size(), true};
@@ -431,16 +486,19 @@ public:
                                     s::SamplerState& sampler) const override {
     auto& state = State(value);
     std::lock_guard lock(execution_mutex_);
+    if (state.slot.spec && state.slot.spec->HasPending())
+      state.slot.spec->Consume(
+          [&state] { return state.cancelled && state.cancelled(); });
     const auto logits = state.slot.session.Logits();
     const auto pick = SelectToken(
-        logits, tokenizer_.VocabularySize(), sampler,
+        logits, tokenizer_->VocabularySize(), sampler,
         [&](std::int32_t id) { return state.slot.session.IsStop(id); },
         value.stop_at_eos());
-    return {
-        .stop = pick.stop,
-        .token = static_cast<Token>(pick.token),
-        .piece = pick.stop ? std::string{} : tokenizer_.Pieces().at(pick.token),
-        .logprobs = pick.logprobs};
+    return {.stop = pick.stop,
+            .token = static_cast<Token>(pick.token),
+            .piece =
+                pick.stop ? std::string{} : tokenizer_->Pieces().at(pick.token),
+            .logprobs = pick.logprobs};
   }
   void Advance(e::TextRunnerState& value, Token token) const override {
     auto& state = State(value);
@@ -451,6 +509,33 @@ public:
     state.slot.session.Advance(static_cast<std::int32_t>(token), [&state] {
       return state.cancelled && state.cancelled();
     });
+  }
+
+  // Speculative decoding (GGUF provider with a drafter): the host calls this
+  // instead of SelectNext/Advance because the descriptor says
+  // multi_token_decode.
+  e::TextDecodeStep DecodeStep(e::TextRunnerState& value,
+                               std::size_t max_tokens,
+                               s::SamplerState& sampler) const override {
+    auto& state = State(value);
+    if (!state.slot.spec)
+      return e::HipTextModelRunner::DecodeStep(value, max_tokens, sampler);
+    std::lock_guard lock(execution_mutex_);
+    auto out = state.slot.spec->Step(max_tokens, sampler, [&state] {
+      return state.cancelled && state.cancelled();
+    });
+    e::TextDecodeStep step;
+    step.stop = out.stop;
+    step.terminal_logprobs = std::move(out.terminal_logprobs);
+    step.draft_rounds = out.draft_rounds;
+    step.draft_tokens = out.draft_tokens;
+    step.draft_accepted_tokens = out.draft_accepted_tokens;
+    for (auto& pick : out.selections)
+      step.selections.push_back({.stop = false,
+                                 .token = static_cast<Token>(pick.token),
+                                 .piece = tokenizer_->Pieces().at(pick.token),
+                                 .logprobs = std::move(pick.logprobs)});
+    return step;
   }
 
 private:
@@ -485,21 +570,43 @@ private:
     };
     hooks.info = hooks.warn;
     return gufo::hip::CreateHipComponentCacheResources(
-        std::make_unique<MuseAdapter>(engine_, stop_ids_, identity_), ledger,
-        std::move(hooks));
+        std::make_unique<MuseAdapter>(engine_, stop_ids_, identity_,
+                                      setup_.speculation),
+        ledger, std::move(hooks));
   }
 
-  std::unique_ptr<ModelFiles> files_;
+  std::unique_ptr<ModelFiles> files_;  // null for the GGUF provider
   std::shared_ptr<Engine> engine_;
-  Tokenizer tokenizer_;
+  std::unique_ptr<Tokenizer> tokenizer_;
   std::size_t context_;
   std::size_t vocabulary_;
+  RunnerSetup setup_;
+  bool spec_enabled_;
   std::vector<std::int32_t> stop_ids_;
   std::shared_ptr<const ImageHook> image_hook_;
   std::string image_error_;
   c::Identity identity_;
   mutable std::mutex execution_mutex_;
 };
+}  // namespace
+
+namespace {
+
+// Resident weight bytes of the BF16 checkpoint as the released runner counted
+// them (unchanged).
+std::size_t Bf16WeightBytes(const ModelFiles& files) {
+  std::size_t weights = 0;
+  for (const auto role : {Role::kEmbedTokens, Role::kFinalNorm, Role::kLmHead})
+    weights += files.Find(role).bytes;
+  for (std::size_t layer = 0; layer < kLayerCount; ++layer)
+    for (const auto role :
+         {Role::kInputNorm, Role::kQProj, Role::kKProj, Role::kVProj,
+          Role::kAttnGate, Role::kOProj, Role::kPostAttnNorm, Role::kPreFfNorm,
+          Role::kGateProj, Role::kUpProj, Role::kDownProj, Role::kPostFfNorm})
+      weights += files.Find(role, static_cast<int>(layer)).bytes;
+  return weights;
+}
+
 }  // namespace
 
 std::shared_ptr<e::TextModelRunner> CreateRunner(
@@ -530,8 +637,133 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
       throw std::runtime_error(engine_error.empty()
                                    ? "Muse-Glimmer engine could not be created"
                                    : engine_error);
-    return std::make_shared<Runner>(options, std::move(files),
-                                    std::move(engine), context);
+    RunnerSetup setup;
+    setup.model_id = "muse-glimmer-30b";
+    setup.state_abi = kStateAbi;
+    setup.vocabulary = files->config().text.vocab;
+    for (const auto id : files->generation().eos)
+      setup.stop_ids.push_back(static_cast<std::int32_t>(id));
+    setup.sampling = SamplingDefaultsFor(files->generation());
+    setup.weight_bytes = Bf16WeightBytes(*files);
+    setup.identity_bytes = files->total_tensor_bytes();
+    auto tokenizer = std::make_unique<Tokenizer>(options.model_path);
+    std::string image_error;
+    setup.image_hook = CreateImageHook(*files, *engine, &image_error);
+    setup.image_error = std::move(image_error);
+    return std::make_shared<Runner>(std::move(files), std::move(tokenizer),
+                                    std::move(engine), context,
+                                    std::move(setup));
+  } catch (const std::exception& failure) {
+    if (error)
+      *error = failure.what();
+    return nullptr;
+  }
+}
+
+// The quantized model (provider muse_glimmer_gguf, release 0.3.0).
+std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
+    const e::TextRunnerOptions& options, std::string* error) {
+  try {
+    if (options.enable_yarn)
+      throw std::invalid_argument("Muse-Glimmer does not implement YaRN");
+    if (options.session_count != 1)
+      throw std::invalid_argument(
+          "Muse-Glimmer serves one session (use --sessions 1)");
+    const auto text = [&](const char* name) -> std::optional<std::string> {
+      if (const auto* value =
+              e::FindOption<std::string>(options.provider_options, name))
+        return *value;
+      return std::nullopt;
+    };
+    std::optional<std::int64_t> muse_ctx, draft_max;
+    if (const auto* value =
+            e::FindOption<std::int64_t>(options.provider_options, "--muse-ctx"))
+      muse_ctx = *value;
+    if (const auto* value = e::FindOption<std::int64_t>(
+            options.provider_options, "--muse-draft-max"))
+      draft_max = *value;
+    const auto context = ResolveContext(muse_ctx, options.max_context);
+
+    gguf::ComponentRequest request;
+    request.model_path = options.model_path;
+    request.dflash = text("--muse-dflash");
+    request.mmproj = text("--muse-mmproj");
+    request.tokenizer = text("--muse-tokenizer");
+    // The host's own --dflash-model (backend dflash2) names the drafter too.
+    if (!request.dflash &&
+        options.speculative.backend == e::TextSpeculativeBackend::kDFlash &&
+        !options.speculative.draft_model_path.empty())
+      request.dflash = options.speculative.draft_model_path;
+    auto components = gguf::Discover(request);
+    if (context > components.model.context_length &&
+        components.model.context_length != 0)
+      throw std::invalid_argument(
+          "Muse-Glimmer context exceeds the model's context length");
+    const auto draft = gguf::ResolveDraft(options.speculative, draft_max,
+                                          request.dflash.has_value(),
+                                          components.dflash.has_value());
+    if (draft.max_tokens == 0)
+      components.dflash.reset();
+
+    auto tokenizer = std::make_unique<Tokenizer>(
+        components.tokenizer_dir,
+        GgufTokenizerSource{components.model.chat_template,
+                            components.model.bos_id,
+                            components.model.stop_ids});
+    if (tokenizer->VocabularySize() > components.model.vocabulary)
+      throw std::invalid_argument(
+          "Muse-Glimmer tokenizer exceeds the GGUF vocabulary");
+
+    std::string seam_error;
+    std::shared_ptr<Engine> engine(
+        gguf::MakeEngine(components, context, &seam_error));
+    if (!engine)
+      throw std::runtime_error(seam_error.empty()
+                                   ? "Muse-Glimmer engine could not be created"
+                                   : seam_error);
+    RunnerSetup setup;
+    setup.model_id = gguf::kModelId;
+    setup.state_abi = "muse-glimmer-gguf-f16kv-v1";
+    setup.vocabulary = components.model.vocabulary;
+    setup.stop_ids = components.model.stop_ids;
+    // The sampling defaults are those of the model's generation_config.json
+    // (temperature 1.0, top_p 0.95, top_k 64), which the GGUF does not carry.
+    setup.sampling = SamplingDefaultsFor(GenerationConfig{});
+    // Image input: the released BF16 tower fed from mmproj-kquant.gguf (null,
+    // with the reason in image_error, without the file or in a text-only
+    // build).
+    if (components.mmproj) {
+      std::string image_error;
+      setup.image_hook = CreateGgufImageHook(*components.mmproj, &image_error);
+      setup.image_error = std::move(image_error);
+    } else {
+      setup.image_error =
+          "Muse-Glimmer image input needs the vision projector "
+          "(mmproj-kquant.gguf, option --muse-mmproj) beside the model";
+    }
+    setup.weight_bytes =
+        static_cast<std::size_t>(components.model.tensor_bytes);
+    setup.identity_bytes =
+        static_cast<std::size_t>(components.model.tensor_bytes);
+    if (components.dflash) {
+      std::uint64_t drafter_state = 0;
+      std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(
+          components, *engine, context, &drafter_state, &seam_error));
+      if (!drafter)
+        throw std::runtime_error(
+            seam_error.empty() ? "Muse-Glimmer drafter could not be created"
+                               : seam_error);
+      setup.speculation.drafter = std::move(drafter);
+      setup.speculation.draft_max = draft.max_tokens;
+      setup.speculation.valid_vocab = tokenizer->VocabularySize();
+      setup.weight_bytes += static_cast<std::size_t>(components.dflash_bytes);
+      setup.drafter_state_bytes_per_token =
+          static_cast<std::size_t>(drafter_state);
+      setup.identity_extra = "\ndraft=" + std::to_string(draft.max_tokens);
+    }
+    return std::make_shared<Runner>(nullptr, std::move(tokenizer),
+                                    std::move(engine), context,
+                                    std::move(setup));
   } catch (const std::exception& failure) {
     if (error)
       *error = failure.what();

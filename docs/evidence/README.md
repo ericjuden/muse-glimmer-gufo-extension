@@ -13,8 +13,10 @@ Logs from the integration run on the compute host (CPU side), and under
 | `lint-main.log`, `format-main.log` | `tools/dev/check.sh lint`; `clang-format --dry-run --Werror` over every C++ file |
 | `build-lens.log`, `ctest-lens.log`, `sdk-install-lens.log`, `diagnose-lens.json`, `lint-lens.log`, `format-lens.log` | the same steps on the lens tree before the device round (release 0.2.0) |
 | `ctest-lens-fix1.log`, `sdk-install-lens-fix1.log` | the lens tree after fix round 1: CPU tests 15 of 15, SDK-route install of 0.2.0 |
+| `build-q4-engine.log`, `build-q4-engine-full.log`, `ctest-q4-engine.log`, `sdk-install-q4-engine.log`, `lint-q4-engine.log`, `format-q4-engine.log` | package Q2 (branch `q4/engine`, the GGUF K-quant engine): the full in-tree build of every manifest target and the incremental rebuild after formatting; ctest's own log of `cpu-tests.sh` with the Q4 GGUF directory given (19 of 19 passed); SDK-route install; lint; clang-format over every C++ file outside `third_party/`; `ctest-q4-engine-real-{q4,q5,q6}.log`: the two real-file tests, verbose, on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files |
+| `build-q4-integrated.log`, `ctest-q4-integrated.log`, `sdk-install-q4-integrated.log`, `diagnose-q4-integrated.json`, `lint-q4-integrated.log`, `format-q4-integrated.log` | the integrated 0.3.0 tree (branch `q4-int`): in-tree build of every manifest target (36), `cpu-tests.sh` with the Q4 GGUF directory, the model directory and the tokenizer directory given (30 tests, 29 passed, `lens_file_real` skipped), SDK-route install (three providers available), lint, clang-format 21 |
 
-Reproduce with `docs/RECIPES.md`, section 1.
+Reproduce with `docs/RECIPES.md`, section 1 (and section 8 for the quantized model).
 
 ## Device round (`device/`)
 
@@ -33,9 +35,21 @@ docs/STATUS.md, "Device round", with its kit output directory.
 | `device/lens-tiny.log` | `muse_glimmer.gpu.lens_tiny` (kit `out/muse-lens-tiny-20261213T022953Z`) |
 | `device/lens-parity-run1.log`, `device/lens-serve-run1.log`, `device/lens-u2-job-run1.log` | L1 run 1 (failed, 0.912) and the served path before the fix (kit `out/muse-lens-u2-20261213T034234Z`) |
 | `device/lens-parity.log`, `device/lens-serve.log`, `device/lens-u2-job.log` | L1 run 2 (passed, 0.973) and the served path after the fix (kit `out/muse-lens-u2-20261213T040239Z`) |
+| `device/q4-tiny-run1.log`, `device/q4-tiny.log`, `device/q4-dflash-tiny.log` | release 0.3.0: `gpu.q4_tiny` (K1, G-inv, truncate, DraftHost) on the sixteen-row and on the GEMV decode route; `gpu.dflash_tiny` (kits `out/muse-q4-tiny-20261213T074659Z`, `out/muse-q4-tiny-20261213T075332Z`) |
+| `device/q4-k2-kernels.log`, `device/q4-parity1*.log` | K2; the first parity run (Q-T4) and `compare_reference.py` (Q-T2, Q-T3, Q-T5, drift); the load smoke (kit `out/muse-q4-parity-20261213T074717Z`) |
+| `device/q4-parity2*` | parity on the GEMV decode route, dump bit-identical to the first (`same-as-run1.txt`), the `q8k` diagnostic (kit `out/muse-q4-parity-20261213T075342Z`, overlap) |
+| `device/q4-parity3*` | parity with the grouped prefill launch, dump bit-identical, the `fa16` and `both` diagnostics (kit `out/muse-q4-parity-20261213T080140Z`, overlap) |
+| `device/q4-speed1-*` | probe decode on both routes and prefill (kit `out/muse-q4-speed-20261213T075729Z`, overlap) |
+| `device/q4-speed2-*` | the clean speed rerun with the drafter table (kit `out/muse-q4-speed-20261213T084832Z`) |
+| `device/q4-dflash-*` | `gpu.dflash`: D1, D2 and the drafter table (kit `out/muse-q4-dflash-20261213T081056Z`, overlap) |
+| `device/q4-serve1-*` | `gufo serve llm` from an SDK-route install: serving checks with the drafter off, at 4 and at 15, and `gufo prompt` (pass); the bench stopped at the port reuse (kit `out/muse-q4-serve-20261213T081959Z`) |
+| `device/q4-serve2-*` | the same after the fix, with the served drafter table (kit `out/muse-q4-serve-20261213T084026Z`) |
+| `device/q4-vision-*` | `gpu.q4_vision` stage A, the served image request and its comparison with llama.cpp's answer (`vq-text.json`) (kit `out/muse-q4-vision-20261213T085448Z`) |
 
 JSON records with a schema id are under `docs/artifacts/`: `reference-v1.json`
 (the capture), `parity-report.json`, `bisect-taps.json`, `t5-fp32.json` (T5-fp32
 and V2-fp32), `fp32-taps-meta.json`, `fp32-image-meta.json`,
-`serving-receipt.json`.
+`serving-receipt.json`; for release 0.3.0 `reference-q4v1.json`,
+`q4-taps-three-way.json` (the restated Q-T5), `draft_llama-q4.json` and
+`image_llama-q4.json`.
 

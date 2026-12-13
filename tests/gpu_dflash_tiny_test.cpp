@@ -1,0 +1,399 @@
+// muse_glimmer.gpu.dflash_tiny (own work, MIT): the device DFlash drafter
+// (src/muse_glimmer/draft/hip/) on the tiny drafter fixture of package Q4
+// (tests/fixtures/tiny_dflash/) against the test-only FP32 CPU reference
+// drafter (draft/dflash_reference.cpp) and its torch capture, then gate D1 on
+// the tiny pair (Q3's tiny K-quant target, tests/fixtures/tiny/tiny_q4.gguf,
+// with the tiny drafter) through the speculation loop. Written and compiled
+// in the code round; it runs only on a gfx1151 device (labels gpu,
+// RESOURCE_LOCK muse_glimmer_gpu).
+//
+// Part 1 (always): for FP32 and binary16 device K/V, scenarios A to E of the
+// reference test: proposals equal the CPU reference; hidden rows (output_norm
+// of block rows 1..n) within relative L2 1e-4 of the reference and of the
+// capture with FP32 K/V (binary16: reported, gated at 1e-2); Propose leaves
+// the state unchanged (bitwise); a chunked context (7 + 1 + 12 rows) gives the
+// bits of one 20-row append; Truncate then re-append gives the bits of a fresh
+// context; misuse is refused.
+// Part 2 (D1 tiny pair, when Q3's fixture is present): the GGUF engine with
+// the device drafter (binary16 K/V, production settings) through Speculator at
+// draft maxima 1, 2 and 3 (block size 4) gives the greedy ids of the undrafted
+// loop on three prompts; with FP32 device K/V the device drafter and the CPU
+// reference drafter on the same engine give the same ids and the same
+// counters (rounds, drafted, accepted), i.e. the same proposals in every round.
+// Exit 0: both parts pass; 1: a failure; 77: part 1 passed and Q3's tiny
+// target is absent (part 2 not run; printed).
+//
+//   gpu_dflash_tiny_test <tiny_dflash fixture dir> <tiny target fixture dir>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <gufo/ext/sampling.hpp>
+#include <iostream>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "muse_glimmer/draft/dflash_files.hpp"
+#include "muse_glimmer/draft/dflash_reference.hpp"
+#include "muse_glimmer/draft/hip/hip_drafter.hpp"
+#include "muse_glimmer/draft/speculation.hpp"
+#include "muse_glimmer/gguf/gguf_files.hpp"
+#include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "tests/support/capture_io.hpp"
+#include "tests/support/tiny_dflash_host.hpp"
+
+namespace {
+namespace fs = std::filesystem;
+namespace s = gufo::sampling;
+using namespace muse_glimmer;
+using namespace muse_glimmer::testing;
+
+constexpr double kGateFp32 = 1e-4;
+constexpr double kGateF16 = 1e-2;
+int failures = 0;
+
+void Expect(bool ok, const std::string& what) {
+  if (!ok) {
+    ++failures;
+    std::cout << "FAIL: " << what << "\n";
+  }
+}
+
+double RelL2(std::span<const float> got, std::span<const float> want) {
+  if (got.size() != want.size() || want.empty())
+    return INFINITY;
+  double num = 0.0, den = 0.0;
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    const double d = static_cast<double>(got[i]) - static_cast<double>(want[i]);
+    num += d * d;
+    den += static_cast<double>(want[i]) * static_cast<double>(want[i]);
+  }
+  return std::sqrt(num / std::max(den, 1e-300));
+}
+
+bool SameBits(std::span<const float> a, std::span<const float> b) {
+  return a.size() == b.size() &&
+         std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+
+bool Throws(const std::function<void()>& call) {
+  try {
+    call();
+  } catch (const std::exception&) {
+    return true;
+  }
+  return false;
+}
+
+DflashConfig TinyConfig() {
+  DflashConfig c;
+  c.blocks = 2;
+  c.hidden = 256;
+  c.ffn = 512;
+  c.heads = 2;
+  c.kv_heads = 1;
+  c.head_dim = 128;
+  c.block_size = 4;
+  c.sliding_window = 8;
+  c.mask_token_id = 7;
+  c.target_layers = {2, 6};
+  c.tensor_count = 25;
+  return c;
+}
+
+struct Scenario {
+  const char* name;
+  std::uint32_t context;
+  TokenId anchor;
+  std::uint32_t n;
+};
+constexpr Scenario kA{"A", 20, 11, 3}, kB{"B", 20, 300, 1}, kC{"C", 5, 9, 3},
+    kD{"D", 13, 300, 2}, kE{"E", 9, 1, 3};
+
+struct Outcome {
+  std::vector<TokenId> ids;
+  std::vector<float> hidden;
+};
+
+template<typename D>
+Outcome Run(D& drafter, DraftHost& host, const Scenario& sc) {
+  Outcome out;
+  out.ids = drafter.Propose(sc.anchor, sc.context, sc.n, host);
+  out.hidden = drafter.LastHidden();
+  return out;
+}
+
+void Compare(const Outcome& device, const Outcome& reference,
+             const Safetensors& capture, const Scenario& sc, bool fp32,
+             const std::string& label) {
+  const double gate = fp32 ? kGateFp32 : kGateF16;
+  const double vs_ref = RelL2(device.hidden, reference.hidden);
+  const double vs_capture =
+      RelL2(device.hidden, capture.Floats(std::string("hidden.") + sc.name));
+  const auto want = capture.Ints(std::string("proposals.") + sc.name);
+  const bool ids_ref = device.ids == reference.ids;
+  const bool ids_capture =
+      std::vector<TokenId>(want.begin(), want.end()) == device.ids;
+  std::printf(
+      "  %-8s %-34s hidden rel L2 vs reference %.3e, vs capture %.3e, "
+      "proposals %s\n",
+      fp32 ? "FP32" : "binary16", label.c_str(), vs_ref, vs_capture,
+      ids_ref && ids_capture ? "equal" : "DIFFERENT");
+  Expect(vs_ref <= gate && vs_capture <= gate,
+         label + (fp32 ? " FP32" : " binary16") + ": hidden above " +
+             std::to_string(gate));
+  Expect(ids_ref && ids_capture, label + ": proposals differ");
+}
+
+HipDrafterOptions Options(bool fp32, std::size_t context) {
+  HipDrafterOptions o;
+  o.context = context;
+  o.kv_fp32 = fp32;
+  return o;
+}
+
+// Part 1: device drafter against the CPU reference on the tiny host.
+void PartOne(const DflashFiles& files, const Safetensors& capture) {
+  TinyDraftHost host;
+  const std::size_t layers = files.config().target_layers.size();
+  DflashReference ref(files, 64);
+  ref.AppendContext(TinyFeatures(0, 20, layers), 0);
+  const auto ref_a = Run(ref, host, kA);
+  const auto ref_b = Run(ref, host, kB);
+  DflashReference ref_short(files, 64);
+  ref_short.AppendContext(TinyFeatures(0, 5, layers), 0);
+  const auto ref_c = Run(ref_short, host, kC);
+  DflashReference ref_edge(files, 64);
+  ref_edge.AppendContext(TinyFeatures(0, 9, layers), 0);
+  const auto ref_e = Run(ref_edge, host, kE);
+  ref.Truncate(13);
+  const auto ref_d = Run(ref, host, kD);
+
+  for (const bool fp32 : {true, false}) {
+    auto dev = HipDrafter::Open(files, Options(fp32, 64));
+    dev->AppendContext(TinyFeatures(0, 20, layers), 0);
+    Expect(dev->ContextLength() == 20, "context length after 20 rows");
+    const auto a = Run(*dev, host, kA);
+    Compare(a, ref_a, capture, kA, fp32, "A: 20 context rows, n 3");
+    Compare(Run(*dev, host, kB), ref_b, capture, kB, fp32,
+            "B: same context, n 1");
+    const auto again = Run(*dev, host, kA);
+    Expect(SameBits(again.hidden, a.hidden) && again.ids == a.ids,
+           "Propose changed the state");
+
+    auto chunked = HipDrafter::Open(files, Options(fp32, 64));
+    chunked->AppendContext(TinyFeatures(0, 7, layers), 0);
+    chunked->AppendContext(TinyFeatures(7, 1, layers), 7);
+    chunked->AppendContext(TinyFeatures(8, 12, layers), 8);
+    const auto c = Run(*chunked, host, kA);
+    Expect(SameBits(c.hidden, a.hidden) && c.ids == a.ids,
+           "chunked context differs from one append (bits)");
+
+    dev->Truncate(13);
+    Expect(dev->ContextLength() == 13, "length after Truncate(13)");
+    Compare(Run(*dev, host, kD), ref_d, capture, kD, fp32,
+            "D: truncated to 13, n 2");
+    dev->AppendContext(TinyFeatures(13, 7, layers), 13);
+    const auto re = Run(*dev, host, kA);
+    Expect(SameBits(re.hidden, a.hidden) && re.ids == a.ids,
+           "truncate then re-append differs from fresh (bits)");
+
+    auto short_ctx = HipDrafter::Open(files, Options(fp32, 64));
+    short_ctx->AppendContext(TinyFeatures(0, 5, layers), 0);
+    Compare(Run(*short_ctx, host, kC), ref_c, capture, kC, fp32,
+            "C: 5 rows, window not engaged");
+    auto edge = HipDrafter::Open(files, Options(fp32, 64));
+    edge->AppendContext(TinyFeatures(0, 9, layers), 0);
+    Compare(Run(*edge, host, kE), ref_e, capture, kE, fp32,
+            "E: 9 rows, window edge");
+    std::printf("  %-8s state, chunking and truncation checked bitwise\n",
+                fp32 ? "FP32" : "binary16");
+  }
+
+  auto r = HipDrafter::Open(files, Options(false, 24));
+  r->AppendContext(TinyFeatures(0, 4, layers), 0);
+  Expect(Throws([&] { r->AppendContext(TinyFeatures(0, 1, layers), 0); }),
+         "wrong first_position accepted");
+  Expect(Throws([&] { r->AppendContext(std::vector<float>(100), 4); }),
+         "wrong row size accepted");
+  Expect(Throws([&] { r->AppendContext(TinyFeatures(4, 21, layers), 4); }),
+         "context limit not enforced");
+  Expect(Throws([&] { r->Truncate(5); }), "Truncate past the length accepted");
+  Expect(Throws([&] { (void)r->Propose(1, 3, 2, host); }),
+         "Propose at a position other than the length accepted");
+  Expect(Throws([&] { (void)r->Propose(1, 4, 0, host); }), "n = 0 accepted");
+  Expect(Throws([&] { (void)r->Propose(1, 4, 4, host); }),
+         "n above block size - 1 accepted");
+  Expect(Throws([&] { (void)r->Propose(5000, 4, 2, host); }),
+         "anchor outside the vocabulary accepted");
+  Expect(r->BlockSize() == 4, "block size");
+  const auto& claim = r->report().claim;
+  std::printf(
+      "  memory claim (context 24, binary16): %llu bytes, %llu per "
+      "position\n",
+      static_cast<unsigned long long>(claim.Total()),
+      static_cast<unsigned long long>(claim.per_position));
+}
+
+// The engine's raw embedding rows and head for both drafters, so the CPU
+// reference reads what the device drafter reads (DraftEmbedding::kRaw).
+class RawHost final : public DraftHost {
+public:
+  explicit RawHost(GgufEngine& engine) : engine_(engine) {}
+  std::vector<float> EmbedRows(std::span<const TokenId> ids) override {
+    return engine_.RawEmbedRows(ids);
+  }
+  std::vector<TokenId> HeadArgmax(std::span<const float> rows,
+                                  std::size_t n) override {
+    return engine_.HeadArgmax(rows, n);
+  }
+
+private:
+  GgufEngine& engine_;
+};
+
+struct LoopResult {
+  std::vector<std::int32_t> ids;
+  SpeculationCounters counters;
+};
+
+LoopResult Loop(GgufEngine& engine, Drafter* drafter, DraftHost* host,
+                const std::vector<std::uint32_t>& taps,
+                const std::vector<std::int32_t>& prompt, std::size_t draft_max,
+                std::size_t tokens) {
+  SpeculationOptions options;
+  options.draft_max = draft_max;
+  Speculator spec(engine, drafter, host, taps, {}, options);
+  Prompt p;
+  p.ids = prompt;
+  spec.Prefill(p, {});
+  s::SamplingConfig greedy;
+  s::SamplerState sampler(greedy);
+  GenerationOptions generation;
+  generation.max_tokens = tokens;
+  generation.stop_at_eos = false;
+  const auto result = spec.Generate(sampler, generation, {}, {});
+  return {result.tokens, spec.counters()};
+}
+
+// Part 2: D1 on the tiny pair. Returns false when the target is absent.
+bool PartTwo(const DflashFiles& draft_files, const fs::path& tiny_dir) {
+  const auto gguf = tiny_dir / "tiny_q4.gguf";
+  if (!fs::exists(gguf)) {
+    std::cout << "SKIPPED: D1 on the tiny pair: " << gguf.filename().string()
+              << " (package Q3) is absent\n";
+    return false;
+  }
+  GgufOpenOptions open;
+  open.require_official = false;
+  const auto files = OpenGgufFiles(gguf, open);
+  constexpr std::size_t kContext = 128;
+  GgufEngineOptions engine_options;
+  engine_options.context = kContext;
+  auto engine = GgufEngine::Open(files, engine_options);
+  Expect(engine->config().hidden == draft_files.config().hidden,
+         "tiny target and tiny drafter widths differ");
+  RawHost raw(*engine);
+  auto device = HipDrafter::Open(draft_files, Options(false, kContext));
+  auto device32 = HipDrafter::Open(draft_files, Options(true, kContext));
+  DflashReference reference(draft_files, kContext);
+  const auto taps = draft_files.config().TapLayers();
+  const std::size_t vocab = engine->config().vocab;
+
+  std::vector<std::vector<std::int32_t>> prompts;
+  prompts.push_back({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+  {
+    std::vector<std::int32_t> ids;
+    for (std::size_t i = 0; i < 24; ++i)
+      ids.push_back(static_cast<std::int32_t>(
+          SplitMix64(0xD1 + i) % (vocab > 16 ? vocab - 16 : vocab)));
+    prompts.push_back(ids);
+  }
+  prompts.push_back({300, 301, 302});
+  constexpr std::size_t kTokens = 40;
+  std::uint64_t rounds = 0, drafted = 0, accepted = 0;
+  for (std::size_t p = 0; p < prompts.size(); ++p) {
+    const auto plain =
+        Loop(*engine, nullptr, nullptr, taps, prompts[p], 0, kTokens);
+    for (const std::size_t max :
+         {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+      const auto drafted_run = Loop(*engine, device.get(), engine.get(), taps,
+                                    prompts[p], max, kTokens);
+      Expect(drafted_run.ids == plain.ids,
+             "D1 tiny: prompt " + std::to_string(p) + " draft max " +
+                 std::to_string(max) + ": drafted ids differ from undrafted");
+      rounds += drafted_run.counters.rounds;
+      drafted += drafted_run.counters.drafted;
+      accepted += drafted_run.counters.accepted;
+      const auto dev32 =
+          Loop(*engine, device32.get(), &raw, taps, prompts[p], max, kTokens);
+      const auto cpu =
+          Loop(*engine, &reference, &raw, taps, prompts[p], max, kTokens);
+      Expect(dev32.ids == plain.ids && cpu.ids == plain.ids,
+             "D1 tiny (FP32 drafter / CPU reference): ids differ");
+      Expect(dev32.counters.rounds == cpu.counters.rounds &&
+                 dev32.counters.drafted == cpu.counters.drafted &&
+                 dev32.counters.accepted == cpu.counters.accepted,
+             "device (FP32 K/V) and CPU reference drafters proposed "
+             "differently: prompt " +
+                 std::to_string(p) + " max " + std::to_string(max) +
+                 " accepted " + std::to_string(dev32.counters.accepted) +
+                 " vs " + std::to_string(cpu.counters.accepted));
+    }
+  }
+  std::printf(
+      "D1 tiny pair: %zu prompts x maxima 1..3 x %zu tokens: drafted ids equal "
+      "undrafted; binary16 drafter rounds %llu, drafted %llu, accepted %llu\n",
+      prompts.size(), kTokens, static_cast<unsigned long long>(rounds),
+      static_cast<unsigned long long>(drafted),
+      static_cast<unsigned long long>(accepted));
+  return true;
+}
+
+int Main(int argc, char** argv) {
+  if (argc != 3)
+    throw std::invalid_argument(
+        "usage: gpu_dflash_tiny_test <tiny_dflash dir> <tiny target dir>");
+  const fs::path dir = argv[1];
+  std::string error;
+  const auto files = DflashFiles::OpenWithExpectation(dir / "tiny_dflash.gguf",
+                                                      TinyConfig(), &error);
+  if (!files)
+    throw std::runtime_error("tiny drafter file: " + error);
+  const Safetensors capture(dir / "dflash_capture_fp32.safetensors");
+  std::puts("part 1: device drafter against the CPU reference");
+  PartOne(*files, capture);
+  if (failures) {
+    std::cout << "muse_glimmer.gpu.dflash_tiny: " << failures
+              << " failure(s)\n";
+    return 1;
+  }
+  std::puts("part 2: D1 on the tiny pair through the speculation loop");
+  const bool ran = PartTwo(*files, argv[2]);
+  if (failures) {
+    std::cout << "muse_glimmer.gpu.dflash_tiny: " << failures
+              << " failure(s)\n";
+    return 1;
+  }
+  if (!ran) {
+    std::cout << "muse_glimmer.gpu.dflash_tiny: part 1 pass, part 2 not run\n";
+    return 77;
+  }
+  std::cout << "muse_glimmer.gpu.dflash_tiny: pass\n";
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    return Main(argc, argv);
+  } catch (const std::exception& e) {
+    std::cerr << "muse_glimmer.gpu.dflash_tiny: " << e.what() << "\n";
+    return 1;
+  }
+}

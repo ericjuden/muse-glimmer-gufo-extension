@@ -54,7 +54,7 @@ at position 0, is accepted, and any other position is refused).
    text; Gufo's reasoning splitter looks for `<think>` and does not see it, so
    channel content appears in the reply.
 
-Also: no speculative decoding, no YaRN, one session, whole-prompt prefill
+Also (this provider): no speculative decoding, no YaRN, one session, whole-prompt prefill
 (cancellation is checked between 1024-token chunks and between decode tokens).
 
 ## Receipts
@@ -64,3 +64,133 @@ stop sequence, a context-limit error, a 1,925-token prompt and (with
 `--image`) one image request against a loopback server and writes
 `receipt.json` with Gufo's timings. It is a hardware-step tool. The measured
 receipt is `docs/artifacts/serving-receipt.json`.
+
+## The quantized model (release 0.3.0, provider `muse_glimmer_gguf`)
+
+Capability `text_generation`, key `gguf:muse-glimmer`, model id
+`muse-glimmer-30b-ud-q4-k-xl`, HIP only (`serving.hip: true`; no CPU engine is
+reachable from any shipped target). Probe: a GGUF whose
+`general.architecture` is `muse-glimmer`, or a directory holding one. The two
+earlier providers are unchanged (`muse_glimmer`: the BF16 safetensors model;
+`muse_glimmer_jlens`: the Jacobian lens).
+
+    gufo model install muse-glimmer-30b-ud-q4-k-xl
+    gufo serve llm --model <dir or .gguf> --sessions 1 [--muse-ctx 8192] \
+        [--muse-draft-max 4] [--muse-dflash <file>] [--muse-tokenizer <dir>]
+
+### Components and options
+
+| Component | Option | Found beside the model by | Needed |
+| --- | --- | --- | --- |
+| main GGUF | `--model` (file or directory) | `general.architecture muse-glimmer` | yes |
+| DFlash drafter | `--muse-dflash <file>` | `general.architecture dflash` | no: drafting is off without it |
+| vision projector | `--muse-mmproj <file>` | `clip` with `clip.projector_type muse-glimmer` | no; validated, and used for image input on the first image (the BF16 tower fed from the file); text-only without it |
+| tokenizer | `--muse-tokenizer <dir or tokenizer.json>` | `tokenizer.json` and `tokenizer_config.json` in the model's directory | yes |
+
+An explicit path wins and is checked by GGUF header, not by file name; a wrong
+file, a missing file, two candidates in one directory (name one) and a
+directory without the model are errors that name the option or file at fault.
+`--muse-ctx` is as for the BF16 provider (default 8192, maximum 32768; the
+GGUF's own context length 131072 is not offered).
+
+`--muse-draft-max N` (0 to 15; 16 and negative values are refused):
+
+| Request | Draft length |
+| --- | --- |
+| `--muse-draft-max N` | N; 0 turns drafting off and the drafter is not loaded |
+| host `--speculative dflash2` (with or without `--dflash-model`) | the host's `max_draft_tokens` (the provider declares 4), clamped to 15 |
+| nothing, drafter present | 4 (the prose setting; 15 suits tool-calling turns) |
+| nothing, no drafter | drafting off, no error |
+| N above 0 or the host's backend, no drafter | error naming `--muse-dflash` |
+
+The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
+are refused. The size of one block is 16 rows: the anchor and at most 15
+proposals.
+
+### Host contract (which case holds)
+
+Gufo 0.41.0 (`src/ext/text.hpp`, `docs/extension-api.md`) has three backend
+names: `mtp`, `dflash2`, `dspark`. **The host accepts a provider-defined
+drafter under `dflash2`**: the manifest declares `"speculative": ["dflash2"]`
+and `serving.draft_options {"dflash2": "--muse-dflash"}` (CMake checks that
+`--muse-dflash` is a path option of this provider for `serve`), the provider
+registers `TextSpeculativeDefaults {backend "dflash2", max 4, min 1}`, and the
+runner's descriptor sets `multi_token_decode`, so the scheduler calls
+`DecodeStep` and publishes `draft_rounds`, `draft_tokens` and
+`draft_accepted_tokens` as `usage.draft_tokens` and
+`usage.draft_tokens_accepted`. No host change is needed and none is planned (the
+"Host change" row of plans/muse-q4.md: the first case). The name is the
+host's, the drafter is plain DFlash; `--draft-policy` is refused by the host
+(the provider declares no policy), as `--draft-tokens`, `--min-draft-tokens`
+are ignored by the host as deprecated.
+
+### Speculative step
+
+`gguf/spec_decoder.*` (HIP-free, tested on a scripted engine). One token is
+always pending: selected and published, its row not yet in the engine. A step
+appends `[pending, d1..dn]` in one engine call (`Session::AppendBlock`, which
+asks the engine for every row's logits through `Engine::AllLogits`), then draws
+one sample per row with the host sampler: the sample is published, and it is
+accepted draft `i+1` while it equals it. At the first mismatch the sample
+becomes the new pending token and the engine is truncated to the rows through
+the last accepted draft (`Session::TruncateTo`). Every published token is one
+sampler draw on exactly the logits an undrafted loop would use, so with equal
+logits the output, and the sampler's random stream, equal the undrafted
+loop's (tested greedy and seeded, for an always-right, always-wrong, partly
+right and random drafter, every step budget, stop ids inside a block and the
+context limit). A step never drafts past the context or the budget
+(`n + 1 <= max_tokens`). The sampler the host passes is not modified except
+for its random stream (`CopyDrawStateFrom`).
+
+The drafter's context follows the engine through a `RowObserver` on the
+session: it receives the tap rows (layers 1, 13, 25, 37, 49) of every prefill
+chunk and every block, and every truncation. Without a drafter nothing of this
+is active and the released decode path is unchanged.
+
+### Seams to the device packages
+
+`gguf/runner_seams.cpp` is the only file that touches the engine and drafter
+packages. It calls `OpenGgufFiles(path)` and `CreateGgufEngine(files, context,
+&error)` (`gguf/gguf_engine.hpp`), and `DflashFiles::Open(path, &error)`, a
+check of the drafter's tap layers against 1, 13, 25, 37, 49, and
+`CreateHipDrafter(files, context, &error)` (`draft/drafter.hpp`), and wraps the
+drafter's `AppendContext/Truncate/Propose/BlockSize` in a `DraftSource`. At
+integration the `__has_include` stand-ins were removed: both blocks are
+compiled in the HIP provider. The served loop relies on `Engine::AllLogits()`
+returning every row of the last append (up to 64 rows), which `GgufEngine`
+supports. Image input: `CreateGgufRunner` passes the discovered projector to
+`CreateGgufImageHook(path, &error)` (`vision/gguf_hook.hpp`); without the file
+(or with `MUSE_GLIMMER_GGUF_IMAGE_INPUT` OFF) the runner is text-only and the
+refusal names the reason.
+
+### Template and reasoning control
+
+The chat template is the string in the main GGUF (`tokenizer.chat_template`),
+rendered by the same MiniJinja bridge; the tokenizer files come from the
+tokenizer component. The BOS id and the two stop ids (200001, 200008) come
+from the GGUF (`bos_token_id`, `eos_token_id`, `eot_token_id`). It is **not**
+byte-identical to the official `chat_template.jinja` (docs/MODEL-CONTRACTS.md,
+"GGUF chat template"): it is an older revision, minified, without the system-prompt
+"Reasoning effort" normalisation and without the `response_format` sentence; the other
+20 chat goldens render identically through both (`muse_glimmer.chat_template_gguf`). Reasoning effort maps to the template's
+`reasoning_strength`: minimal and low to `low`, medium to `medium`, high,
+xhigh and max to `high`; thinking off to `low`; no request leaves the
+template's default (`high`). The reasoning channel is not split from the
+content in this release (the 0.1.0 disclosure stands): its markup is the
+model's `to=self` channel, not `<think>`, and no recorded markup of the
+quantized model exists yet to test a splitter against.
+
+### Limits of this provider
+
+Image input through the projector (written, compiled, mapping cpu-tested; V-Q
+not yet run on the device, so the catalogue does not claim it); the native `tools` field and tool messages are refused as in 0.1.0
+(tool definitions as system text work); one session; prefix reuse by
+truncation as in 0.1.0 (a pending speculative token never survives a new
+prompt).
+
+`tools/serving_check.py` gains `--draft-max`, `--draft-model`,
+`--tokenizer-dir`, a tool-prompt request, a check that the native `tools`
+field is a clear client error, and `--compare-with RECEIPT` (greedy text equal
+across draft maxima). `tools/bench_decode.py` measures tokens per second after
+the first token and the acceptance from the usage counters over loopback for a
+prompts file and a list of draft maxima. Neither has been run against a model (the hardware unit runs both).

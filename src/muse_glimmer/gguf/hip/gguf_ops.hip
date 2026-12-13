@@ -1,0 +1,714 @@
+// Own work (MIT); see gguf_ops.hpp. The K-quant products call the vendored
+// Gufo kernels (third_party/gufo-qwen-kernels, MIT, Gufo v0.41.0 06aea4c);
+// the embedding and test dequantization use their block decode
+// (quant_blocks.hpp DecodeQuantSub16).
+#pragma STDC FP_CONTRACT OFF
+#pragma clang fp contract(off)
+
+#include <hip/hip_fp16.h>
+#include <hip/hip_runtime.h>
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/hip/launch_geometry.hpp"
+#include "third_party/gufo-qwen-kernels/gemv.hpp"
+#include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
+#include "third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hpp"
+
+namespace muse_glimmer::gguf_ops {
+namespace {
+
+namespace kq = ::muse_glimmer::gufo_kernels;
+
+constexpr unsigned kRowThreads = 256;
+constexpr unsigned kPointThreads = 256;
+
+void CheckLaunch(const char* what) {
+  const auto status = hipGetLastError();
+  if (status != hipSuccess)
+    throw std::runtime_error(std::string("Muse-Glimmer GGUF kernel ") + what +
+                             ": " + hipGetErrorString(status));
+}
+
+kq::GgmlType ToKernelType(QuantType type) {
+  switch (type) {
+    case QuantType::kF32:
+      return kq::GgmlType::kF32;
+    case QuantType::kQ8_0:
+      return kq::GgmlType::kQ8_0;
+    case QuantType::kQ4_K:
+      return kq::GgmlType::kQ4_K;
+    case QuantType::kQ5_K:
+      return kq::GgmlType::kQ5_K;
+    case QuantType::kQ6_K:
+      return kq::GgmlType::kQ6_K;
+  }
+  throw std::invalid_argument("Muse-Glimmer GGUF: unknown storage type");
+}
+
+// Sum of a block's double partials, fixed tree (blockDim.x a power of two).
+__device__ double BlockSumDouble(double value, double* scratch) {
+  const unsigned t = threadIdx.x;
+  scratch[t] = value;
+  __syncthreads();
+  for (unsigned s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (t < s)
+      scratch[t] += scratch[t + s];
+    __syncthreads();
+  }
+  const double total = scratch[0];
+  __syncthreads();
+  return total;
+}
+
+// One sub-block of 16 values of a stored row; F32 rows are read directly.
+__device__ void DecodeSixteen(QuantType type, const void* row, std::size_t sub,
+                              float out[16]) {
+  if (type == QuantType::kF32) {
+    const float* values = static_cast<const float*>(row) + sub * 16;
+    for (int j = 0; j < 16; ++j)
+      out[j] = values[j];
+    return;
+  }
+  kq::QuantSub16 decoded;
+  kq::DecodeQuantSub16(static_cast<kq::GgmlType>(static_cast<int>(type)), row,
+                       sub, decoded);
+  for (int j = 0; j < 16; ++j)
+    out[j] =
+        (decoded.scale * static_cast<float>(decoded.q[j])) - decoded.offset;
+}
+
+__global__ void EmbedRowsKernel(QuantType type, const char* table,
+                                std::size_t row_bytes, const std::uint32_t* ids,
+                                float* out, std::size_t width, float eps) {
+  __shared__ double scratch[kRowThreads];
+  const std::size_t r = blockIdx.x;
+  const char* row = table + static_cast<std::size_t>(ids[r]) * row_bytes;
+  float* y = out + r * width;
+  double sum = 0.0;
+  for (std::size_t sub = threadIdx.x; sub < width / 16; sub += blockDim.x) {
+    float values[16];
+    DecodeSixteen(type, row, sub, values);
+    for (int j = 0; j < 16; ++j) {
+      y[sub * 16 + j] = values[j];
+      sum += static_cast<double>(values[j] * values[j]);
+    }
+  }
+  const double total = BlockSumDouble(sum, scratch);
+  const float mean = static_cast<float>(total / static_cast<double>(width));
+  const float scale = 1.0F / sqrtf(mean + eps);
+  for (std::size_t sub = threadIdx.x; sub < width / 16; sub += blockDim.x)
+    for (int j = 0; j < 16; ++j)
+      y[sub * 16 + j] = y[sub * 16 + j] * scale;
+}
+
+__global__ void GatherRowsKernel(QuantType type, const char* table,
+                                 std::size_t row_bytes,
+                                 const std::uint32_t* ids, float* out,
+                                 std::size_t width) {
+  const std::size_t r = blockIdx.x;
+  const char* row = table + static_cast<std::size_t>(ids[r]) * row_bytes;
+  for (std::size_t sub = threadIdx.x; sub < width / 16; sub += blockDim.x) {
+    float values[16];
+    DecodeSixteen(type, row, sub, values);
+    for (int j = 0; j < 16; ++j)
+      out[r * width + sub * 16 + j] = values[j];
+  }
+}
+
+__global__ void DequantizeRowsKernel(QuantType type, const char* matrix,
+                                     std::size_t row_bytes, std::size_t first,
+                                     float* out, std::size_t width) {
+  const std::size_t r = blockIdx.x;
+  const char* row = matrix + (first + r) * row_bytes;
+  for (std::size_t sub = threadIdx.x; sub < width / 16; sub += blockDim.x) {
+    float values[16];
+    DecodeSixteen(type, row, sub, values);
+    for (int j = 0; j < 16; ++j)
+      out[r * width + sub * 16 + j] = values[j];
+  }
+}
+
+__global__ void RmsNormKernel(const float* in, const float* weight, float* out,
+                              std::size_t width, float eps) {
+  __shared__ double scratch[kRowThreads];
+  const std::size_t r = blockIdx.x;
+  const float* x = in + r * width;
+  float* y = out + r * width;
+  double sum = 0.0;
+  for (std::size_t i = threadIdx.x; i < width; i += blockDim.x)
+    sum += static_cast<double>(x[i] * x[i]);
+  const double total = BlockSumDouble(sum, scratch);
+  const float mean = static_cast<float>(total / static_cast<double>(width));
+  const float scale = 1.0F / sqrtf(mean + eps);
+  for (std::size_t i = threadIdx.x; i < width; i += blockDim.x) {
+    const float normed = x[i] * scale;
+    y[i] = weight ? normed * weight[i] : normed;
+  }
+}
+
+constexpr unsigned kHeadThreads = 128;
+
+__global__ void HeadRmsNormKernel(float* values, const float* weight,
+                                  std::size_t heads, std::size_t dim,
+                                  std::size_t row_stride, float eps) {
+  __shared__ double scratch[kHeadThreads];
+  const std::size_t r = blockIdx.x;
+  const std::size_t h = blockIdx.y;
+  float* x = values + r * row_stride + h * dim;
+  double sum = 0.0;
+  for (std::size_t i = threadIdx.x; i < dim; i += blockDim.x)
+    sum += static_cast<double>(x[i] * x[i]);
+  const double total = BlockSumDouble(sum, scratch);
+  const float mean = static_cast<float>(total / static_cast<double>(dim));
+  const float scale = 1.0F / sqrtf(mean + eps);
+  for (std::size_t i = threadIdx.x; i < dim; i += blockDim.x)
+    x[i] = (x[i] * scale) * weight[i];
+  (void)heads;
+}
+
+__global__ void RopeNormKernel(float* values, std::size_t heads,
+                               std::size_t dim, std::size_t start,
+                               const float* cosines, const float* sines) {
+  const std::size_t r = blockIdx.x;
+  const std::size_t h = blockIdx.y;
+  const std::size_t half = dim / 2;
+  float* x = values + (r * heads + h) * dim;
+  const std::size_t position = start + r;
+  for (std::size_t i = threadIdx.x; i < half; i += blockDim.x) {
+    const float c = cosines[position * half + i];
+    const float s = sines[position * half + i];
+    const float x0 = x[2 * i];
+    const float x1 = x[2 * i + 1];
+    x[2 * i] = x0 * c - x1 * s;
+    x[2 * i + 1] = x0 * s + x1 * c;
+  }
+}
+
+__global__ void WriteKvKernel(const float* k, const float* v, void* k_cache,
+                              void* v_cache, std::size_t count,
+                              std::size_t offset, bool fp32) {
+  const std::size_t i =
+      (static_cast<std::size_t>(blockIdx.y) * gridDim.x + blockIdx.x) *
+          blockDim.x +
+      threadIdx.x;
+  if (i >= count)
+    return;
+  if (fp32) {
+    static_cast<float*>(k_cache)[offset + i] = k[i];
+    static_cast<float*>(v_cache)[offset + i] = v[i];
+  } else {
+    static_cast<__half*>(k_cache)[offset + i] = __float2half_rn(k[i]);
+    static_cast<__half*>(v_cache)[offset + i] = __float2half_rn(v[i]);
+  }
+}
+
+template<bool Fp32>
+__device__ float CacheValue(const void* cache, std::size_t index) {
+  if constexpr (Fp32)
+    return static_cast<const float*>(cache)[index];
+  else
+    return __half2float(static_cast<const __half*>(cache)[index]);
+}
+
+constexpr std::size_t kTile = gguf_plan::kAttentionTile;
+
+// One work-group per (row, query head); blockDim.x == dim (<= 256).
+template<bool Fp32>
+__global__ void AttentionKernel(const float* q, const void* k_cache,
+                                const void* v_cache, float* out,
+                                std::size_t start, std::size_t q_heads,
+                                std::size_t kv_heads, std::size_t dim,
+                                std::size_t window, float scale) {
+  extern __shared__ float lds[];
+  const std::size_t stride = dim + 1;            // padded key rows
+  float* qs = lds;                               // [dim]
+  float* keys = qs + dim;                        // [kTile][dim + 1]
+  float* probabilities = keys + kTile * stride;  // [kTile]
+  float* reduce = probabilities + kTile;         // [kTile]
+  const std::size_t r = blockIdx.x;
+  const std::size_t h = blockIdx.y;
+  const std::size_t t = threadIdx.x;
+  const std::size_t position = start + r;
+  const std::size_t kv = h / (q_heads / kv_heads);
+  const std::size_t width = kv_heads * dim;
+  const std::size_t first = gguf_plan::FirstKey(position, window);
+  qs[t] = q[(r * q_heads + h) * dim + t];
+  float m = -INFINITY;
+  float l = 0.0F;
+  float acc = 0.0F;
+  __syncthreads();
+  for (std::size_t tile = first; tile <= position; tile += kTile) {
+    const std::size_t n =
+        position + 1 - tile < kTile ? position + 1 - tile : kTile;
+    for (std::size_t f = t; f < n * dim; f += dim) {
+      const std::size_t key = f / dim;
+      const std::size_t d = f % dim;
+      keys[key * stride + d] =
+          CacheValue<Fp32>(k_cache, (tile + key) * width + kv * dim + d);
+    }
+    __syncthreads();
+    float s = -INFINITY;
+    if (t < n) {
+      float dot = 0.0F;
+      for (std::size_t d = 0; d < dim; ++d)
+        dot += qs[d] * keys[t * stride + d];
+      s = dot * scale;
+    }
+    if (t < kTile)
+      reduce[t] = s;
+    __syncthreads();
+    for (std::size_t half = kTile / 2; half > 0; half >>= 1) {
+      if (t < half)
+        reduce[t] = fmaxf(reduce[t], reduce[t + half]);
+      __syncthreads();
+    }
+    const float tile_max = reduce[0];
+    __syncthreads();
+    const float m_new = fmaxf(m, tile_max);
+    const float p = t < n ? expf(s - m_new) : 0.0F;
+    if (t < kTile) {
+      probabilities[t] = p;
+      reduce[t] = p;
+    }
+    __syncthreads();
+    for (std::size_t half = kTile / 2; half > 0; half >>= 1) {
+      if (t < half)
+        reduce[t] = reduce[t] + reduce[t + half];
+      __syncthreads();
+    }
+    const float tile_sum = reduce[0];
+    const float alpha = expf(m - m_new);
+    l = l * alpha + tile_sum;
+    float weighted = 0.0F;
+    for (std::size_t i = 0; i < n; ++i)
+      weighted += probabilities[i] *
+                  CacheValue<Fp32>(v_cache, (tile + i) * width + kv * dim + t);
+    acc = acc * alpha + weighted;
+    m = m_new;
+    __syncthreads();
+  }
+  out[(r * q_heads + h) * dim + t] = acc / l;
+}
+
+// Diagnostic only (gguf_ops.hpp, AttentionLlamaCpuF16): llama.cpp's CPU
+// flash attention with a binary16 cache, as in ggml-cpu ops.cpp
+// ggml_compute_forward_flash_attn_ext_f16_one_chunk: q rounded to binary16,
+// one key at a time in order, running max M and sum S in FP32, the value
+// accumulator VKQ16 kept in binary16 (rounded after every scale and every
+// multiply-add), out = VKQ16 * (1 / S). One work-group per (row, query
+// head), blockDim.x == dim, a fixed tree for the q.k dot.
+__global__ void AttentionLlamaCpuF16Kernel(
+    const float* q, const __half* k_cache, const __half* v_cache, float* out,
+    std::size_t start, std::size_t q_heads, std::size_t kv_heads,
+    std::size_t dim, std::size_t window, float scale) {
+  __shared__ float reduce[256];
+  const std::size_t r = blockIdx.x;
+  const std::size_t h = blockIdx.y;
+  const std::size_t t = threadIdx.x;
+  const std::size_t position = start + r;
+  const std::size_t kv = h / (q_heads / kv_heads);
+  const std::size_t width = kv_heads * dim;
+  const std::size_t first = gguf_plan::FirstKey(position, window);
+  const float qv =
+      __half2float(__float2half_rn(q[(r * q_heads + h) * dim + t]));
+  float m = -INFINITY;
+  float s_sum = 0.0F;
+  __half acc = __float2half_rn(0.0F);
+  for (std::size_t key = first; key <= position; ++key) {
+    reduce[t] = qv * __half2float(k_cache[key * width + kv * dim + t]);
+    __syncthreads();
+    for (std::size_t half = blockDim.x / 2; half > 0; half >>= 1) {
+      if (t < half)
+        reduce[t] = reduce[t] + reduce[t + half];
+      __syncthreads();
+    }
+    const float s = reduce[0] * scale;
+    __syncthreads();
+    const float m_old = m;
+    float ms = 1.0F;
+    float vs = 1.0F;
+    if (s > m) {
+      m = s;
+      ms = expf(m_old - m);
+      acc = __float2half_rn(__half2float(acc) * ms);
+    } else {
+      vs = expf(s - m);
+    }
+    const float value = __half2float(v_cache[key * width + kv * dim + t]);
+    acc = __float2half_rn(__half2float(acc) + value * vs);
+    s_sum = s_sum * ms + vs;
+  }
+  out[(r * q_heads + h) * dim + t] = __half2float(acc) * (1.0F / s_sum);
+}
+
+__device__ std::size_t PointIndex() {
+  return (static_cast<std::size_t>(blockIdx.y) * gridDim.x + blockIdx.x) *
+             blockDim.x +
+         threadIdx.x;
+}
+
+__global__ void SigmoidMulKernel(float* values, const float* gate,
+                                 std::size_t count) {
+  const auto i = PointIndex();
+  if (i < count)
+    values[i] = values[i] * (1.0F / (1.0F + expf(-gate[i])));
+}
+
+__global__ void SwiGluKernel(float* gate, const float* up, std::size_t count) {
+  const auto i = PointIndex();
+  if (i < count) {
+    const float x = gate[i];
+    gate[i] = (x / (1.0F + expf(-x))) * up[i];
+  }
+}
+
+__global__ void AddKernel(float* inout, const float* other, std::size_t count) {
+  const auto i = PointIndex();
+  if (i < count)
+    inout[i] = inout[i] + other[i];
+}
+
+__global__ void SoftcapKernel(float* values, std::size_t count, float scale,
+                              float cap, float inverse_cap) {
+  const auto i = PointIndex();
+  if (i >= count)
+    return;
+  float z = values[i] * scale;
+  if (cap != 0.0F) {
+    z = z * inverse_cap;
+    z = tanhf(z);
+    z = z * cap;
+  }
+  values[i] = z;
+}
+
+__global__ void SoftmaxRowsKernel(float* values, std::size_t width) {
+  __shared__ float scratch[kRowThreads];
+  __shared__ double sums[kRowThreads];
+  float* x = values + blockIdx.x * width;
+  const unsigned t = threadIdx.x;
+  float best = -INFINITY;
+  for (std::size_t i = t; i < width; i += blockDim.x)
+    best = fmaxf(best, x[i]);
+  scratch[t] = best;
+  __syncthreads();
+  for (unsigned s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (t < s)
+      scratch[t] = fmaxf(scratch[t], scratch[t + s]);
+    __syncthreads();
+  }
+  const float maximum = scratch[0];
+  double sum = 0.0;
+  for (std::size_t i = t; i < width; i += blockDim.x) {
+    const float e = expf(x[i] - maximum);
+    x[i] = e;
+    sum += static_cast<double>(e);
+  }
+  const double total = BlockSumDouble(sum, sums);
+  const float inverse = static_cast<float>(1.0 / total);
+  for (std::size_t i = t; i < width; i += blockDim.x)
+    x[i] = x[i] * inverse;
+}
+
+__global__ void ArgmaxRowsKernel(const float* values, std::size_t width,
+                                 std::int32_t* out) {
+  __shared__ float best_value[kRowThreads];
+  __shared__ std::int32_t best_index[kRowThreads];
+  const float* x = values + blockIdx.x * width;
+  const unsigned t = threadIdx.x;
+  float value = -INFINITY;
+  std::int32_t index = -1;
+  for (std::size_t i = t; i < width; i += blockDim.x) {
+    if (index < 0 || x[i] > value) {
+      value = x[i];
+      index = static_cast<std::int32_t>(i);
+    }
+  }
+  best_value[t] = value;
+  best_index[t] = index;
+  __syncthreads();
+  for (unsigned s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (t < s) {
+      const float other = best_value[t + s];
+      const std::int32_t other_index = best_index[t + s];
+      if (other_index >= 0 &&
+          (best_index[t] < 0 || other > best_value[t] ||
+           (other == best_value[t] && other_index < best_index[t]))) {
+        best_value[t] = other;
+        best_index[t] = other_index;
+      }
+    }
+    __syncthreads();
+  }
+  if (t == 0)
+    out[blockIdx.x] = best_index[0];
+}
+
+// Diagnostic only (see gguf_ops.hpp, Q8KRoundTrip): one work-group per
+// (256-value block, row), one value per thread. ggml quantize_row_q8_K_ref:
+// the value of largest magnitude (first on ties) gives iscale = -127 / max,
+// q = nearest (half to even) of iscale * x capped at 127, d = 1 / iscale.
+__global__ void Q8KRoundTripKernel(const float* in, float* out,
+                                   std::size_t width) {
+  __shared__ float best_abs[256];
+  __shared__ float best_value[256];
+  __shared__ unsigned best_at[256];
+  const unsigned t = threadIdx.x;
+  const std::size_t at = blockIdx.y * width + blockIdx.x * 256 + t;
+  const float x = in[at];
+  best_abs[t] = fabsf(x);
+  best_value[t] = x;
+  best_at[t] = t;
+  __syncthreads();
+  for (unsigned s = 128; s > 0; s >>= 1) {
+    if (t < s) {
+      const float other = best_abs[t + s];
+      if (other > best_abs[t] ||
+          (other == best_abs[t] && best_at[t + s] < best_at[t])) {
+        best_abs[t] = other;
+        best_value[t] = best_value[t + s];
+        best_at[t] = best_at[t + s];
+      }
+    }
+    __syncthreads();
+  }
+  if (best_abs[0] == 0.F) {
+    out[at] = 0.F;
+    return;
+  }
+  const float iscale = -127.F / best_value[0];
+  const int q = min(127, static_cast<int>(rintf(iscale * x)));
+  out[at] = (1.F / iscale) * static_cast<float>(q);
+}
+
+dim3 PointGrid(std::size_t count) {
+  const auto grid = native::PointwiseLaunchGrid(count, kPointThreads);
+  return dim3(grid.x, grid.y);
+}
+
+}  // namespace
+
+void EmbedRows(QuantType type, const void* table, std::size_t row_bytes,
+               const std::uint32_t* ids, float* out, std::size_t rows,
+               std::size_t width, float eps, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (width % 16)
+    throw std::invalid_argument("Muse-Glimmer GGUF: embedding width % 16");
+  EmbedRowsKernel<<<rows, kRowThreads, 0, stream>>>(
+      type, static_cast<const char*>(table), row_bytes, ids, out, width, eps);
+  CheckLaunch("embedding");
+}
+
+void GatherRows(QuantType type, const void* table, std::size_t row_bytes,
+                const std::uint32_t* ids, float* out, std::size_t rows,
+                std::size_t width, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (width % 16)
+    throw std::invalid_argument("Muse-Glimmer GGUF: embedding width % 16");
+  GatherRowsKernel<<<rows, kRowThreads, 0, stream>>>(
+      type, static_cast<const char*>(table), row_bytes, ids, out, width);
+  CheckLaunch("gather rows");
+}
+
+void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
+                    std::size_t first, std::size_t rows, std::size_t width,
+                    float* out, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (width % 16)
+    throw std::invalid_argument("Muse-Glimmer GGUF: row width % 16");
+  DequantizeRowsKernel<<<rows, kRowThreads, 0, stream>>>(
+      type, static_cast<const char*>(matrix), row_bytes, first, out, width);
+  CheckLaunch("dequantize");
+}
+
+void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
+             std::size_t width, float eps, hipStream_t stream) {
+  if (!rows)
+    return;
+  RmsNormKernel<<<rows, kRowThreads, 0, stream>>>(in, weight, out, width, eps);
+  CheckLaunch("rms norm");
+}
+
+void HeadRmsNorm(float* values, const float* weight, std::size_t rows,
+                 std::size_t heads, std::size_t dim, std::size_t row_stride,
+                 float eps, hipStream_t stream) {
+  if (!rows)
+    return;
+  HeadRmsNormKernel<<<dim3(rows, heads), kHeadThreads, 0, stream>>>(
+      values, weight, heads, dim, row_stride, eps);
+  CheckLaunch("head norm");
+}
+
+void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
+              std::size_t k_heads, std::size_t dim, std::size_t start,
+              const float* cosines, const float* sines, hipStream_t stream) {
+  if (!rows)
+    return;
+  RopeNormKernel<<<dim3(rows, q_heads), 64, 0, stream>>>(q, q_heads, dim, start,
+                                                         cosines, sines);
+  RopeNormKernel<<<dim3(rows, k_heads), 64, 0, stream>>>(k, k_heads, dim, start,
+                                                         cosines, sines);
+  CheckLaunch("rope");
+}
+
+void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
+             std::size_t rows, std::size_t width, std::size_t start, bool fp32,
+             hipStream_t stream) {
+  const auto count = rows * width;
+  if (!count)
+    return;
+  WriteKvKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(
+      k, v, k_cache, v_cache, count, start * width, fp32);
+  CheckLaunch("write kv");
+}
+
+void Attention(const float* q, const void* k_cache, const void* v_cache,
+               float* out, std::size_t rows, std::size_t start,
+               std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
+               std::size_t window, float scale, bool fp32, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (dim < kTile || dim > 256 || dim % 32 || q_heads % kv_heads)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF attention: head size must be 64..256 and a "
+        "multiple of 32, query heads a multiple of key heads");
+  const std::size_t shared =
+      (dim + kTile * (dim + 1) + 2 * kTile) * sizeof(float);
+  const dim3 grid(static_cast<unsigned>(rows), static_cast<unsigned>(q_heads));
+  if (fp32)
+    AttentionKernel<true><<<grid, dim, shared, stream>>>(
+        q, k_cache, v_cache, out, start, q_heads, kv_heads, dim, window, scale);
+  else
+    AttentionKernel<false><<<grid, dim, shared, stream>>>(
+        q, k_cache, v_cache, out, start, q_heads, kv_heads, dim, window, scale);
+  CheckLaunch("attention");
+}
+
+void AttentionLlamaCpuF16(const float* q, const void* k_cache,
+                          const void* v_cache, float* out, std::size_t rows,
+                          std::size_t start, std::size_t q_heads,
+                          std::size_t kv_heads, std::size_t dim,
+                          std::size_t window, float scale, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (dim > 256 || (dim & (dim - 1)) || q_heads % kv_heads)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF llama.cpp attention emulation: head size must be a "
+        "power of two up to 256");
+  const dim3 grid(static_cast<unsigned>(rows), static_cast<unsigned>(q_heads));
+  AttentionLlamaCpuF16Kernel<<<grid, static_cast<unsigned>(dim), 0, stream>>>(
+      q, static_cast<const __half*>(k_cache),
+      static_cast<const __half*>(v_cache), out, start, q_heads, kv_heads, dim,
+      window, scale);
+  CheckLaunch("llama.cpp attention emulation");
+}
+
+void SigmoidMul(float* values, const float* gate, std::size_t count,
+                hipStream_t stream) {
+  if (!count)
+    return;
+  SigmoidMulKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(values, gate,
+                                                                   count);
+  CheckLaunch("sigmoid gate");
+}
+
+void SwiGlu(float* gate, const float* up, std::size_t count,
+            hipStream_t stream) {
+  if (!count)
+    return;
+  SwiGluKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(gate, up, count);
+  CheckLaunch("swiglu");
+}
+
+void Add(float* inout, const float* other, std::size_t count,
+         hipStream_t stream) {
+  if (!count)
+    return;
+  AddKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(inout, other,
+                                                            count);
+  CheckLaunch("add");
+}
+
+void Softcap(float* values, std::size_t count, float scale, float cap,
+             hipStream_t stream) {
+  if (!count)
+    return;
+  const float inverse = cap != 0.0F ? 1.0F / cap : 0.0F;
+  SoftcapKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(
+      values, count, scale, cap, inverse);
+  CheckLaunch("softcap");
+}
+
+void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
+                 hipStream_t stream) {
+  if (!rows)
+    return;
+  SoftmaxRowsKernel<<<rows, kRowThreads, 0, stream>>>(values, width);
+  CheckLaunch("softmax");
+}
+
+void ArgmaxRows(const float* values, std::size_t rows, std::size_t width,
+                std::int32_t* out, hipStream_t stream) {
+  if (!rows)
+    return;
+  ArgmaxRowsKernel<<<rows, kRowThreads, 0, stream>>>(values, width, out);
+  CheckLaunch("argmax");
+}
+
+void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
+                  std::size_t m, std::size_t k, std::size_t rows, bool grouped,
+                  hipStream_t stream) {
+  if (!IsBlockType(type))
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: the K-quant product takes block formats only");
+  if (rows % gguf_plan::kGroupRows)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: K-quant product rows must be a multiple of 16");
+  const auto row_bytes = RowBytes(type, k);
+  constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
+  if (!row_bytes || !m || m > limit / row_bytes || m > limit / 64 ||
+      k > limit / 64)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: K-quant product shape outside 32-bit indexing");
+  const auto kernel_type = ToKernelType(type);
+  std::size_t done = 0;
+  while (done < rows) {
+    const bool four = grouped && rows - done >= 4 * gguf_plan::kGroupRows;
+    const std::size_t groups = four ? 4 : 1;
+    kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m, m,
+                                  k, stream, groups);
+    CheckLaunch("k-quant product");
+    done += groups * gguf_plan::kGroupRows;
+  }
+}
+
+void Gemv(QuantType type, const void* w, const float* x, float* y,
+          std::size_t m, std::size_t k, hipStream_t stream) {
+  kq::LaunchGEMV(w, ToKernelType(type), x, y, m, k, stream);
+  CheckLaunch("gemv");
+}
+
+void Q8KRoundTrip(const float* in, float* out, std::size_t rows,
+                  std::size_t width, hipStream_t stream) {
+  if (!rows)
+    return;
+  if (width % 256)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: Q8_K round trip needs whole 256-value blocks");
+  Q8KRoundTripKernel<<<dim3(static_cast<unsigned>(width / 256),
+                            static_cast<unsigned>(rows)),
+                       256, 0, stream>>>(in, out, width);
+  CheckLaunch("q8_k round trip");
+}
+
+}  // namespace muse_glimmer::gguf_ops

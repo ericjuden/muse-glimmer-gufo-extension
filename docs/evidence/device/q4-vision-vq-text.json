@@ -1,0 +1,27 @@
+{
+ "served_text": " to=self<|message|>Describe this image in one sentence.\n\nThe image shows a colorful checkerboard gradient with a white circle obscuring part and a black diagonal line crossing it",
+ "llama_text_16_ids": " to=self<|message|>Describe this image in one sentence.\n\nThe image shows a colorful checker",
+ "llama_ids": [
+  328,
+  19669,
+  200023,
+  51212,
+  544,
+  3371,
+  310,
+  1085,
+  17705,
+  1574,
+  954,
+  3371,
+  5689,
+  262,
+  77414,
+  86958
+ ],
+ "served_prompt_tokens": 321,
+ "llama_prompt_tokens": 321,
+ "common_prefix_chars": 90,
+ "llama_text_chars": 90,
+ "served_starts_with_llama_text": true
+}

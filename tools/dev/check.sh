@@ -95,6 +95,8 @@ lint() {
       case "$f:$line" in
         # experimental headers are listed here, with docs/HEADERS.md, when used
         src/muse_glimmer/hip/device_model.hip:*'#include <gufo/ext/experimental/weight_upload.hpp>'*) ;;
+        src/muse_glimmer/gguf/hip/gguf_device_model.hip:*'#include <gufo/ext/experimental/weight_upload.hpp>'*) ;;
+        src/muse_glimmer/draft/hip/hip_drafter.hip:*'#include <gufo/ext/experimental/weight_upload.hpp>'*) ;;
         *)
           echo "lint: $f: experimental header not allowed here: $line" >&2
           echo x
@@ -122,6 +124,9 @@ lint() {
     esac
     case "$f" in
       tests/fixtures/eager_attention_gfx1151.bf16) ;;
+      # 3.2 MB of seeded random packed K-quant blocks: the planned dimensions
+      # (hidden 256, MLP 512, 8 layers) hold 5.5 M weights (tests/fixtures/PROVENANCE.md).
+      tests/fixtures/tiny/tiny_q4.gguf) ;;
       *)
         size=$(wc -c < "$f")
         if [ "$size" -gt 1048576 ]; then
