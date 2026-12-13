@@ -74,6 +74,7 @@ Build and tests, compute host, tree `muse-q2-int` (the commit in `staged-head.tx
 | `gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_files_real`, `dflash_plan_real`, `prefill_fast_cpu_real` with the Q6 file | 5 of 5 pass | cpu-tested |
 | SDK-route install into an empty store (`tools/dev/sdk-install.sh`) and `gufo diagnose` | see the result file `muse-quant-2-integrate.md` and "SDK install" below | compiled |
 | Device execution | see "Device round of 0.4.0" above | measured |
+| The released tree (dev commit 1d7b8df: the Q5 id dropped, docs, payloads), rebuilt in place on the compute host after the device round | in-tree build exit 0; all CPU tests with the Q4 file, drafter, projector and tokenizer given: 100% of 34 passed, 0 failed; `gguf_session` (a Q5_K file now gets the neutral id) passes | compiled, cpu-tested |
 
 ## Device round (unit U1, release 0.3.1, 2026-12-13): measured
 
