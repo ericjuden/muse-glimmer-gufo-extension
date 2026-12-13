@@ -74,6 +74,8 @@ Build and tests, compute host, tree `muse-q2-int` (the commit in `staged-head.tx
 | `gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_files_real`, `dflash_plan_real`, `prefill_fast_cpu_real` with the Q6 file | 5 of 5 pass | cpu-tested |
 | SDK-route install into an empty store (`tools/dev/sdk-install.sh`) and `gufo diagnose` | see the result file `muse-quant-2-integrate.md` and "SDK install" below | compiled |
 | Device execution | see "Device round of 0.4.0" above | measured |
+| By-URL install of the public commit `007733d975b7` (tag `v0.4.0`) into an empty store and HOME, no GPU visible, after `cargo fetch --locked` into a fresh `CARGO_HOME` (`docs/evidence/device/q2-040-url-install-*`) | `Installed muse_glimmer 0.4.0`, rc 0, 24 s; digest `4f66a56f...`, equal to `tools/registry.py digest` of a clean clone; `gufo diagnose` lists `muse_glimmer`, `muse_glimmer_jlens` and `muse_glimmer_gguf` as available | compiled |
+| `gufo serve llm` from that module, UD-Q4_K_XL, drafter at 4, `tools/serving_check.py` with the SDK-route receipt for comparison (kit `muse-q2-url-smoke-20261213T123219Z`, 53 s, no overlap) | pass: 18 of 18 checks; greedy texts equal to the SDK-route install's; 26.1 tokens/s on the 64-token answer (80 drafted, 42 accepted); peak GTT 18.9 GB | measured |
 | The released tree (dev commit 1d7b8df: the Q5 id dropped, docs, payloads), rebuilt in place on the compute host after the device round | in-tree build exit 0; all CPU tests with the Q4 file, drafter, projector and tokenizer given: 100% of 34 passed, 0 failed; `gguf_session` (a Q5_K file now gets the neutral id) passes | compiled, cpu-tested |
 
 ## Device round (unit U1, release 0.3.1, 2026-12-13): measured

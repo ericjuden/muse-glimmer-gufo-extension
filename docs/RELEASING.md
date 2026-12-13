@@ -89,6 +89,12 @@ tree of public `v0.3.0`). The steps are those of 0.3.0, with `v0.3.0` as the par
 7. Edit the pull request title and body: the ladder table (measured cells filled), the new speeds beside the 0.3.0
    ones, both prefill routes with their parity numbers, and what was not run.
 
+Done for 0.4.0 (2026-12-13): public commit `007733d975b7f0603f466fbc57b988f214645786` on `v0.3.1`, annotated tag
+`v0.4.0`; installed by URL into an empty store and HOME with no GPU visible, rc 0 in 24 s, digest
+`sha256:4f66a56f230a926601f0332768ea8c2f8a764ac5ad0b47e6072bc3c00e010182` (the same from a clean clone); the URL
+smoke `muse-q2-url-smoke-20261213T123219Z` passed 18 of 18 serving checks with UD-Q4_K_XL and the drafter at 4,
+greedy texts equal to the SDK-route install's. Registry fork branch head `6d8fb33`, PR 92 title and body updated.
+
 ## Checks before tagging
 
 1. `tools/dev/check.sh lint` is clean; new and changed C++ is formatted with

@@ -83,3 +83,5 @@ From the device round of 0.4.0 (unit muse-q2-speed); `staged-head.txt` names the
 | `device/q2-040-ladder-q4-*`, `device/q2-040-ladder-q6-*` | the ladder on the final build with narrow widths on: load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kits `out/muse-q2-ladder-20261213T121423Z`, `-121804Z`, no overlap) |
 | `device/q2-040-serve-q6-*` | `gufo serve llm` with UD-Q6_K_XL from the SDK-route install of the final build: serving checks with the drafter off and at 4, `gufo prompt` (kit `out/muse-q2-serve-20261213T122242Z`) |
 | `device/q2-040-prefill-bf16-q4-*` | the fast route's probe with BF16 product output, by stage, at 512 and 1,925 tokens; no gates (kit `out/muse-q2-prefill-20261213T122541Z`) |
+| `device/q2-040-url-install-*` | by-URL install of the public commit `007733d975b7` (tag `v0.4.0`) into an empty store and HOME: the `cargo fetch` log, the install log, `gufo diagnose --section extensions` |
+| `device/q2-040-url-smoke-q4-*` | `gufo serve llm` from that module with UD-Q4_K_XL and the drafter at 4: `serving_check.py` with the SDK-route receipt for comparison (kit `out/muse-q2-url-smoke-20261213T123219Z`) |
