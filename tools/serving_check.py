@@ -140,6 +140,9 @@ def main() -> int:
             [str(args.gufo_bin), "serve", "llm", "--model", str(args.model_dir),
              "--served-model-name", args.model, "--host", LOOPBACK,
              "--port", str(args.port), "--sessions", "1",
+             # Muse-Glimmer keeps no restorable cache state (runner.cpp), so Gufo 0.41.0's RAM
+             # prompt cache would get a zero grant and refuse the load; serve without RAM checkpoints.
+             "--cache-ram-bytes", "off",
              "--muse-ctx", str(args.context)],
             stdout=log, stderr=subprocess.STDOUT,
             env={**os.environ, "GUFO_EXTENSIONS_DIR": str(args.extensions_dir)},
