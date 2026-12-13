@@ -272,6 +272,16 @@ used (flash attention "auto"): q rounded to binary16, one key at a time,
 the value accumulator kept in binary16. `MUSE_Q4_DIAG=both` runs the two
 together.
 
+Measured (docs/STATUS.md, "Device round (unit muse-q4 ...)"): the GEMV route
+decodes 128 tokens at 12.28 tokens/s against 7.41 on the sixteen-row route,
+with the same greedy ids; the grouped launch prefills 512 tokens at 107.6
+tokens/s against 98.5 (kit `muse-q4-speed-20261213T084832Z`). The parity dumps
+of the three routes are bit-identical. The Q8_K diagnostic brings the layer-1
+residual distance to llama.cpp from 1.1e-2 to 1.3e-2 down to 3.6e-3 to 7.6e-3,
+leaves layer 13 at 2.2e-2 and does not reduce the deeper layers; the attention
+diagnostic changes no figure by more than 1e-3. Where the rest of the distance
+comes from is not attributed.
+
 ### Ordered device steps (for the GPU lane)
 
 Each step needs the one before it. All run through the GPU kit with

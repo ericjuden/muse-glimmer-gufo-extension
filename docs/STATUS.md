@@ -8,12 +8,64 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Device round (unit muse-q4, release 0.3.0, 2026-12-13): measured
+
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0. Every device step ran as a job of the
+shared GPU kit; "kit" names its output directory under the kit's `out/`. A
+job marked `overlap` had a CPU-only job of another unit running beside it, so
+its speeds are not clean (parity is unaffected). Logs are in
+`docs/evidence/device/q4-*` (host paths replaced). No GPU reset, ring timeout
+or page fault appeared in any job's `kernel.txt`.
+
+| Step | Result | Kit |
+| --- | --- | --- |
+| `gpu.q4_tiny` (K1, G-inv, truncate, DraftHost), `gpu.dflash_tiny` | measured. K1 FP32 cache 1.453e-6 (pass), binary16 cache 4.966e-4 (over 1e-4 as written, greedy equal); G-inv bit-identical (appends of 5, 16, one append, 1/16/5/2; both caches); truncate checked; `EmbedRows` 5.25e-8, `HeadArgmax` 24 of 24. dflash_tiny: device drafter against the CPU reference 2.3e-7 to 2.7e-7 (FP32 cache) and 1.2e-4 to 1.4e-4 (binary16), proposals equal; D1 on the tiny pair (3 prompts, maxima 1 to 3, 40 tokens) equal (the random tiny drafter is never accepted: 672 drafted, 0 accepted) | `muse-q4-tiny-20261213T074659Z` (sixteen-row decode route), `muse-q4-tiny-20261213T075332Z` (GEMV decode route) |
+| Load smoke (probe) | measured: 731 tensors uploaded as stored, 15,865,108,480 bytes in 2.79 to 2.86 s; open 3.1 to 3.3 s; claim 16.341 GB at context 8192, free device memory down by 16.96 GB | every parity and speed job (`probe-smoke.log`) |
+| `gpu.q4_kernels` (K2) | measured, pass: 8 classes (Q4_K 6656x19968, 6656x4096, 19968x6656, 256x6656, 4096x6656; Q5_K 6656x4096 and 64 head rows; 64 embedding rows) within 2.47e-7 to 2.95e-7 (gate 1e-5); embedding rows bit-equal; row independent; grouped launch and GEMV give the same bits for every class | `muse-q4-parity-20261213T074717Z` |
+| `gpu.q4_parity` (Q-T4) and `compare_reference.py` (Q-T2, Q-T3, Q-T5, drift against v1) | measured. Q-T2 pass (415 of 415, worst 3.21e-2); Q-T3 fails as written (5 of 8, every difference at reference margin < 0.5); Q-T4 pass; Q-T5 fails as written (worst 0.247); drift against BF16 v1: top-1 0.882 overall and 0.978 at v1 margin >= 1.0, greedy 5 of 8 (llama.cpp: 0.870, 0.978, 5 of 8) | `muse-q4-parity-20261213T074717Z` (sixteen-row decode route) |
+| Parity rerun with the GEMV decode route, and diagnostic `q8k` | measured: dump bit-identical to the first run (57 tensors); `q8k` (Q8_K rounding of every projection input): Q-T3 6 of 8, Q-T5 layer 1 3.6e-3 to 7.6e-3, layer 13 2.2e-2 to 2.3e-2, worst 0.282 | `muse-q4-parity-20261213T075342Z` (overlap) |
+| Parity rerun with the grouped prefill launch, diagnostics `fa16` and `both` | measured: dump bit-identical to the first run; `fa16` (llama.cpp's binary16 flash-attention arithmetic) changes no figure by more than 1e-3; `both` Q-T3 6 of 8, Q-T5 worst 0.275, Q-T2 worst 6.0e-2 | `muse-q4-parity-20261213T080140Z` (overlap) |
+| Three-way residuals at layers 13, 25, 37, 51 (`tools/compare_taps_three_way.py`, CPU, on the run-3 dump) | device-to-BF16 / llama.cpp-to-BF16 mean distance 0.074/0.077, 0.146/0.155, 0.250/0.258, 0.547/0.555; device closer on 8, 8, 7, 6 of 8 prompts (`docs/artifacts/q4-taps-three-way.json`) | from `muse-q4-parity-20261213T080140Z` |
+| Speed, first run (`muse_glimmer_q4_probe`) | measured: decode 128 tokens 12.07 tokens/s (GEMV route) and 7.39 (sixteen-row route), same ids; prefill 512 tokens 98.2 tokens/s (before the grouped launch) | `muse-q4-speed-20261213T075729Z` (overlap) |
+| Speed, clean rerun, with the drafter table | measured, no overlap: decode 128 tokens **12.28 tokens/s** (GEMV) and 7.41 (sixteen-row), same ids; prefill 512 tokens 107.6 tokens/s grouped, 98.5 with one launch per sixteen rows; load 3.06 to 3.13 s; drafter table as in the dflash row, now clean: prose 11.38 to 18.12, tool-calling 9.37 to **24.36** tokens/s (maxima 0 to 15) | `muse-q4-speed-20261213T084832Z` |
+| `gpu.dflash` (D1, D2) | measured, pass: D1 8 of 8 prompts identical at maxima 4 and 15 (64 tokens); D2 6.97 accepted per round on the tool prompt at 15 (32 rounds, 458 drafted, 223 accepted); drafter claim 1.806 GB, uploaded in 0.48 s | `muse-q4-dflash-20261213T081056Z` (overlap) |
+| `gpu.dflash --bench` (prose, tool; 256 tokens; maxima 0, 3, 4, 8, 15) | measured, every run's ids equal to the maximum-0 run. Prose: 10.70, 14.77, 11.01, 11.32, 13.03 tokens/s; 1.82 to 2.91 accepted per round (934 drafted, 189 accepted at 15, llama.cpp CPU: 944, 189). Tool: 8.84, 13.46, 14.59, 17.84, 22.75 tokens/s; 2.22 to 6.97 per round. Peak GTT 18.72 GB | `muse-q4-dflash-20261213T081056Z` (overlap) |
+| `gufo serve llm` from an SDK-route install (`tools/serving_check.py` with the drafter off, at 4, at 15; `tools/bench_decode.py`; `gufo prompt`) | first job: every serving check passed (16 with the drafter off, 18 with it on, greedy texts equal across the three), `gufo prompt` answered; the bench stopped after its first server with "Address already in use" (fixed: a port per server) | `muse-q4-serve-20261213T081959Z` |
+| The same, after the fix | measured, pass, rc 0, no overlap: serving checks as above, including reasoning effort low and high (both 200; "low" changes the text); ready in 4.0 s (6.0 s with the drafter). Served 256-token decode: prose 11.07 (off), 15.55 (3), 16.79 (4), 18.12 (8), 20.88 (15) tokens/s; tool-calling 10.12, 15.59, 16.08, 18.34, **24.60**; greedy text independent of the draft maximum. 1925-token prompt: 32.2 s to the first token. Peak GTT 18.90 GB | `muse-q4-serve-20261213T084026Z` |
+| `gpu.q4_vision` and one served image request (V-Q) | measured: served answer begins with llama.cpp's 16 greedy tokens (text, 90 characters; 321 prompt tokens on both sides): main clause passes as text. Stage A, K-quant projector against the official BF16 tower through the same device code: 0.138 against the test's 0.1, fails. Stage B not run (the capture has no image ids). Tower 3.84 GB, uploaded in 6.4 s; peak GTT 23.46 GB | `muse-q4-vision-20261213T085448Z` |
+
+Fixes and changes made in this round, each found by a device run:
+
+1. **Decode route.** The first parity run decoded at 5.5 to 6.7 tokens/s:
+   every one-token product ran on the padded sixteen-row kernel. K2 had shown
+   that the vendored GEMV gives the same bits for every class, so one-row
+   products now use it (`GgufEngineOptions::gemv_decode`, on): 12.07 tokens/s
+   on the same probe (`muse-q4-speed-20261213T075729Z`, overlap), same greedy
+   ids as the sixteen-row route over 128 tokens, parity dump bit-identical,
+   G-inv bit-identical on the tiny model, D1 equal on the real model.
+2. **Grouped prefill launch.** K2 had shown "grouped bits same", so full
+   64-row prefill spans run as one four-group launch
+   (`GgufEngineOptions::grouped`, on): parity dump bit-identical.
+3. **Diagnostics** (`emulate_q8k_activations`, `emulate_llama_cpu_attention`,
+   off; the provider never sets them) and `tools/compare_taps_three_way.py`,
+   to tell a device error from llama.cpp's own CPU arithmetic for Q-T5.
+4. **`tools/serving_check.py`** sends one request at reasoning effort "low"
+   and one at "high" and records them; `--image-text-first` asks in the order
+   of llama.cpp's image capture (the first order differed from it).
+5. **`tools/bench_decode.py`** gives each server its own port (the bench of
+   the first serve job stopped after one server: the closed connections held
+   the port).
+6. **`gpu.q4_vision`** reports stage B as not run when the capture holds no
+   image case, instead of failing on the missing record.
+
+Lane time of this unit's device jobs (admission to end): about 34 minutes over
+eleven jobs, before the by-URL smoke of the filing.
+
 ## Release 0.3.0 integration (package Q8, 2026-12-13): what branch `q4-int` contains
 
-Labels as above. Nothing of the quantized model has run on a device: every
-device gate (K1, G-inv, K2, Q-T2 to Q-T5, D1, D2, V-Q) and every speed or
-memory figure is **not run**. The package sections below keep the labels they
-had when written; this section supersedes them for the integrated tree.
+Labels as above. Written before the device round above, which supersedes its
+"not run" labels. The package sections below keep the labels they had when
+written; this section supersedes them for the integrated tree.
 
 | Item | State |
 | --- | --- |

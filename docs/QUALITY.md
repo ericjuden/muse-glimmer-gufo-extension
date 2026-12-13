@@ -4,12 +4,70 @@
 
 ### In short
 
-To be filled by the hardware unit, weakest result first. At the time of this
-integration nothing of the quantized model has run on a device: every gate
-below is **written before results**, and the "not run" list names what is open.
-The CPU side (the reference capture, the tiny model, the file readers, the
-tokenizer, the speculation loop on scripted engines) is tested and listed in
-[STATUS.md](STATUS.md).
+Measured on the device (gfx1151, Gufo 0.41.0, Linux 7.4.0-rc6, 2026-12-13),
+weakest result first:
+
+1. **Q-T5 fails as written from layer 25 on, and passes restated.** The
+   last-position residual of the device against llama.cpp's CPU run of the
+   same GGUF is 1.1e-2 to 1.3e-2 after layer 1 and 2.2e-2 to 2.3e-2 after
+   layer 13 on every prompt, then grows: at most 5.7e-2 after layer 25, 0.104
+   after layer 37 and 0.247 after layer 51 (gate 5e-2). Against the
+   transformers BF16 capture, at the four layers both captures tap (13, 25,
+   37, 51), the device is no farther than llama.cpp is: the ratio of the mean
+   distances is 0.96, 0.95, 0.97 and 0.99, and the device is the closer of
+   the two on 29 of 32 (layer, prompt) cells. That restated gate was written
+   after the result, as 0.1.0's T5-fp32 was. Two diagnostics that emulate
+   parts of llama.cpp's CPU arithmetic on the device (its Q8_K rounding of
+   every projection input; its binary16 flash-attention accumulator) remove
+   40 to 70 percent of the layer-1 distance and none of the deeper one, so
+   the cause of the remaining device-to-llama.cpp distance is **not
+   attributed**. What the restated gate checks is that the device is no
+   farther from BF16 than llama.cpp's own CPU arithmetic is.
+2. **Q-T3 fails as written: 5 of 8 prompts give identical 32 greedy ids
+   (gate 6).** Each of the three differs first where llama.cpp's own margin
+   is under 0.5 (code at token 30, margin 0.18; factual at 3, 0.41;
+   multiturn at 4, 0.19), as the gate's second clause requires. With
+   llama.cpp's Q8_K activation rounding emulated on the device, 6 of 8 are
+   identical. Against BF16 the device's greedy ids are identical on 5 of 8
+   prompts, the same count as llama.cpp's.
+3. **V-Q passes on its main clause, compared as text, and the projector's
+   features are 0.138 from the official tower.** The served image request
+   (the quantized projector, the question before the image as in llama.cpp's
+   capture) has llama.cpp's 321 prompt tokens and its answer begins with
+   llama.cpp's 16 greedy tokens exactly (90 characters). The capture holds the
+   16 ids and their text but no prompt ids and no margins, and the response
+   gives text, so this is a text comparison, a weaker oracle than ids. Image
+   features against llama.cpp's were not captured. The test's own check of the
+   K-quant projector against the official BF16 tower, through the same device
+   tower code, measures 0.138 against its 0.1: the difference is the weights.
+4. **K1 with the shipped binary16 K/V cache is 4.97e-4 against the gate's
+   1e-4** on the tiny model; with an FP32 cache it is 1.45e-6 (the gate
+   separates kernel and graph error from cache rounding; greedy ids equal in
+   both). The real-model gates run with the binary16 cache.
+5. **Prefill is slow.** 107.6 tokens/s at 512 tokens (probe); a served
+   1925-token prompt takes 32.2 s to its first token (about 60 tokens/s). The
+   prefill runs in 64-row chunks with one attention pass per row; nothing
+   faster was written for this release.
+6. **Everything else passes as written.** K2: every (type, shape) class of
+   the file within 2.95e-7 of exact dequantization (gate 1e-5). G-inv: appends
+   of 1, 5 and 16 rows and truncate-then-re-append bit-identical. Q-T2: 415 of
+   415 confident positions give llama.cpp's top-1, last-position logits within
+   3.2e-2 (gate 5e-2). Q-T4: two runs identical, and three parity jobs (two
+   decode routes, two prefill launches) give bit-identical dumps. D1: drafted
+   greedy ids equal undrafted ones on 8 of 8 prompts at draft maxima 4 and 15
+   (and the tool and prose prompts at 3, 4, 8 and 15, 256 tokens). D2: 6.97
+   accepted draft tokens per round on the tool-calling prompt at maximum 15
+   (gate 4; llama.cpp's own CPU run gave about 5.7).
+7. **Serving passes.** From a module installed by the SDK route, `gufo serve
+   llm` passes every check of `tools/serving_check.py` with the drafter off, at
+   4 and at 15 (non-stream, stream, stop sequence, context-limit 400, long
+   prompt, tool prompt, native tools refused, reasoning effort low and high),
+   with greedy texts equal across the three; `gufo prompt` answers. Decode:
+   **12.28 tokens/s undrafted** on the probe (llama.cpp reports 11.4 to 13.8
+   for this file), 11.07 served; with the drafter at 15, **24.6 tokens/s on a
+   tool-calling turn and 20.9 on prose** served. Memory: 16.96 GB for the
+   model, 1.87 GB more for the drafter, 3.84 GB more for the image tower on
+   the first image.
 
 ### Gates (written before results; copied from the plan, 2026-12-13)
 
@@ -42,10 +100,53 @@ original wording is kept.
 
 ### Measured on the device
 
-Not run yet. The tables of [README.md](../README.md) and this section are filled
-from the kit output directories of the steps `muse-q4-tiny`, `muse-q4-parity`,
-`muse-q4-speed`, `muse-q4-dflash`, `muse-q4-serve` and `muse-q4-vision`
-([RECIPES.md](RECIPES.md), "Q4").
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0, 2026-12-13. "Kit" names the output
+directory of the shared GPU kit; logs are in `docs/evidence/device/q4-*` (host
+paths replaced). `overlap` marks a job that had a CPU-only job of another unit
+beside it: its speeds are not clean, its numerics are unaffected.
+
+| Gate | Result | Kit |
+| --- | --- | --- |
+| K1 | FP32 cache: worst tap or logits rel L2 1.453e-6, greedy equal: **pass**. Binary16 cache (shipped): 4.966e-4, greedy equal: **over 1e-4 as written**; the excess is the cache rounding, which the FP32 case excludes | `muse-q4-tiny-20261213T074659Z`, `muse-q4-tiny-20261213T075332Z` (`q4-tiny.log`) |
+| G-inv | appends of 5 and 16 rows, one append of the whole prompt, and 1/16/5/2 splits bit-identical to single-token appends, both caches; truncate then re-append bit-identical to a fresh run: **pass** | same |
+| K2 | 8 (type, shape) classes, worst 2.949e-7; embedding rows bit-equal; a row's result independent of the other rows; the grouped launch and the GEMV give the same bits for every class: **pass** | `muse-q4-parity-20261213T074717Z` (`q4-k2-kernels.log`) |
+| Q-T1 | 8 of 8 (reference side, CPU) | `docs/artifacts/reference-q4v1.json` |
+| Q-T2 | 415 of 415 positions with reference margin >= 1.0 give llama.cpp's top-1; worst last-position logits rel L2 3.21e-2 (factual): **pass** | `muse-q4-parity-20261213T074717Z` (`q4-parity1-compare.log`) |
+| Q-T3 | 5 of 8 prompts give identical 32 greedy ids: **fails as written** (gate 6). The three others first differ at code token 30 (reference margin 0.18), factual token 3 (0.41), multiturn token 4 (0.19), all below 0.5 as the second clause asks | same |
+| Q-T4 | two device runs identical: **pass**. The dumps of the three parity jobs (sixteen-row decode; GEMV decode; GEMV decode with the grouped prefill launch) are also bit-identical, 57 tensors each | `muse-q4-parity-20261213T074717Z`, `-075342Z`, `-080140Z` (`q4-parity*-same-as-run1.txt`) |
+| Q-T5 | last-position residual against llama.cpp: layer 1 1.1e-2 to 1.3e-2, layer 13 2.2e-2 to 2.3e-2, layer 25 4.2e-2 to 5.7e-2, layer 37 6.9e-2 to 0.104, layer 49 0.129 to 0.242, layer 51 0.115 to 0.247: **fails as written** from layer 25 | `muse-q4-parity-20261213T074717Z` |
+| Q-T5, restated after the result | at the layers both captures tap (13, 25, 37, 51), the device is no farther from the transformers BF16 capture `v1` than llama.cpp is: mean distance ratio 0.960, 0.948, 0.970, 0.986 (gate <= 1.0); device the closer on 8, 8, 7 and 6 of 8 prompts: **pass** (`docs/artifacts/q4-taps-three-way.json`) | `muse-q4-parity-20261213T080140Z` dump, compared on the CPU |
+| D1 | drafted greedy ids equal undrafted ones on 8 of 8 prompts x 64 tokens at maxima 4 and 15, and on the tiny pair (CPU and device): **pass**. Also every 256-token run of the table below, at maxima 3, 4, 8 and 15, and every served request at maxima 4 and 15 | `muse-q4-dflash-20261213T081056Z` (overlap), `muse-q4-tiny-20261213T075332Z`, `muse-q4-serve-20261213T084026Z` |
+| D2 | tool-calling prompt at maximum 15: 6.97 accepted draft tokens per round (32 rounds, 458 drafted, 223 accepted), gate >= 4: **pass** | `muse-q4-dflash-20261213T081056Z`; again in `muse-q4-speed-20261213T084832Z` |
+| V-Q | served image request (`gufo serve llm`, drafter at 4, the question before the image as in the capture): 321 prompt tokens, as llama.cpp's; the answer begins with llama.cpp's 16 greedy tokens exactly (90 characters): **pass on the main clause, compared as text** (the capture holds no margins and no prompt ids; the response gives text, not ids). Image features against llama.cpp's: not captured, not run. The test's extra check of the K-quant projector against the official BF16 tower, both through the same device tower code: rel L2 0.138 against its 0.1, **fails**; only the weights differ | `muse-q4-vision-20261213T085448Z` (`q4-vision-*`) |
+
+Information, not gated:
+
+- **Drift against BF16 (`v1`)**: device top-1 agreement 0.882 over all
+  positions and 0.978 where the v1 margin is >= 1.0; greedy ids identical on 5
+  of 8 prompts. llama.cpp on the CPU with the same file: 0.870, 0.978, 5 of 8.
+- **Diagnostics** (`GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K`,
+  `GUFO_MUSE_GLIMMER_Q4_EMULATE_FA16` in the parity test; never set by the
+  provider): with llama.cpp's Q8_K rounding of every projection input
+  emulated, the layer-1 residual distance drops to 3.6e-3 to 7.6e-3 and Q-T3
+  becomes 6 of 8, but layers 13 and later stay as far or farther (worst 0.282);
+  emulating llama.cpp's binary16 flash-attention accumulator changes nothing
+  by more than 1e-3. The remaining device-to-llama.cpp distance after layer 13
+  is not attributed (`muse-q4-parity-20261213T075342Z`,
+  `muse-q4-parity-20261213T080140Z`, both overlap).
+
+Speed and memory (clean jobs, no overlap, unless marked):
+
+| Measure | Value | Kit |
+| --- | --- | --- |
+| Load (probe; local NVMe, warm page cache) | 731 tensors, 15,865,108,480 bytes as stored, uploaded in 2.80 s (5.6 GB/s); open 3.06 to 3.13 s | `muse-q4-speed-20261213T084832Z` |
+| Device memory | claim 16.341 GB at context 8192; free device memory down by 16.962 GB. Drafter claim 1.806 GB, down by 1.871 GB more (111.75 GB free of 137.44 after both). Peak GTT 18.72 GB (probe and drafter jobs), 18.90 GB serving with the drafter | same; `muse-q4-serve-20261213T084026Z` |
+| Decode, 128 tokens, undrafted (probe) | **12.28 tokens/s** (GEMV route; llama.cpp reports 11.4 to 13.8 for this file); 7.41 on the sixteen-row route, same ids | `muse-q4-speed-20261213T084832Z` |
+| Prefill, 512 tokens (probe) | 107.6 tokens/s (grouped launch); 98.5 one launch per sixteen rows | same |
+| Drafter table, 256 tokens (`gpu.dflash --bench`) | prose: 11.38 (max 0), 14.93 (3), 15.55 (4), 16.21 (8), 18.12 (15) tokens/s, 1.82 to 2.91 accepted per round; tool-calling: 9.37, 13.52, 14.68, 17.95, **24.36** tokens/s, 2.22 to 6.97 per round. Every run's ids equal the max-0 run | same |
+| Served (`gufo serve llm`, `tools/bench_decode.py`, 256 tokens) | prose: 11.07 (draft off), 15.55 (3), 16.79 (4), 18.12 (8), 20.88 (15) tokens/s; tool-calling: 10.12, 15.59, 16.08, 18.34, **24.60** tokens/s; acceptance 0.23 to 0.63 (prose), 0.40 to 0.77 (tool); greedy text independent of the draft maximum | `muse-q4-serve-20261213T084026Z` |
+| Served long prompt | 1925 prompt tokens: 32.2 s to the first token (about 60 tokens/s) | same |
+| Image tower | the K-quant projector uploaded as 3.84 GB in 6.4 s; 256 image tokens encoded in 0.35 s; peak GTT 23.46 GB with the model, drafter and tower | `muse-q4-vision-20261213T085448Z` |
 
 ### What ran (CPU, no device)
 
@@ -62,16 +163,21 @@ from the kit output directories of the steps `muse-q4-tiny`, `muse-q4-parity`,
 
 ### Not run
 
-- Every device gate: K1, G-inv, K2, Q-T2 to Q-T5, D1, D2, V-Q.
-- Any speed, memory or load figure of the quantized model; `gufo serve llm`,
-  `gufo prompt` and `gufo chat` with it; a drafted request through the host.
+- Image features against llama.cpp's (no such capture), and V-Q by ids with
+  margins (the capture has neither prompt ids nor margins): V-Q was compared
+  as text.
 - UD-Q5_K_XL and UD-Q6_K_XL on the device (the files and the engine's accepted
   types are CPU-checked only); model ids for them.
-- The vision projector on the device; image features against llama.cpp's (no
-  such capture exists).
-- Prefill faster than the 64-row chunked path; contexts above 32768.
+- Contexts above 8192 on the device (the engine accepts up to 32768); prompts
+  longer than 1925 tokens.
+- Sampling at a temperature above 0, with or without the drafter: every
+  device measurement is greedy.
+- `gufo chat`; more than one session; repeated loads and long-running
+  behaviour.
+- A prefill faster than the 64-row chunked path.
 - The reasoning-channel split; the official chat template (the GGUF carries an
-  older one).
+  older one). Reasoning effort was sent at "low" and "high" and both were
+  answered; "low" changed the text, "high" equals the default.
 - Task-quality benchmarks of any kind.
 
 ## BF16 model and lens (releases 0.1.0 and 0.2.0)

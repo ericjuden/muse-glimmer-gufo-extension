@@ -7,11 +7,14 @@ vision projector. The original BF16 safetensors model (0.1.0) and the Jacobian
 lens (0.2.0) are still in the extension, unchanged. There is no CPU provider:
 the CPU code in this repository is for tests and references only.
 
-**Status of 0.3.0: written, compiled and tested on the CPU only; no number of
-the quantized model has been measured on the device yet.** Every result table
-below says "not run yet" until the hardware unit fills it in
-([docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md)). Releases
-0.1.0 and 0.2.0 were measured on the device; their figures are further down.
+**Status of 0.3.0: measured on the device (gfx1151, Gufo 0.41.0).** Decode
+12.3 tokens/s undrafted and up to 24.6 tokens/s served with the drafter on a
+tool-calling turn (20.9 on prose); 17.0 GB of device memory for the model, 1.9
+GB more for the drafter. Drafted and undrafted greedy ids are identical. Two
+parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
+25) and are reported with their numbers; prefill is slow (about 108 tokens/s at
+512 tokens). Details: [docs/QUALITY.md](docs/QUALITY.md),
+[docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
@@ -31,7 +34,7 @@ below says "not run yet" until the hardware unit fills it in
 
 ## Results
 
-### Quantized model with the drafter (0.3.0): not run yet
+### Quantized model with the drafter (0.3.0), measured
 
 The gates were written before any result ([docs/QUALITY.md](docs/QUALITY.md),
 "Quantized model (release 0.3.0)"). The oracle is llama.cpp b11719 on the CPU
@@ -39,24 +42,25 @@ with the same GGUF; the tight gates are against exact CPU dequantization.
 
 | Check | Gate | Result |
 | --- | --- | --- |
-| K1 tiny K-quant model against its FP32 reference | rel L2 <= 1e-4, greedy equal | not run yet |
-| G-inv appends of 1, 5, 16 rows equal single-token appends; truncate then re-append | bit-identical | not run yet |
-| K2 each (type, shape) class of the real file against exact dequantization | rel L2 <= 1e-5 | not run yet |
-| Q-T1 token ids against llama.cpp | 8 of 8 | cpu-tested: 8 of 8 (reference side) |
-| Q-T2 top-1 on confident positions; last-position logits | >= 99%; rel L2 <= 5e-2 | not run yet |
-| Q-T3 32 greedy ids against llama.cpp | >= 6 of 8 identical | not run yet |
-| Q-T4 two device runs | identical | not run yet |
-| Q-T5 residuals at layers 1, 13, 25, 37, 49, 51 | rel L2 <= 5e-2 | not run yet |
-| D1 drafted greedy ids equal undrafted, maxima 4 and 15 | identical | not run yet |
-| D2 accepted draft tokens per round, tool-calling prompt, maximum 15 | >= 4 | not run yet |
-| V-Q 16 greedy ids on an image prompt (the quantized projector) | identical or first difference at margin < 0.5 | not run yet |
+| K1 tiny K-quant model against its FP32 reference | rel L2 <= 1e-4, greedy equal | pass with an FP32 cache (1.45e-6); **4.97e-4 with the shipped binary16 cache**, greedy equal |
+| G-inv appends of 1, 5, 16 rows equal single-token appends; truncate then re-append | bit-identical | pass |
+| K2 each (type, shape) class of the real file against exact dequantization | rel L2 <= 1e-5 | pass, worst 2.95e-7 |
+| Q-T1 token ids against llama.cpp | 8 of 8 | pass, 8 of 8 (reference side) |
+| Q-T2 top-1 on confident positions; last-position logits | >= 99%; rel L2 <= 5e-2 | pass: 415 of 415; worst 3.21e-2 |
+| Q-T3 32 greedy ids against llama.cpp | >= 6 of 8 identical | **fails as written: 5 of 8**; each difference at llama.cpp margin < 0.5 (0.18, 0.41, 0.19) |
+| Q-T4 two device runs | identical | pass, bit-identical |
+| Q-T5 residuals at layers 1, 13, 25, 37, 49, 51 | rel L2 <= 5e-2 | **fails as written** from layer 25: worst 0.247 (layer 51); layers 1 and 13 at most 2.3e-2 |
+| Q-T5 restated: distance to BF16 transformers, device against llama.cpp | device <= llama.cpp | pass: ratio 0.95 to 0.99 at layers 13, 25, 37, 51 |
+| D1 drafted greedy ids equal undrafted, maxima 4 and 15 | identical | pass, 8 of 8 at both |
+| D2 accepted draft tokens per round, tool-calling prompt, maximum 15 | >= 4 | pass, 6.97 |
+| V-Q 16 greedy ids on an image prompt (the quantized projector) | identical or first difference at margin < 0.5 | pass, compared as text (the capture holds no margins); projector features 0.138 from the official BF16 tower |
 
 | Measure | Value |
 | --- | --- |
-| Load time; device memory claimed (computed 16.3 GB at context 8192, 18.1 GB with the drafter) and measured | not run yet |
-| Decode tokens/s without the drafter (llama.cpp reports 11.4 to 13.8 for this file) | not run yet |
-| Decode tokens/s with the drafter, maxima 0, 3, 4, 8, 15, prose and tool-calling prompts; acceptance | not run yet |
-| Prefill tokens/s at 512 tokens | not run yet |
+| Load time; device memory | 3.1 s from a warm page cache (15.9 GB uploaded in 2.8 s); claim 16.34 GB at context 8192, measured 16.96 GB; drafter 1.87 GB more; image tower 3.84 GB more on the first image; peak GTT 18.9 GB serving with the drafter, 23.5 GB with an image |
+| Decode tokens/s without the drafter (llama.cpp reports 11.4 to 13.8 for this file) | 12.28 (probe, 128 tokens); 11.07 served (256 tokens) |
+| Decode tokens/s served with the drafter, maxima 0, 3, 4, 8, 15 (256 tokens) | prose 11.07, 15.55, 16.79, 18.12, 20.88 (acceptance 0.63 to 0.23); tool-calling 10.12, 15.59, 16.08, 18.34, 24.60 (acceptance 0.77 to 0.40) |
+| Prefill tokens/s | 107.6 at 512 tokens (probe); a 1925-token prompt takes 32.2 s to its first token |
 
 ### BF16 model (0.1.0), measured
 
@@ -109,8 +113,10 @@ build itself then needs no network.
   src/muse_glimmer/tokenizer-rs/Cargo.toml` (into `CARGO_HOME`); the build uses
   `cargo --frozen`, so it never touches the network. Configure prints the command
   when the crates are missing.
-- A GPU with about 17 GB free for the quantized model (computed: 16.3 GB at
-  context 8192, 18.1 GB with the drafter, about 24 GB with the first image);
+- A GPU with about 19 GB free for the quantized model with the drafter
+  (measured at context 8192: 17.0 GB for the model, 1.9 GB more for the
+  drafter, 3.8 GB more for the image tower on the first image; peak GTT 23.5
+  GB with all three);
   about 57 GB for BF16 text (61 GB with image input, computed) and about 62 GB
   for the lens (61.5 GB measured).
 
@@ -190,13 +196,16 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Limits
 
-- **Quantized model (0.3.0): not measured.** Every statement about its speed,
-  parity and acceptance waits for the hardware unit. Context default 8192,
-  maximum 32768; one session; no native `tools` field (tool definitions go in
-  the system text); the reasoning channel is not split; the GGUF's embedded chat
-  template lacks two later changes of the official one (docs/RUNNER.md). Image
-  input for the quantized model is on by default
-  (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`) and is claimed only if V-Q passes.
+- **Quantized model (0.3.0).** Measured on gfx1151 only. Q-T3 and Q-T5 fail
+  as written against llama.cpp (docs/QUALITY.md); prefill is slow (about 108
+  tokens/s at 512 tokens, 32 s for a 1925-token prompt). Context default 8192,
+  maximum 32768 (only 8192 measured); one session; greedy decoding is what was
+  measured; no native `tools` field (tool definitions go in the system text);
+  the reasoning channel is not split; the GGUF's embedded chat template lacks
+  two later changes of the official one (docs/RUNNER.md). Image input for the
+  quantized model is on by default (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`): its
+  answer on the test image matches llama.cpp's 16 tokens as text, and the
+  K-quant projector's features are 0.138 from the official BF16 tower.
   UD-Q5_K_XL and UD-Q6_K_XL files open and decode correctly on the CPU, but this
   release names no model id for them.
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
@@ -232,7 +241,7 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
-| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
+| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
 
 ## Tests
 

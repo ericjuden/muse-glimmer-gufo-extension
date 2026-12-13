@@ -1,0 +1,12 @@
+       0 prose                        11.07 tok/s  drafted     0 accepted     0  acceptance None
+       0 toolcall                    10.116 tok/s  drafted     0 accepted     0  acceptance None
+       3 prose                       15.553 tok/s  drafted   264 accepted   166  acceptance 0.6288
+       3 toolcall                    15.586 tok/s  drafted   230 accepted   178  acceptance 0.7739
+       4 prose                       16.788 tok/s  drafted   327 accepted   173  acceptance 0.5291
+       4 toolcall                    16.079 tok/s  drafted   294 accepted   181  acceptance 0.6156
+       8 prose                       18.119 tok/s  drafted   579 accepted   182  acceptance 0.3143
+       8 toolcall                    18.336 tok/s  drafted   470 accepted   195  acceptance 0.4149
+      15 prose                       20.879 tok/s  drafted   867 accepted   197  acceptance 0.2272
+      15 toolcall                    24.595 tok/s  drafted   539 accepted   216  acceptance 0.4007
+{"status": "passed", "receipt": "<work>/gpu-kit/out/muse-q4-serve-20261213T084026Z/bench/receipt.json"}
+bench_decode rc=0
