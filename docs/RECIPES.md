@@ -1,8 +1,9 @@
 # Recipes
 
 Exact commands for the compute host, from staging to a served request, for
-hardware units U1 (text, release 0.1.0) and U2 (lens, release 0.2.0, branch
-`lens`). Paths are placeholders:
+hardware units U1 (text, release 0.1.0) and U2 (lens, release 0.2.0; built
+on the `lens` branch of the development history, merged after 0.1.0). Paths are
+placeholders:
 
 | Placeholder | Meaning |
 | --- | --- |
@@ -53,7 +54,7 @@ ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W \
 ```
 
 Expected: 11 tests, all passing; `muse_glimmer.weight_map_real` is skipped
-when no model directory is given (the `lens` branch adds `lens_file`,
+when no model directory is given (release 0.2.0 adds `lens_file`,
 `lens_contract`, `lens_reference_tiny` and `lens_file_real`). Lint, and the SDK-route install into an empty store and
 an empty HOME (it prints the store directory, called `M` below):
 
@@ -179,12 +180,12 @@ restage the `lens` checkout to its own directory name, rebuild, run the CPU
 tests (three more: `lens_file`, `lens_contract`, `lens_reference_tiny`). The
 lens file is `$LIB/gufoext-muse-glimmer-30b-jacobian-lens`; the
 v1 capture needs its lens part (rerun the capture payload otherwise). Lens
-payloads are on the `lens` branch (`tools/dev/payloads/muse-lens-*.sh`):
+payloads are `tools/dev/payloads/muse-lens-*.sh`:
 `muse-lens-tiny` (300 s, 8 GiB), `muse-lens-parity` (2400 s, gate L1),
 `muse-lens-serve` (1500 s, `gufo serve decision`, `POST /v1/systemone`), and
 `muse-lens-u2`, which runs parity and then serve in one lane visit (3000 s,
 62 GiB: the measured peak was 61.5 GB of GTT, about 57 GiB, plus the host
-process). See `docs/LENS.md` on that branch.
+process). See `docs/LENS.md`.
 
 The lens checkout is staged as `$W/muse-glimmer-gufo-extension-lens` and built
 with `NAME=muse-glimmer-gufo-extension-lens`. Its Cargo.lock is the one on

@@ -209,10 +209,23 @@ replaced, under `docs/evidence/device/` and the response bodies under `docs/arti
 
 Speed numbers are not clean: the kit marked both device jobs with `overlap` (CPU-only jobs of other models ran beside
 them). Run 1 of the served path used the BF16 soft-cap; its requests answered too (1.35 s and 0.42 s), and its
-response bodies are kept as `docs/artifacts/lens-run1-*.json` for comparison. The commit that was built and measured
-is the fix commit; later commits change formatting, payload comments and documentation only.
+response bodies are kept as `docs/artifacts/lens-run1-*.json` for comparison.
+
+**Measured build and released tree.** The measured build is development commit `5708830` (the fix commit, then on
+development `main` at `4b04da7`). Release 0.2.0 is that work merged onto the 0.1.0 tree (development `main` at
+`1f0c73c`, published as `373d39a`); the merged development head is `c42b2de`, and the commits after it change
+documents and development-tool comments only. Compiled sources that differ between `5708830` and `c42b2de`: `src/muse_glimmer/hip/engine_hip.hip`
+(one line break inside the `SoftcapF32` call of the lens read-out; the same tokens), `src/muse_glimmer/runner.cpp`
+(the text runner's 16 MiB RAM-cache claim and its cold-start reconcile at position 0, both from 0.1.0's device round;
+the lens provider has its own decision runner in `lens_provider.cpp` and calls neither) and
+`tests/vision/gpu_vision_test.cpp` (an optional feature dump, test only). No source on the lens path changed (engine
+forward pass and taps, head read-out, J product, lens service and runner, weight loader, lens reader, tokenizer,
+`extension.cmake`), so L1 and the served path were not rerun on the merged head. The install by URL of the tagged
+0.2.0 commit sends one lens request and one text request through the installed module on the GPU; it runs after
+tagging (a commit cannot record a check of itself) and its result is in the registry pull request.
 
 **Not run:** prompts in the fitted regime (128-token WikiText prompts, positions 16 and later), image-token positions,
 `messages` requests through the chat template on the device, `gufo decide`, prompts longer than 11 tokens on the
 device, more than 51 rows per request, repeated-load or long-running behaviour, a speed measurement with the
-machine to itself, and the install by URL from a tagged public commit (done at filing).
+machine to itself, and `gufo model install muse-glimmer-30b-jlens` followed by serving by name (the runs used local
+directories holding the pinned files).

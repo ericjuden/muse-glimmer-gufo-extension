@@ -29,6 +29,10 @@ weakest result first:
 4. **Slow dense decode:** 3.4 to 3.5 tokens/s through `gufo serve llm` and
    `gufo prompt` (3.4 to 4.0 in the parity test), measured while CPU-only jobs
    ran on the same host (not a clean speed figure).
+5. **Lens (release 0.2.0): L1 passes as written, after one fix round**, on
+   2 prompts of 11 tokens, all outside the lens's fitted positions (16 and
+   later). It shows that the device computes what the reference computes, not
+   that the lens is good there. Details in "Lens (release 0.2.0)" below.
 
 ## Gates (written before any result)
 
@@ -189,8 +193,11 @@ directory and pickle read without loading matrix data).
 
 Lens, not run: prompts in the fitted regime (positions 16 and later of
 128-token text), image-token positions, `messages` requests on the device,
-`gufo decide`, a clean speed measurement, the install by URL from the tagged
-commit (at filing).
+`gufo decide`, a clean speed measurement. L1 and the served lens path were
+measured on development commit `5708830`; the release merges it with the 0.1.0
+tree, and no source on the lens path differs ([LENS.md](LENS.md) section 9).
+The install by URL of the tagged commit runs after tagging and is reported in
+the registry pull request.
 
 ## What ran (CPU, no device)
 

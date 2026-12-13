@@ -11,14 +11,22 @@ generation passes its decision gates against transformers. Two closeness gates
 pass when restated against an FP32 run ([docs/QUALITY.md](docs/QUALITY.md)).
 [docs/STATUS.md](docs/STATUS.md) names the kit run behind every claim.
 
-**Release 0.2.0 (this branch, `lens`)** adds `muse_glimmer_jlens`, a decision
-provider that reads the Jacobian lens of
-`eyes-ml/Muse-Glimmer-30B_jacobian-lens` on the same GPU engine
-(`gufo serve decision`, `POST /v1/systemone`); see [docs/LENS.md](docs/LENS.md).
-Measured on gfx1151: gate L1 passes (top-1 agreement 0.973, mean top-1
-probability difference 0.0012, after one fix round), and `gufo serve decision`
-answers a 51-layer request in 0.65 s with about 61.5 GB of device memory
-(docs/LENS.md section 9).
+**Release 0.2.0** adds `muse_glimmer_jlens`, a decision provider that reads
+the Jacobian lens of `eyes-ml/Muse-Glimmer-30B_jacobian-lens` (Apache-2.0) on
+the same GPU engine (`gufo serve decision`, `POST /v1/systemone`); see
+[docs/LENS.md](docs/LENS.md). Measured on gfx1151: gate L1 passes (top-1
+agreement 0.973, mean top-1 probability difference 0.0012, after one fix
+round), and `gufo serve decision` answers a 51-layer request in 0.65 s with
+about 61.5 GB of device memory (docs/LENS.md section 9).
+
+## Releases
+
+- **0.2.0**: the Jacobian lens as a second provider, `muse_glimmer_jlens`
+  (capability `decision`, model id `muse-glimmer-30b-jlens`, option
+  `--muse-lens`). The text path is the same as in 0.1.0; the shared engine
+  gains an FP32 soft-cap read-out that only the lens uses.
+- **0.1.0**: Muse-Glimmer-30B text generation with image input on the GPU
+  (`muse_glimmer`, model id `muse-glimmer-30b`).
 
 ## Results
 
@@ -52,8 +60,9 @@ not idle-host figures.
 
 ## Install
 
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.1.0
-    gufo model install muse-glimmer-30b      # 59.6 GB, pinned revision 1297fd7d
+    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.2.0
+    gufo model install muse-glimmer-30b         # 59.6 GB, pinned revision 1297fd7d
+    gufo model install muse-glimmer-30b-jlens   # the same model files plus the 4.5 GB lens, revision 71d8434f
 
 Install runs the explicit Cargo fetch first (see Build requirements); the
 build itself then needs no network.
@@ -69,7 +78,8 @@ build itself then needs no network.
   src/muse_glimmer/tokenizer-rs/Cargo.toml` (into `CARGO_HOME`); the build uses
   `cargo --frozen`, so it never touches the network. Configure prints the command
   when the crates are missing.
-- A GPU with about 57 GB free for text (61 GB with image input, computed).
+- A GPU with about 57 GB free for text (61 GB with image input, computed) and
+  about 62 GB for the lens (61.5 GB measured).
 
 ## Use
 
@@ -137,6 +147,11 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   warm page cache). Read the files once beforehand (`cat` them to
   `/dev/null`) so the service does not wait on the network while it holds the
   GPU.
+- **Lens.** Fitted on raw text at positions 16 and later of 128-token prompts;
+  earlier positions, chat markup and image tokens are outside the fit. Gate L1
+  is a parity gate (device against transformers) on 2 prompts of 11 tokens, not
+  a quality measure of the lens ([docs/LENS.md](docs/LENS.md) section 8). Up to
+  2,048 prompt tokens and 4,096 read-out rows per request.
 
 ## Gufo compatibility
 
@@ -146,7 +161,7 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
-| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured (docs/QUALITY.md) |
+| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
 
 ## Tests
 
@@ -163,6 +178,8 @@ Device tests (`muse_glimmer.gpu.*`) and the exact job commands are in
 MIT for this code; the adapted parts carry Apache-2.0 or BSD-3-Clause terms
 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The model weights are
 Apache-2.0 from the model's own repository and are not part of this repository.
+The lens file (`eyes-ml/Muse-Glimmer-30B_jacobian-lens`) is Apache-2.0 from its
+own repository and is not part of this repository either.
 
 This is an independent community extension. It is not made, reviewed or
 endorsed by Meta or by the Gufo project. It was written with Claude Code.
