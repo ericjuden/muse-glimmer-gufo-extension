@@ -243,24 +243,43 @@ def print_report(rep, prior):
             extra = "   %.3e" % rep["bf16"]["device"][l] if dev else ""
             print("%5s  %.3e    %.3e%s" % (l, v, rep["bf16"]["llama"][l], extra))
     if prior:
-        print("\nEarlier device-to-llama (docs/artifacts/q4-taps-three-way.json, same cases, last position) beside exact-to-llama")
-        print("layer  earlier device->llama   exact->llama")
+        print("\nEarlier device-to-llama (docs/artifacts/q4-taps-three-way.json, same cases, last position, "
+              "denominator llama.cpp) beside the exact run's distance to llama.cpp, same denominator")
+        print("layer  earlier device->llama   exact->llama   lower bound on device->exact (triangle)")
         for l, v in prior.items():
-            if int(l) < n:
-                print("%5s  %.3e               %.3e" % (l, v, rep["exact_to_llama"]["mean"][int(l)] if rep["rows"] == "last" else float("nan")))
+            print("%5s  %.4e             %.4e     %.1e" % (l, v["earlier_device_to_llama"], v["exact_to_llama_same_denominator"],
+                                                          v["lower_bound_device_to_exact"]))
     print("\nVERDICT: " + rep["verdict"])
     for k, v in rep["verdict_detail"].items():
         print("  %s: %s" % (k, v))
 
 
 def prior_device_to_llama(path, cases):
-    """Mean earlier device-to-llama distance per shared tap over the given cases (those the file holds)."""
+    """{layer: {case: earlier device-to-llama distance}} at the shared taps, for the given cases."""
     data = json.loads(Path(path).read_text())
     out = {}
     for layer in data["layers"]:
-        vals = [c[str(layer)]["device_vs_llama"] for name, c in data["cases"].items() if name in cases]
+        vals = {name: c[str(layer)]["device_vs_llama"] for name, c in data["cases"].items() if name in cases}
         if vals:
-            out[str(layer)] = sum(vals) / len(vals)
+            out[str(layer)] = vals
+    return out
+
+
+def prior_table(prior, exact, llama):
+    """Earlier device-to-llama (denominator: llama.cpp's residual) against the exact run's distance to
+    llama.cpp measured the same way. By the triangle inequality the difference is a lower bound on the
+    device-to-exact distance (relative to llama.cpp's norm); a small difference proves nothing by itself."""
+    out = {}
+    for layer, per_case in prior.items():
+        l = int(layer)
+        e2l = {c: rel(exact[c][l, -1], llama[c][l, -1]) for c in per_case if c in exact}
+        if not e2l:
+            continue
+        mean_prior = sum(per_case[c] for c in e2l) / len(e2l)
+        mean_e2l = sum(e2l.values()) / len(e2l)
+        bound = sum(abs(per_case[c] - e2l[c]) for c in e2l) / len(e2l)
+        out[layer] = {"earlier_device_to_llama": mean_prior, "exact_to_llama_same_denominator": mean_e2l,
+                      "lower_bound_device_to_exact": bound}
     return out
 
 
@@ -360,7 +379,9 @@ def main():
         bf16 = {c: v[f"taps.{c}"] for c in cases if f"taps.{c}" in v}
     rep = analyse(exact, llama, device, bf16, a.rows, n, replay, replay_layers)
     rep["alignment_layer13_shift_vs_mean_distance"] = {str(k): v for k, v in alignment(exact, llama).items()}
-    prior = prior_device_to_llama(a.prior_three_way, cases) if a.prior_three_way else None
+    prior = prior_table(prior_device_to_llama(a.prior_three_way, cases), exact, llama) if a.prior_three_way else None
+    if prior:
+        rep["prior_device_to_llama_vs_exact"] = prior
     print_report(rep, prior)
     print("alignment check, exact layer 13 against llama.cpp layer 13+shift: %s" % rep["alignment_layer13_shift_vs_mean_distance"])
     if a.report:
