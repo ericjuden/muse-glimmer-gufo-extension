@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "api_version": ">= 0.3.76",
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
