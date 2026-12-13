@@ -4,7 +4,8 @@
 Adapted from mecattaf/hy-memory-gufo-extension 8f420cae tools/serving_check.py
 (Apache-2.0, same author; MIT here). Changes: no dependency on the Gufo bench
 harness; one non-stream request, one stream request, a stop sequence and a
-context-limit error; a JSON receipt with timings.
+context-limit error, a ~2,000-token prefill request; a JSON receipt with timings
+(Gufo's own `timings` object and Server-Timing header per request).
 
 Run on the compute host inside runtime-test with the GPU allowed (hardware
 step). Only 127.0.0.1 is ever used. The script starts its own server unless
@@ -61,7 +62,8 @@ def post(base: str, body: dict, timeout: float, stream: bool = False):
     if not stream:
         with response:
             text = response.read().decode()
-        return response.status, text, time.monotonic() - start, None
+        # the 4th value of a non-stream call is the Server-Timing header (Gufo's ttft;dur=...)
+        return response.status, text, time.monotonic() - start, response.headers.get("Server-Timing")
     first = None
     events = []
     with response:
@@ -87,6 +89,18 @@ def stream_text(events: list[str]) -> tuple[str, str | None]:
         text.append(choice.get("delta", {}).get("content") or "")
         finish = choice.get("finish_reason") or finish
     return "".join(text), finish
+
+
+def stream_timings(events: list[str]):
+    """Gufo's own `timings` object from the last stream chunk that carries one."""
+    found = None
+    for payload in events:
+        if payload == "[DONE]":
+            continue
+        chunk = json.loads(payload)
+        if isinstance(chunk.get("timings"), dict):
+            found = chunk["timings"]
+    return found
 
 
 def main() -> int:
@@ -149,17 +163,20 @@ def main() -> int:
         question = [{"role": "user", "content": "Name three primary colours, one per line."}]
 
         # 1. one non-stream request (greedy, so the text is reproducible)
-        status, text, took, _ = post(base, {"model": args.model, "messages": question,
-                                            "stream": False, "temperature": 0,
-                                            "max_tokens": args.max_tokens}, args.timeout)
+        status, text, took, server_timing = post(base, {"model": args.model, "messages": question,
+                                                         "stream": False, "temperature": 0,
+                                                         "max_tokens": args.max_tokens}, args.timeout)
         require(status == 200, "nonstream_status_200", text[:300] if status != 200 else None)
         body = json.loads(text)
         content = body["choices"][0]["message"]["content"]
         usage = body.get("usage", {})
         require(bool(content), "nonstream_has_text")
         receipt["timings_s"]["nonstream_request"] = round(took, 3)
+        # the first request is cold (nothing cached): Gufo's timings give prefill, decode and ttft
         receipt["nonstream"] = {"finish_reason": body["choices"][0].get("finish_reason"),
-                                "usage": usage,
+                                "usage": usage, "gufo_timings": body.get("timings"),
+                                "server_timing": server_timing,
+                                "text": content[:400],
                                 "text_sha256": hashlib.sha256(content.encode()).hexdigest()}
         if usage.get("completion_tokens"):
             receipt["nonstream"]["tokens_per_s_end_to_end"] = round(usage["completion_tokens"] / took, 3)
@@ -174,7 +191,8 @@ def main() -> int:
         require(streamed == content, "stream_equals_nonstream_greedy")
         receipt["timings_s"]["stream_request"] = round(took, 3)
         receipt["timings_s"]["stream_first_event"] = round(first, 3) if first is not None else None
-        receipt["stream"] = {"events": len(events), "finish_reason": finish}
+        receipt["stream"] = {"events": len(events), "finish_reason": finish,
+                             "gufo_timings": stream_timings(events)}
 
         # 3. a stop sequence: the text ends before the first "\n"
         status, text, took, _ = post(base, {"model": args.model, "messages": question,
@@ -202,7 +220,20 @@ def main() -> int:
                                          "stream": False, "temperature": 0,
                                          "max_tokens": 4}, args.timeout)
         require(status == 200, "serves_after_refusal")
-        # 6. optional: one image chat request (image input on)
+        # 6. prefill speed on a longer prompt (about 2,000 tokens, nothing of it cached), one token out
+        words = ("The quick brown fox jumps over the lazy dog while the river runs to the sea "
+                 "and the wind turns the old mill on the hill. ").split()
+        long_text = " ".join(words[i % len(words)] for i in range(min(1800, args.context // 3)))
+        status, text, took, server_timing = post(base, {"model": args.model, "stream": False,
+                                                        "temperature": 0, "max_tokens": 1,
+                                                        "messages": [{"role": "user", "content": long_text}]},
+                                                 args.timeout)
+        require(status == 200, "prefill_long_status_200", text[:300] if status != 200 else None)
+        body = json.loads(text)
+        receipt["timings_s"]["prefill_long_request"] = round(took, 3)
+        receipt["prefill_long"] = {"usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
+                                   "server_timing": server_timing}
+        # 7. optional: one image chat request (image input on)
         if args.image:
             import base64
             mime = "image/jpeg" if args.image.suffix.lower() in (".jpg", ".jpeg") else "image/png"
@@ -217,7 +248,7 @@ def main() -> int:
             body = json.loads(text)
             require(bool(body["choices"][0]["message"]["content"]), "image_has_text")
             receipt["timings_s"]["image_request"] = round(took, 3)
-            receipt["image"] = {"usage": body.get("usage", {}),
+            receipt["image"] = {"usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
                                 "text": body["choices"][0]["message"]["content"][:400]}
         receipt["status"] = "passed"
         return_code = 0
