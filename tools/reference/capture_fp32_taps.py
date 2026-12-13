@@ -5,8 +5,9 @@
 The v1 capture is transformers in BF16, the same precision as the device, so the
 two differ by rounding-order drift that grows with depth. To tell drift from a
 bug, this script runs the same model in FP32 on the CPU, one decoder layer at a
-time (each layer's BF16 weights are widened to FP32 just before it runs and the
-mapped BF16 tensors are put back after it, so host memory stays near 16 GB), and
+time (each layer's and the head's BF16 weights are widened to FP32 just before
+they run and the mapped BF16 tensors are put back after, so the process holds
+about 8 GB besides the mapped weights), and
 records for the same inputs as the v1 capture:
 
   taps_fp32.<case>        [6, H]   residual after layers 0, 13, 25, 37, 50, 51,
@@ -62,16 +63,27 @@ def main() -> int:
     model.eval()
     lm = model.model.language_model
     n_layers = lm.config.num_hidden_layers
-    # Everything outside the decoder layers is widened once (embedding, norms, rotary tables, head).
+    # Small modules outside the decoder layers are widened once (norms, rotary tables). The
+    # embedding stays BF16 and its rows are widened after the lookup (exact: a lookup does no
+    # arithmetic). The decoder layers and the head are widened one at a time, just before they
+    # run, and their mapped BF16 tensors are put back afterwards.
     for name, child in lm.named_children():
-        if name != "layers":
+        if name not in ("layers", "embed_tokens"):
             child.float()
-    model.lm_head.float()
+    lm.embed_tokens.register_forward_hook(lambda _m, _i, output: output.float())
 
     def widen(module, _args, _kwargs):
         module._muse_bf16 = {n: p.data for n, p in module.named_parameters(recurse=True)}
         for p in module.parameters(recurse=True):
             p.data = p.data.float()
+
+    def restore(module, _args, _kwargs, _output):
+        for n, p in module.named_parameters(recurse=True):
+            p.data = module._muse_bf16[n]
+        del module._muse_bf16
+
+    model.lm_head.register_forward_pre_hook(widen, with_kwargs=True)
+    model.lm_head.register_forward_hook(restore, with_kwargs=True)
 
     captured: dict[int, torch.Tensor] = {}
 

@@ -373,9 +373,15 @@ public:
       c::Adapter&, c::Slot& slot) const override {
     return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot));
   }
+  // The host calls this after every restore and after every cold start, with
+  // the position it restored. Nothing is ever restored here (every transfer is
+  // refused), so the only position it can report is 0: the slot is then cold
+  // for the host, and Session keeps or truncates the engine's history by
+  // content on the next prefill.
   void ReconcileComponentState(e::TextRunnerState&,
-                               std::size_t) const override {
-    throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
+                               std::size_t position) const override {
+    if (position != 0)
+      throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
   }
   bool HasDecodeFrontier(const e::TextRunnerState& value) const override {
     return State(value).slot.session.HasFrontier();
