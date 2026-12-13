@@ -10,6 +10,15 @@ yet.** The device results below are "not run yet" and are filled in by the
 hardware round. [docs/STATUS.md](docs/STATUS.md) labels every claim as
 written, compiled, cpu-tested, reference-captured, measured or assumed.
 
+- Release 0.2.0 adds `muse_glimmer_jlens`, a decision provider that reads the Jacobian lens of
+  `eyes-ml/Muse-Glimmer-30B_jacobian-lens` on the same GPU engine (`gufo serve decision`, `POST /v1/systemone`);
+  see [docs/LENS.md](docs/LENS.md).
+- No CPU provider is shipped; CPU code in this repository is for tests and
+  references.
+- Model files are read in place from the pinned revision
+  (`models.lock.json`); no derived weight file is written.
+- Licence: MIT for this code, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Results
 
 Nothing in these tables has been measured. Gates are defined, before any

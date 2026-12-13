@@ -20,6 +20,11 @@ Combined declared licence expression: `MIT AND Apache-2.0 AND BSD-3-Clause`.
 | PyTorch | RMS normalisation reduction order; numerical behaviour matched, not code: CPU torch rounding points (BF16 casts, `rsqrt`/`pow(-0.5)` as `1/sqrt`, softmax `exp(x - max) * (1 / sum)`), checked against `tests/fixtures/engine_tables.safetensors`; the uint8 antialiased Lanczos resize of `aten/src/ATen/native/cpu/UpSampleKernel.cpp` v2.14.1, reimplemented from its behaviour in `src/muse_glimmer/vision/image.cpp` (no code copied) | BSD-3-Clause | 2.14.1 | [pytorch/pytorch](https://github.com/pytorch/pytorch) |
 | granite-gufo-extension | Origin of the loader and runner scaffolding via hy-memory; the torchvision-path two-pass uint8 resize with int16 coefficients (`src/muse_glimmer/vision/image.cpp`, bicubic there, Lanczos-3 here) and the image prompt context (`vision/session_hook.cpp`) at `bbb2157d` | Apache-2.0 upstream; same author | via hy-memory | [mecattaf/granite-gufo-extension](https://github.com/mecattaf/granite-gufo-extension) |
 
+| hy-memory-gufo-extension | Safetensors loader and model-file discovery (`model_files.*`, `safetensors.*`), the tensor view (`tensor.hpp`), the loader test structure, and (in later packages) the BF16 kernels, session and runner structure | Apache-2.0 upstream (file headers say "adapted ... from the Apache-2.0 Granite extension"); the same author's own work, licensed here under MIT | `8f420caeadf1fde50fc90b9438e0e11a84f7713b` | [mecattaf/hy-memory-gufo-extension](https://github.com/mecattaf/hy-memory-gufo-extension) |
+| unlimited-svg-gufo-extension | `tools/dev/check.sh`, `.clang-format`, `docs/RELEASING.md` conventions; later: dense layer path, vision tower | MIT (same author) | `8770ca92` | [mecattaf/unlimited-svg-gufo-extension](https://github.com/mecattaf/unlimited-svg-gufo-extension) |
+| granite-gufo-extension | Origin of the loader and runner scaffolding via hy-memory; later: image prompt context | Apache-2.0 upstream; same author | via hy-memory | [mecattaf/granite-gufo-extension](https://github.com/mecattaf/granite-gufo-extension) |
+| qwen38-jlens-gufo-extension | The torch zip and restricted pickle reader of the lens file (`src/muse_glimmer/lens/pt_reader.*`, `half.hpp`); namespace and one accessor changed | Apache-2.0 (same author; relicensed MIT here with this header, the file headers keep "Apache-2.0") | `19012d1` (branch `jlens-core`) | [mecattaf/qwen38-jlens-gufo-extension](https://github.com/mecattaf/qwen38-jlens-gufo-extension) |
+| PyTorch | RMS normalisation reduction order (later packages) | BSD-3-Clause | n/a | [pytorch/pytorch](https://github.com/pytorch/pytorch) |
 
 Donor file headers were checked on 2026-12-13. The adapted P1 files carry the
 Granite/hy-memory Apache-2.0 wording, which is why `Apache-2.0` is part of the
@@ -35,6 +40,14 @@ extension keeps the Apache-2.0 term because the headers say so).
 
 The Transformers `muse_glimmer` implementation (Apache-2.0) is the numerical
 specification; no code is copied from it.
+
+The Jacobian-lens read-out (release 0.2.0) follows the behaviour of `hijohnnylin/neuronpedia` @
+`7724688596eb734a0662f911bf183151a5c66b2f` (`utils/neuronpedia-utils/neuronpedia_utils/jlens/`) and
+`anthropics/jacobian-lens` (both Apache-2.0): which activation is `h_l`, the product orientation, the unembed dtype,
+the fitted positions and the file format were read there (`docs/LENS.md` section 2); **no code was copied from
+either**. The lens weights `eyes-ml/Muse-Glimmer-30B_jacobian-lens` @ `71d8434fbd38c8b5d70e1ff1ff2095d5da926c34` are
+Apache-2.0 (card `license: apache-2.0`; the repository's `LICENSE` is 11,342 bytes and is installed with the lens).
+The repository contains no lens weights; the test fixtures are tiny random matrices written by `torch.save`.
 
 Gufo is distributed separately under its own MIT licence. HIP, hipBLAS and
 hipBLASLt come from the host ROCm installation and are found by the Gufo SDK's

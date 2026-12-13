@@ -269,3 +269,17 @@ hidden), ctest: `muse_glimmer.config`, `muse_glimmer.weight_map`,
 `muse_glimmer.image` (94/94 checks) and `muse_glimmer.vision_reference_tiny`
 (32/32 checks) passed. The tiny fixture regenerated under the lock has the
 committed hashes (deterministic). `tools/dev/check.sh lint`: ok.
+
+## Package P7 (Jacobian lens, branch `lens`, release 0.2.0)
+
+Details: [LENS.md](LENS.md).
+
+| Item | State |
+| --- | --- |
+| `src/muse_glimmer/lens/lens_file.*`, `pt_reader.*` (torch zip and restricted pickle reader; dict or stacked `J`; byte ranges) | written, compiled, cpu-tested (`muse_glimmer.lens_file`: both layouts from `torch.save`, five refusals; `lens_file_real`: the real 4.5 GB file's 51 matrices, 900 prompts, no matrix data read) |
+| `lens_contract.*`, `schemas/lens.*.schema.json` | written, compiled, cpu-tested (`muse_glimmer.lens_contract`) |
+| `lens_service.*` (tokenize, one tapped prompt pass, J, engine head, answer) | written, compiled, cpu-tested on the tiny model through P3's reference engine (`muse_glimmer.lens_reference_tiny`: 48 top-10 rows against a float64 python read-out, worst probability difference 1.3e-6; `J = I` reproduces the model's top-k; `J^T` and no-lens controls differ) |
+| `lens_device.hip` (binary16 J on the GPU, FP32 hipBLAS GEMM) | written, compiled |
+| `lens_provider.cpp`, `lens_runtime.cpp` (provider 2, `--muse-lens`, engine and tokenizer through `__has_include`) | written, compiled; the engine and tokenizer paths are compiled only in the integrated tree |
+| `muse_glimmer.gpu.lens_tiny`, `muse_glimmer.gpu.lens_parity` (gate L1) | written, compiled; not run |
+| `extension.json` 0.2.0, `models.lock.json` lens entry | written (last commit of the branch) |
