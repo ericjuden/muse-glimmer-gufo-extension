@@ -2,8 +2,8 @@
 // Adapted from mecattaf/hy-memory-gufo-extension @ 8f420cae
 // (src/hymemory/tokenizer.cpp, Apache-2.0). Changes: namespace renamed to
 // muse_glimmer; the chat context follows Muse's template (reasoning_strength,
-// image parts, assistant reasoning_content, current_date) instead of Hy-Memory's
-// reasoning_effort and text-only context; tool calling is refused.
+// image parts, assistant reasoning_content, current_date) instead of
+// Hy-Memory's reasoning_effort and text-only context; tool calling is refused.
 #include "tokenizer.hpp"
 
 #include <algorithm>
@@ -94,9 +94,11 @@ Json Content(const gufo::ext::ChatMessage& message) {
   for (const auto& image : message.images) {
     const std::size_t offset = std::min(image.offset, content.size());
     if (offset < at)
-      throw std::invalid_argument("Muse-Glimmer: image offsets are not ordered");
+      throw std::invalid_argument(
+          "Muse-Glimmer: image offsets are not ordered");
     if (offset > at)
-      parts.push_back(TextPart(std::string_view(content).substr(at, offset - at)));
+      parts.push_back(
+          TextPart(std::string_view(content).substr(at, offset - at)));
     Json part = Json::object();
     part["type"] = "image";
     parts.push_back(std::move(part));
@@ -128,8 +130,7 @@ Json Context(const gufo::ext::ChatRequest& request, bool generation,
     if (message.role == gufo::ext::ChatRole::kDeveloper)
       throw std::invalid_argument(
           "Muse-Glimmer's template has no developer role");
-    if (!message.images.empty() &&
-        message.role != gufo::ext::ChatRole::kUser)
+    if (!message.images.empty() && message.role != gufo::ext::ChatRole::kUser)
       throw std::invalid_argument(
           "Muse-Glimmer accepts images in user messages only");
     Json item = Json::object();
@@ -187,7 +188,7 @@ std::uint32_t Tokenizer::VocabularySize() const {
 }
 std::int32_t Tokenizer::TokenId(std::string_view spelling) const {
   return muse_glimmer_tokenizer_token_id(impl_->handle, Bytes(spelling),
-                                     spelling.size());
+                                         spelling.size());
 }
 bool Tokenizer::IsStop(std::int32_t id) const {
   return muse_glimmer_tokenizer_is_stop(impl_->handle, id) != 0;
@@ -210,7 +211,7 @@ const std::vector<std::string>& Tokenizer::Pieces() const {
 std::string Tokenizer::RenderChatJson(std::string_view json) const {
   MuseGlimmerBytes out{}, error{};
   const auto code = muse_glimmer_tokenizer_render(impl_->handle, Bytes(json),
-                                              json.size(), &out, &error);
+                                                  json.size(), &out, &error);
   Check(code, error);
   return Take(out);
 }

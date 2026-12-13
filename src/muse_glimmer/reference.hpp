@@ -45,26 +45,27 @@ ReferenceConfig ReadReferenceConfig(const std::filesystem::path& model_dir);
 // Single switches that each break one term of the graph. Default: faithful.
 // Used only by tests, as negative controls.
 struct ReferenceFaults {
-  double post_norm_eps = -1.0;  // >= 0: use this eps for the two post norms
-  bool drop_qk_scale = false;   // do not multiply q by qk_scale_factor
-  bool drop_gate = false;       // skip the sigmoid attention gate
-  bool rope_on_nope = false;    // also rotate on layers with theta 0
-  int window_delta = 0;         // sliding window = window + delta
-  bool drop_softcap = false;    // logits = logits * multiplier only
-  bool drop_embed_norm = false; // no weightless norm after the embedding
+  double post_norm_eps = -1.0;   // >= 0: use this eps for the two post norms
+  bool drop_qk_scale = false;    // do not multiply q by qk_scale_factor
+  bool drop_gate = false;        // skip the sigmoid attention gate
+  bool rope_on_nope = false;     // also rotate on layers with theta 0
+  int window_delta = 0;          // sliding window = window + delta
+  bool drop_softcap = false;     // logits = logits * multiplier only
+  bool drop_embed_norm = false;  // no weightless norm after the embedding
 };
 
 // Visibility rule of attention: may query position `q` read key position `k`?
 // Causal (k <= q) and, on a sliding layer, k > q - window (transformers
 // sliding_window_overlay): exactly `window` keys, the query itself included.
-bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q, std::size_t k);
+bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q,
+               std::size_t k);
 
 // A tensor read from a small safetensors file (BF16/F32/I64/U8 only).
 struct LoadedTensor {
   std::vector<std::uint64_t> shape;
-  std::vector<float> f32;           // F32 or BF16 payloads, widened
-  std::vector<std::int64_t> i64;    // I64 payloads
-  std::vector<std::uint8_t> u8;     // U8 payloads
+  std::vector<float> f32;         // F32 or BF16 payloads, widened
+  std::vector<std::int64_t> i64;  // I64 payloads
+  std::vector<std::uint8_t> u8;   // U8 payloads
 };
 std::map<std::string, LoadedTensor> ReadSmallSafetensors(
     const std::filesystem::path& file);

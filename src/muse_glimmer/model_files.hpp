@@ -71,7 +71,7 @@ bool IsVision(Role role);
 struct TensorSpec {
   std::string name;
   Role role{};
-  int layer = -1;  // -1 outside the layers
+  int layer = -1;                    // -1 outside the layers
   std::vector<std::uint64_t> shape;  // dtype is BF16 for every tensor
 
   std::uint64_t elements() const;
@@ -84,7 +84,7 @@ std::vector<TensorSpec> ExpectedTensors(const Config& config);
 std::string TensorName(Role role, int layer = -1);
 
 struct IndexMap {
-  std::vector<std::string> shards;  // sorted, unique
+  std::vector<std::string> shards;                           // sorted, unique
   std::map<std::string, std::size_t, std::less<>> shard_of;  // name -> shards[]
   std::uint64_t total_size = 0;
   std::uint64_t total_parameters = 0;

@@ -85,8 +85,9 @@ struct ExpandedIds {
 // <|image_end|>. Throws std::invalid_argument when the number of <|patch|>
 // ids differs from the number of images, when an image has no tokens, or
 // when a <|video|> id is present (video input is not supported).
-ExpandedIds ExpandImagePlaceholders(std::span<const std::int32_t> rendered,
-                                    std::span<const std::size_t> tokens_per_image);
+ExpandedIds ExpandImagePlaceholders(
+    std::span<const std::int32_t> rendered,
+    std::span<const std::size_t> tokens_per_image);
 
 // Overrides for the ids [begin, begin + count) of `expanded` appended in one
 // Engine::Append call: one per <|patch|> position in that range, index

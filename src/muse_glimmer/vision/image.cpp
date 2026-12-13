@@ -17,7 +17,8 @@ namespace {
 namespace j = gufo::json;
 
 [[noreturn]] void Refuse(const std::string& what) {
-  throw std::invalid_argument("unsupported Muse-Glimmer processor_config: " + what);
+  throw std::invalid_argument("unsupported Muse-Glimmer processor_config: " +
+                              what);
 }
 
 // ---- CPython set iteration order for the smart_resize candidates ----------
@@ -115,8 +116,8 @@ AxisWeights MakeAxis(std::size_t input, std::size_t output) {
   double maximum = 0.0;
   for (std::size_t i = 0; i < output; ++i) {
     const double center = scale * (static_cast<double>(i) + 0.5);
-    const std::int64_t first =
-        std::max(static_cast<std::int64_t>(center - support + 0.5), std::int64_t{0});
+    const std::int64_t first = std::max(
+        static_cast<std::int64_t>(center - support + 0.5), std::int64_t{0});
     std::int64_t count =
         std::min(static_cast<std::int64_t>(center + support + 0.5),
                  static_cast<std::int64_t>(input)) -
@@ -125,7 +126,8 @@ AxisWeights MakeAxis(std::size_t input, std::size_t output) {
     double total = 0.0;
     double* w = weights.data() + i * axis.stride;
     for (std::int64_t k = 0; k < count; ++k) {
-      w[k] = Lanczos3((static_cast<double>(k + first) - center + 0.5) * inverse_scale);
+      w[k] = Lanczos3((static_cast<double>(k + first) - center + 0.5) *
+                      inverse_scale);
       total += w[k];
     }
     double row_max = 0.0;
@@ -164,7 +166,8 @@ void CheckView(const RgbView& image) {
   if (!image.width || !image.height ||
       image.width > gufo::core::kMaxImagePixels / image.height ||
       image.pixels.size() != image.width * image.height * 3)
-    throw std::invalid_argument("Muse-Glimmer image: invalid or oversized RGB image");
+    throw std::invalid_argument(
+        "Muse-Glimmer image: invalid or oversized RGB image");
 }
 
 }  // namespace
@@ -243,23 +246,29 @@ TargetSize SmartResize(std::size_t height, std::size_t width, std::size_t unit,
   const auto ch = static_cast<std::int64_t>(std::ceil(ideal_h));
   const auto fw = static_cast<std::int64_t>(std::floor(ideal_w));
   const auto cw = static_cast<std::int64_t>(std::ceil(ideal_w));
-  const auto order = SetOrder({Grid{fh, fw}, Grid{fh, cw}, Grid{ch, fw}, Grid{ch, cw}});
+  const auto order =
+      SetOrder({Grid{fh, fw}, Grid{fh, cw}, Grid{ch, fw}, Grid{ch, cw}});
   std::vector<Grid> candidates;
   for (const auto& g : order)
     if (g.first >= 1 && g.second >= 1 &&
         g.first * g.second <= static_cast<std::int64_t>(max_tokens))
       candidates.push_back(g);
   if (candidates.empty())
-    candidates.push_back({std::max<std::int64_t>(1, static_cast<std::int64_t>(std::nearbyint(ideal_h))),
-                          std::max<std::int64_t>(1, static_cast<std::int64_t>(std::nearbyint(ideal_w)))});
-  const double aspect = static_cast<double>(height) / static_cast<double>(width);
+    candidates.push_back(
+        {std::max<std::int64_t>(
+             1, static_cast<std::int64_t>(std::nearbyint(ideal_h))),
+         std::max<std::int64_t>(
+             1, static_cast<std::int64_t>(std::nearbyint(ideal_w)))});
+  const double aspect =
+      static_cast<double>(height) / static_cast<double>(width);
   Grid best = candidates.front();
   double best_key = std::fabs(static_cast<double>(best.first) /
-                                  static_cast<double>(best.second) - aspect);
+                                  static_cast<double>(best.second) -
+                              aspect);
   for (std::size_t i = 1; i < candidates.size(); ++i) {
     const auto& g = candidates[i];
-    const double key = std::fabs(static_cast<double>(g.first) /
-                                     static_cast<double>(g.second) - aspect);
+    const double key = std::fabs(
+        static_cast<double>(g.first) / static_cast<double>(g.second) - aspect);
     if (key < best_key) {
       best = g;
       best_key = key;
@@ -269,8 +278,8 @@ TargetSize SmartResize(std::size_t height, std::size_t width, std::size_t unit,
           static_cast<std::size_t>(best.second) * unit};
 }
 
-std::vector<std::uint8_t> ResizeLanczos(const RgbView& image, std::size_t height,
-                                        std::size_t width) {
+std::vector<std::uint8_t> ResizeLanczos(const RgbView& image,
+                                        std::size_t height, std::size_t width) {
   CheckView(image);
   if (!height || !width || width > gufo::core::kMaxImagePixels / height)
     throw std::invalid_argument("Muse-Glimmer resize: invalid target size");
@@ -288,7 +297,9 @@ std::vector<std::uint8_t> ResizeLanczos(const RgbView& image, std::size_t height
         for (std::size_t c = 0; c < 3; ++c) {
           int sum = half;
           for (std::int64_t k = 0; k < axis.count[x]; ++k)
-            sum += static_cast<int>(row[(first + static_cast<std::size_t>(k)) * 3 + c]) * w[k];
+            sum += static_cast<int>(
+                       row[(first + static_cast<std::size_t>(k)) * 3 + c]) *
+                   w[k];
           out[(y * width + x) * 3 + c] = Round(sum, axis.precision);
         }
       }
@@ -308,7 +319,10 @@ std::vector<std::uint8_t> ResizeLanczos(const RgbView& image, std::size_t height
           int sum = half;
           for (std::int64_t k = 0; k < axis.count[y]; ++k)
             sum += static_cast<int>(
-                       current[((first + static_cast<std::size_t>(k)) * width + x) * 3 + c]) *
+                       current[((first + static_cast<std::size_t>(k)) * width +
+                                x) *
+                                   3 +
+                               c]) *
                    w[k];
           out[(y * width + x) * 3 + c] = Round(sum, axis.precision);
         }
@@ -318,10 +332,12 @@ std::vector<std::uint8_t> ResizeLanczos(const RgbView& image, std::size_t height
   return current;
 }
 
-PreparedImage PrepareImage(const RgbView& image, const ImageProcessorConfig& config) {
+PreparedImage PrepareImage(const RgbView& image,
+                           const ImageProcessorConfig& config) {
   CheckView(image);
   const std::size_t unit = config.patch * config.merge;
-  const auto target = SmartResize(image.height, image.width, unit, config.max_image_tokens);
+  const auto target =
+      SmartResize(image.height, image.width, unit, config.max_image_tokens);
   const auto resized = ResizeLanczos(image, target.height, target.width);
   PreparedImage out;
   out.source_height = image.height;
@@ -340,11 +356,13 @@ PreparedImage PrepareImage(const RgbView& image, const ImageProcessorConfig& con
   const float stddev = static_cast<float>(config.std) * inverse_rescale;
   std::array<float, 256> table{};
   for (int v = 0; v < 256; ++v)
-    table[static_cast<std::size_t>(v)] = (static_cast<float>(v) - mean) / stddev;
+    table[static_cast<std::size_t>(v)] =
+        (static_cast<float>(v) - mean) / stddev;
   out.pixel_values.resize(out.patches() * out.patch_dim);
   for (std::size_t gy = 0; gy < out.grid_h; ++gy)
     for (std::size_t gx = 0; gx < out.grid_w; ++gx) {
-      float* row = out.pixel_values.data() + (gy * out.grid_w + gx) * out.patch_dim;
+      float* row =
+          out.pixel_values.data() + (gy * out.grid_w + gx) * out.patch_dim;
       for (std::size_t c = 0; c < 3; ++c)
         for (std::size_t py = 0; py < p; ++py)
           for (std::size_t px = 0; px < p; ++px) {
@@ -360,7 +378,8 @@ PreparedImage PrepareImage(const RgbView& image, const ImageProcessorConfig& con
 PreparedImage PrepareEncodedImage(std::span<const std::uint8_t> encoded,
                                   const ImageProcessorConfig& config) {
   const auto decoded = gufo::core::DecodeImage(encoded);
-  return PrepareImage(RgbView{decoded.width, decoded.height, decoded.pixels}, config);
+  return PrepareImage(RgbView{decoded.width, decoded.height, decoded.pixels},
+                      config);
 }
 
 }  // namespace muse_glimmer::vision

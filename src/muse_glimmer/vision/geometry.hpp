@@ -22,9 +22,10 @@ struct VisionGeometry {
   // Side of the learned position table (32 x 32). It is also the attention
   // window in patches: window_size = pos_side * patch pixels (448).
   std::size_t pos_side = 32;
-  std::size_t out_hidden = 6144;   // hidden * merge * merge
-  std::size_t projector = 4096;    // adapter width
-  std::size_t text_hidden = 6656;  // projection output, the text embedding width
+  std::size_t out_hidden = 6144;  // hidden * merge * merge
+  std::size_t projector = 4096;   // adapter width
+  std::size_t text_hidden =
+      6656;  // projection output, the text embedding width
   double layer_norm_eps = 1e-5;
   double rope_theta = 10000.0;
   // The weightless RMS norm applied to the projected features before they

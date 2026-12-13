@@ -54,9 +54,9 @@ public:
   // `<|patch|>`, assistant thoughts as reasoning_content) and renders it.
   // Tool requests and tool messages are refused in 0.1.0. `current_date`
   // empty means the local date, as HF's strftime_now would give.
-  [[nodiscard]] std::string RenderChat(const gufo::ext::ChatRequest& request,
-                                       bool add_generation_prompt = true,
-                                       std::string_view current_date = {}) const;
+  [[nodiscard]] std::string RenderChat(
+      const gufo::ext::ChatRequest& request, bool add_generation_prompt = true,
+      std::string_view current_date = {}) const;
 
 private:
   struct Impl;

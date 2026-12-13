@@ -70,7 +70,7 @@ struct ImageContext final : e::TextPromptContext {
 class MuseSlot final : public c::Slot {
 public:
   MuseSlot(std::shared_ptr<Engine> engine, std::vector<std::int32_t> stop_ids,
-       std::atomic<int>& live)
+           std::atomic<int>& live)
       : engine_(std::move(engine)),
         session(*engine_, std::move(stop_ids)),
         live_(live) {}
@@ -93,24 +93,27 @@ constexpr std::size_t kMetadataBytes = 16;
 // reuse in the host's sense), so every transfer is refused.
 class MuseAdapter final : public c::Adapter {
 public:
-  MuseAdapter(std::shared_ptr<Engine> engine, std::vector<std::int32_t> stop_ids,
-              c::Identity identity)
+  MuseAdapter(std::shared_ptr<Engine> engine,
+              std::vector<std::int32_t> stop_ids, c::Identity identity)
       : engine_(std::move(engine)),
         stop_ids_(std::move(stop_ids)),
         identity_(std::move(identity)),
-        components_{{{1}, 1, c::ComponentKind::kPrivateState, 0, 0,
-                     kMetadataBytes}} {}
+        components_{
+            {{1}, 1, c::ComponentKind::kPrivateState, 0, 0, kMetadataBytes}} {}
 
   std::vector<c::BackingClass> BackingPlan(std::size_t ram) const override {
     // Same bounded pinned-backing geometry as the other text extensions; the
     // pool exists because the resource provider requires a plan.
-    constexpr std::size_t page = 65536, metadata_per_block = 1024, header = 4096;
+    constexpr std::size_t page = 65536, metadata_per_block = 1024,
+                          header = 4096;
     const auto payload = ram > (4U << 20U) ? (ram - (4U << 20U)) / 10 * 9 : 0;
     const auto blocks =
         payload > header ? (payload - header) / (page + metadata_per_block) : 0;
-    return blocks ? std::vector<c::BackingClass>{{page, blocks,
-                                                  header + blocks * metadata_per_block}}
-                  : std::vector<c::BackingClass>{};
+    return blocks
+               ? std::vector<c::BackingClass>{{page, blocks,
+                                               header +
+                                                   blocks * metadata_per_block}}
+               : std::vector<c::BackingClass>{};
   }
   c::Capabilities GetCapabilities() const override { return {}; }
   std::span<const c::ComponentDescriptor> Components() const override {
@@ -150,8 +153,8 @@ public:
                            std::span<const std::byte>, c::Stream&) override {
     throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
   }
-  c::Completion LoadPrivate(c::Slot&, c::ComponentId, std::span<const std::byte>,
-                            c::Stream&) override {
+  c::Completion LoadPrivate(c::Slot&, c::ComponentId,
+                            std::span<const std::byte>, c::Stream&) override {
     throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
   }
   bool Validate(c::Slot&, std::span<const c::ComponentPosition>) override {
@@ -178,8 +181,8 @@ struct RunnerState final : e::TextRunnerState {
     cancelled = check;
   }
   e::TextRunnerMeasuredResources MeasuredResources() const noexcept override {
-    return {.per_request_state_bytes = slot.engine_->ContextLimit() *
-                                       kStateBytesPerToken,
+    return {.per_request_state_bytes =
+                slot.engine_->ContextLimit() * kStateBytesPerToken,
             .temporary_scratch_bytes = std::nullopt};
   }
   MuseSlot& slot;
@@ -224,29 +227,29 @@ public:
     for (const auto id : files_->generation().eos)
       stop_ids_.push_back(static_cast<std::int32_t>(id));
     image_hook_ = CreateImageHook(*files_, *engine_, &image_error_);
-    const auto material = std::string(kStateAbi) + "\nctx=" +
-                          std::to_string(context_) + "\nbytes=" +
-                          std::to_string(files_->total_tensor_bytes()) + "\n";
+    const auto material =
+        std::string(kStateAbi) + "\nctx=" + std::to_string(context_) +
+        "\nbytes=" + std::to_string(files_->total_tensor_bytes()) + "\n";
     identity_.assign(material.begin(), material.end());
   }
 
   e::TextRunnerDescriptor Descriptor() const override {
-    return {
-        .model_id = "muse-glimmer-30b",
-        .state_abi = kStateAbi,
-        .max_context = static_cast<std::uint32_t>(context_),
-        .capabilities = {.supports_vision = image_hook_ != nullptr,
-                         .incremental_prefill = false,
-                         .final_token_advance_required = true,
-                         .incremental_text_is_exact = true,
-                         .prefix_reuse = false,
-                         .prefill_alignment = context_},
-        .sampling_defaults = SamplingDefaultsFor(files_->generation()),
-        .scheduling = {context_, 1, 1}};
+    return {.model_id = "muse-glimmer-30b",
+            .state_abi = kStateAbi,
+            .max_context = static_cast<std::uint32_t>(context_),
+            .capabilities = {.supports_vision = image_hook_ != nullptr,
+                             .incremental_prefill = false,
+                             .final_token_advance_required = true,
+                             .incremental_text_is_exact = true,
+                             .prefix_reuse = false,
+                             .prefill_alignment = context_},
+            .sampling_defaults = SamplingDefaultsFor(files_->generation()),
+            .scheduling = {context_, 1, 1}};
   }
   e::TextRunnerResourceClaim ResourceClaim() const override {
     std::size_t weights = 0;
-    for (const auto role : {Role::kEmbedTokens, Role::kFinalNorm, Role::kLmHead})
+    for (const auto role :
+         {Role::kEmbedTokens, Role::kFinalNorm, Role::kLmHead})
       weights += files_->Find(role).bytes;
     for (std::size_t layer = 0; layer < kLayerCount; ++layer)
       for (const auto role :
@@ -311,9 +314,9 @@ public:
       return e::TextPreparedPrompt{std::move(*tokens), {}};
     }
     if (!image_hook_)
-      throw std::invalid_argument(image_error_.empty()
-                                      ? "Muse-Glimmer image input is not available"
-                                      : image_error_);
+      throw std::invalid_argument(
+          image_error_.empty() ? "Muse-Glimmer image input is not available"
+                               : image_error_);
     const auto rendered =
         tokenizer_.Encode(tokenizer_.RenderChat(request), false);
     auto prompt = image_hook_->Prepare(request, rendered);
@@ -358,9 +361,9 @@ public:
     return Resources(ledger, 1);
   }
   std::unique_ptr<e::ComponentCacheResources>
-  CreateComponentCacheResourcesForSessions(c::ResourceLedger& ledger,
-                                           std::size_t,
-                                           std::size_t sessions) const override {
+  CreateComponentCacheResourcesForSessions(
+      c::ResourceLedger& ledger, std::size_t,
+      std::size_t sessions) const override {
     if (sessions != 1)
       throw std::invalid_argument(
           "Muse-Glimmer serves one session (use --sessions 1)");
@@ -370,7 +373,8 @@ public:
       c::Adapter&, c::Slot& slot) const override {
     return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot));
   }
-  void ReconcileComponentState(e::TextRunnerState&, std::size_t) const override {
+  void ReconcileComponentState(e::TextRunnerState&,
+                               std::size_t) const override {
     throw std::logic_error("Muse-Glimmer keeps no restorable cache state");
   }
   bool HasDecodeFrontier(const e::TextRunnerState& value) const override {
@@ -379,7 +383,8 @@ public:
   bool CanContinue(const e::TextRunnerState&, std::size_t) const override {
     return false;
   }
-  std::size_t CheckpointPosition(const e::TextRunnerState& value) const override {
+  std::size_t CheckpointPosition(
+      const e::TextRunnerState& value) const override {
     return State(value).slot.session.Length();
   }
 
@@ -417,20 +422,21 @@ public:
         logits, tokenizer_.VocabularySize(), sampler,
         [&](std::int32_t id) { return state.slot.session.IsStop(id); },
         value.stop_at_eos());
-    return {.stop = pick.stop,
-            .token = static_cast<Token>(pick.token),
-            .piece = pick.stop ? std::string{}
-                               : tokenizer_.Pieces().at(pick.token),
-            .logprobs = pick.logprobs};
+    return {
+        .stop = pick.stop,
+        .token = static_cast<Token>(pick.token),
+        .piece = pick.stop ? std::string{} : tokenizer_.Pieces().at(pick.token),
+        .logprobs = pick.logprobs};
   }
   void Advance(e::TextRunnerState& value, Token token) const override {
     auto& state = State(value);
     if (token >= vocabulary_)
-      throw std::invalid_argument("Muse-Glimmer decode token outside vocabulary");
+      throw std::invalid_argument(
+          "Muse-Glimmer decode token outside vocabulary");
     std::lock_guard lock(execution_mutex_);
-    state.slot.session.Advance(
-        static_cast<std::int32_t>(token),
-        [&state] { return state.cancelled && state.cancelled(); });
+    state.slot.session.Advance(static_cast<std::int32_t>(token), [&state] {
+      return state.cancelled && state.cancelled();
+    });
   }
 
 private:
@@ -504,13 +510,14 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
       throw std::invalid_argument(
           "Muse-Glimmer context exceeds model configuration");
     std::string engine_error;
-    std::shared_ptr<Engine> engine(CreateEngine(*files, context, &engine_error));
+    std::shared_ptr<Engine> engine(
+        CreateEngine(*files, context, &engine_error));
     if (!engine)
       throw std::runtime_error(engine_error.empty()
                                    ? "Muse-Glimmer engine could not be created"
                                    : engine_error);
-    return std::make_shared<Runner>(options, std::move(files), std::move(engine),
-                                    context);
+    return std::make_shared<Runner>(options, std::move(files),
+                                    std::move(engine), context);
   } catch (const std::exception& failure) {
     if (error)
       *error = failure.what();

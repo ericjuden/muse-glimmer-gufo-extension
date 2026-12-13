@@ -25,8 +25,8 @@ Selection SelectToken(std::span<const float> logits, std::size_t valid_vocab,
                       s::SamplerState& sampler,
                       const std::function<bool(std::int32_t)>& is_stop,
                       bool stop_at_eos) {
-  const auto valid = std::min(valid_vocab ? valid_vocab : logits.size(),
-                              logits.size());
+  const auto valid =
+      std::min(valid_vocab ? valid_vocab : logits.size(), logits.size());
   if (valid == 0)
     throw std::invalid_argument("Muse-Glimmer selection over no logits");
   const auto head = logits.first(valid);
@@ -38,7 +38,8 @@ Selection SelectToken(std::span<const float> logits, std::size_t valid_vocab,
                                          sampler.config().logprobs);
     return result;
   };
-  if (!sampler.config().logprobs && sampler.config().can_use_unmodified_argmax()) {
+  if (!sampler.config().logprobs &&
+      sampler.config().can_use_unmodified_argmax()) {
     std::size_t best = 0;
     for (std::size_t i = 1; i < valid; ++i)
       if (head[i] > head[best])  // strict: the lowest index wins a tie

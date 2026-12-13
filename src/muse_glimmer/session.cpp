@@ -115,9 +115,9 @@ void Session::Advance(std::int32_t token, const CancelCheck& cancelled) {
   if (!frontier_)
     throw std::logic_error("Muse-Glimmer decode without a prefilled prompt");
   if (history_.size() >= engine_.ContextLimit())
-    throw ContextLimitError("Muse-Glimmer context of " +
-                            std::to_string(engine_.ContextLimit()) +
-                            " tokens is full (raise --muse-ctx, at most 32768)");
+    throw ContextLimitError(
+        "Muse-Glimmer context of " + std::to_string(engine_.ContextLimit()) +
+        " tokens is full (raise --muse-ctx, at most 32768)");
   if (cancelled && cancelled())
     throw CancelledError();
   const std::int32_t ids[1] = {token};

@@ -35,13 +35,13 @@ ReferenceWeights LoadReferenceWeights(const TensorRecords& records,
 
 // Every stage, row-major. Token-level stages are in raster patch order.
 struct ReferenceTrace {
-  std::vector<float> embeddings;               // [tokens][hidden] patch + position
-  std::vector<float> ln_pre;                   // [tokens][hidden]
-  std::vector<std::vector<float>> layers;      // [layers][tokens][hidden]
-  std::vector<float> tower;                    // [merged][out_hidden] after ln_post + merge
-  std::vector<float> adapter;                  // [merged][projector]
-  std::vector<float> projection;               // [merged][text_hidden]
-  std::vector<float> features;                 // [merged][text_hidden] after the RMS norm
+  std::vector<float> embeddings;           // [tokens][hidden] patch + position
+  std::vector<float> ln_pre;               // [tokens][hidden]
+  std::vector<std::vector<float>> layers;  // [layers][tokens][hidden]
+  std::vector<float> tower;       // [merged][out_hidden] after ln_post + merge
+  std::vector<float> adapter;     // [merged][projector]
+  std::vector<float> projection;  // [merged][text_hidden]
+  std::vector<float> features;    // [merged][text_hidden] after the RMS norm
 };
 
 ReferenceTrace RunReference(const ReferenceWeights& weights,

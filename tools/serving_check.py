@@ -98,6 +98,8 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--context", type=int, default=8192)
     parser.add_argument("--max-tokens", type=int, default=32)
+    parser.add_argument("--image", type=Path,
+                        help="PNG or JPEG file: adds one image chat request (needs an image-enabled build)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--load-timeout", type=float, default=1800)
     parser.add_argument("--timeout", type=float, default=900)
@@ -200,6 +202,23 @@ def main() -> int:
                                          "stream": False, "temperature": 0,
                                          "max_tokens": 4}, args.timeout)
         require(status == 200, "serves_after_refusal")
+        # 6. optional: one image chat request (image input on)
+        if args.image:
+            import base64
+            mime = "image/jpeg" if args.image.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+            data_url = f"data:{mime};base64," + base64.b64encode(args.image.read_bytes()).decode()
+            status, text, took, _ = post(base, {"model": args.model, "stream": False,
+                "temperature": 0, "max_tokens": args.max_tokens,
+                "messages": [{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                    {"type": "text", "text": "Describe this image in one sentence."}]}]},
+                args.timeout)
+            require(status == 200, "image_status_200", text[:300] if status != 200 else None)
+            body = json.loads(text)
+            require(bool(body["choices"][0]["message"]["content"]), "image_has_text")
+            receipt["timings_s"]["image_request"] = round(took, 3)
+            receipt["image"] = {"usage": body.get("usage", {}),
+                                "text": body["choices"][0]["message"]["content"][:400]}
         receipt["status"] = "passed"
         return_code = 0
     except (AssertionError, SystemExit) as failure:

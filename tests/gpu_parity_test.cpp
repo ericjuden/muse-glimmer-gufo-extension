@@ -136,11 +136,11 @@ int Main() {
   const auto open_start = Clock::now();
   auto engine = HipEngine::Open(files, options);
   const auto& report = engine->load_report();
-  std::printf("open %.1f s (weights %.1f s); device free %zu -> %zu of %zu "
-              "bytes; prefill chunk %zu rows\n",
-              Seconds(open_start), report.load_seconds,
-              report.device_free_before, report.device_free_after,
-              report.device_total, engine->chunk_rows());
+  std::printf(
+      "open %.1f s (weights %.1f s); device free %zu -> %zu of %zu "
+      "bytes; prefill chunk %zu rows\n",
+      Seconds(open_start), report.load_seconds, report.device_free_before,
+      report.device_free_after, report.device_total, engine->chunk_rows());
   const auto& t = engine->text();
 
   SafetensorsWriter writer;
@@ -160,15 +160,15 @@ int Main() {
     if (!t4)
       ++failures;
     const double rows = double(ids.size());
-    std::printf("case %-16s %4zu tokens: prefill %.2f s (%.1f tok/s), "
-                "decode %zu in %.2f s (%.2f tok/s), T4 %s\n",
-                c.c_str(), ids.size(), first.prefill_seconds,
-                rows / first.prefill_seconds, first.greedy.size(),
-                first.decode_seconds,
-                first.greedy.size() > 1
-                    ? double(first.greedy.size() - 1) / first.decode_seconds
-                    : 0.0,
-                t4 ? "pass" : "FAIL");
+    std::printf(
+        "case %-16s %4zu tokens: prefill %.2f s (%.1f tok/s), "
+        "decode %zu in %.2f s (%.2f tok/s), T4 %s\n",
+        c.c_str(), ids.size(), first.prefill_seconds,
+        rows / first.prefill_seconds, first.greedy.size(), first.decode_seconds,
+        first.greedy.size() > 1
+            ? double(first.greedy.size() - 1) / first.decode_seconds
+            : 0.0,
+        t4 ? "pass" : "FAIL");
     const auto n = static_cast<std::uint64_t>(ids.size());
     writer.Ints("ids." + c, {n}, ids);
     writer.Ints("top1." + c, {n}, first.top1);

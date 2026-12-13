@@ -21,22 +21,25 @@ typedef struct {
   size_t capacity;
 } MuseGlimmerIds;
 MuseGlimmerTokenizerHandle* muse_glimmer_tokenizer_open(const uint8_t*, size_t,
-                                                 MuseGlimmerBytes*);
+                                                        MuseGlimmerBytes*);
 void muse_glimmer_tokenizer_close(MuseGlimmerTokenizerHandle*);
 void muse_glimmer_bytes_free(MuseGlimmerBytes);
 void muse_glimmer_ids_free(MuseGlimmerIds);
-int muse_glimmer_tokenizer_encode(const MuseGlimmerTokenizerHandle*, const uint8_t*,
-                              size_t, int, MuseGlimmerIds*, MuseGlimmerBytes*);
-int muse_glimmer_tokenizer_decode(const MuseGlimmerTokenizerHandle*, const int32_t*,
-                              size_t, int, MuseGlimmerBytes*, MuseGlimmerBytes*);
+int muse_glimmer_tokenizer_encode(const MuseGlimmerTokenizerHandle*,
+                                  const uint8_t*, size_t, int, MuseGlimmerIds*,
+                                  MuseGlimmerBytes*);
+int muse_glimmer_tokenizer_decode(const MuseGlimmerTokenizerHandle*,
+                                  const int32_t*, size_t, int,
+                                  MuseGlimmerBytes*, MuseGlimmerBytes*);
 uint32_t muse_glimmer_tokenizer_vocab_size(const MuseGlimmerTokenizerHandle*);
 int32_t muse_glimmer_tokenizer_token_id(const MuseGlimmerTokenizerHandle*,
-                                    const uint8_t*, size_t);
+                                        const uint8_t*, size_t);
 int muse_glimmer_tokenizer_is_stop(const MuseGlimmerTokenizerHandle*, int32_t);
 int muse_glimmer_tokenizer_piece(const MuseGlimmerTokenizerHandle*, uint32_t,
-                             MuseGlimmerBytes*, MuseGlimmerBytes*);
-int muse_glimmer_tokenizer_render(const MuseGlimmerTokenizerHandle*, const uint8_t*,
-                              size_t, MuseGlimmerBytes*, MuseGlimmerBytes*);
+                                 MuseGlimmerBytes*, MuseGlimmerBytes*);
+int muse_glimmer_tokenizer_render(const MuseGlimmerTokenizerHandle*,
+                                  const uint8_t*, size_t, MuseGlimmerBytes*,
+                                  MuseGlimmerBytes*);
 #ifdef __cplusplus
 }
 #endif

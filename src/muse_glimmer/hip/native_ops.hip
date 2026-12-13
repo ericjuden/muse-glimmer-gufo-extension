@@ -261,7 +261,8 @@ int Int(std::size_t size) {
 }
 // Threads for one row of `width`: a multiple of the wave, at most kThreads.
 unsigned RowThreads(std::size_t width) {
-  const auto waves = (std::min<std::size_t>(width, kThreads) + kWave - 1) / kWave;
+  const auto waves =
+      (std::min<std::size_t>(width, kThreads) + kWave - 1) / kWave;
   return static_cast<unsigned>(std::max<std::size_t>(waves, 1) * kWave);
 }
 void LtCheck(hipblasStatus_t status, const char* operation) {
@@ -279,9 +280,9 @@ void LogCleanupError(hipblasStatus_t error) noexcept {
     std::fprintf(stderr, "hipBLASLt cleanup failed: %d\n",
                  static_cast<int>(error));
 }
-void Norm(const void* input, const void* weight, void* output,
-          std::size_t rows, std::size_t width, float epsilon, float post_scale,
-          int mode, hipStream_t stream) {
+void Norm(const void* input, const void* weight, void* output, std::size_t rows,
+          std::size_t width, float epsilon, float post_scale, int mode,
+          hipStream_t stream) {
   if (!rows || !width)
     return;
   RmsRowsKernel<<<Int(rows), RowThreads(width), 0, stream>>>(
@@ -381,8 +382,9 @@ void Rope(void* query, void* key, std::size_t rows, std::size_t query_heads,
           std::size_t key_heads, std::size_t dimension, std::size_t start,
           const void* cos_table, const void* sin_table, hipStream_t stream) {
   if (!dimension || dimension % 2 || dimension > 2 * kThreads)
-    throw std::invalid_argument("Muse-Glimmer RoPE requires an even head "
-                                "width of at most 512");
+    throw std::invalid_argument(
+        "Muse-Glimmer RoPE requires an even head "
+        "width of at most 512");
   if (rows) {
     RopeKernel<<<dim3(Int(rows), Int(query_heads + key_heads)),
                  RowThreads(dimension / 2), 0, stream>>>(
@@ -395,14 +397,13 @@ void Rope(void* query, void* key, std::size_t rows, std::size_t query_heads,
 void WriteKv(const void* keys, const void* values, void* cache_keys,
              void* cache_values, std::size_t rows, std::size_t width,
              std::size_t start, hipStream_t stream) {
-  Check(hipMemcpyAsync(static_cast<Bf16*>(cache_keys) +
-                           kv::RowOffset(start, width),
-                       keys, rows * width * 2, hipMemcpyDeviceToDevice, stream),
+  Check(hipMemcpyAsync(
+            static_cast<Bf16*>(cache_keys) + kv::RowOffset(start, width), keys,
+            rows * width * 2, hipMemcpyDeviceToDevice, stream),
         "append Muse-Glimmer keys");
-  Check(hipMemcpyAsync(static_cast<Bf16*>(cache_values) +
-                           kv::RowOffset(start, width),
-                       values, rows * width * 2, hipMemcpyDeviceToDevice,
-                       stream),
+  Check(hipMemcpyAsync(
+            static_cast<Bf16*>(cache_values) + kv::RowOffset(start, width),
+            values, rows * width * 2, hipMemcpyDeviceToDevice, stream),
         "append Muse-Glimmer values");
 }
 void SigmoidGate(void* values, const void* gate, std::size_t count,
@@ -625,12 +626,12 @@ void Blas::Linear(const void* input, const void* weight, void* output,
     throw std::invalid_argument("empty Muse-Glimmer affine");
   auto& plan = impl_->Resolve(rows, out, in);
   constexpr float alpha = 1.F, beta = 0.F;
-  LtCheck(hipblasLtMatmul(impl_->handle, plan.operation, &alpha, weight,
-                          plan.weight, input, plan.input, &beta, output,
-                          plan.output, output, plan.output, &plan.algorithm,
-                          impl_->workspace.data(), impl_->workspace.size(),
-                          stream),
-          "Muse-Glimmer affine");
+  LtCheck(
+      hipblasLtMatmul(impl_->handle, plan.operation, &alpha, weight,
+                      plan.weight, input, plan.input, &beta, output,
+                      plan.output, output, plan.output, &plan.algorithm,
+                      impl_->workspace.data(), impl_->workspace.size(), stream),
+      "Muse-Glimmer affine");
 }
 void Blas::Attention(const void* query, const void* key, const void* value,
                      void* output, std::size_t queries, std::size_t keys,

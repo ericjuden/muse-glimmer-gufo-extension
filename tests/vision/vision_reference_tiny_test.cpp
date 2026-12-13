@@ -41,7 +41,8 @@ std::vector<float> Flatten(const std::vector<std::vector<float>>& rows) {
 
 int main(int argc, char** argv) {
   if (argc != 2) {
-    std::cerr << "usage: muse_glimmer_vision_reference_tiny_test <tests/fixtures/tiny>\n";
+    std::cerr << "usage: muse_glimmer_vision_reference_tiny_test "
+                 "<tests/fixtures/tiny>\n";
     return 2;
   }
   try {
@@ -51,8 +52,10 @@ int main(int argc, char** argv) {
     const auto& g = fixture.geometry;
     const auto records = v::RecordsFromFile(dir / "vision_model.safetensors");
     const auto weights = t::LoadReferenceWeights(records, g);
-    const auto capture = v::RecordsFromFile(dir / "vision_capture_fp32.safetensors");
-    const auto low = v::RecordsFromFile(dir / "vision_capture_bf16.safetensors");
+    const auto capture =
+        v::RecordsFromFile(dir / "vision_capture_fp32.safetensors");
+    const auto low =
+        v::RecordsFromFile(dir / "vision_capture_bf16.safetensors");
 
     // The weight checks refuse a tensor of the wrong shape.
     {
@@ -69,18 +72,19 @@ int main(int argc, char** argv) {
       check.Expect(gh == grid.first && gw == grid.second, name + ": grid");
       const auto trace = t::RunReference(weights, g, pixels, gh, gw);
       const std::vector<std::pair<std::string, std::vector<float>>> stages = {
-          {"embeddings", trace.embeddings}, {"ln_pre", trace.ln_pre},
+          {"embeddings", trace.embeddings},  {"ln_pre", trace.ln_pre},
           {"layers", Flatten(trace.layers)}, {"tower", trace.tower},
-          {"adapter", trace.adapter},       {"projection", trace.projection},
+          {"adapter", trace.adapter},        {"projection", trace.projection},
           {"features", trace.features},
       };
       for (const auto& [stage, values] : stages) {
         const auto want = v::ReadRecordAsFloat(capture(stage + "." + name));
         const auto c = t::Compare(values, want);
         worst = std::max(worst, c.relative_l2);
-        std::cout << name << " " << stage << ": rel L2 " << c.relative_l2 << ", max abs "
-                  << c.max_abs << "\n";
-        check.Expect(c.relative_l2 <= kGate, name + " " + stage + " within 1e-5");
+        std::cout << name << " " << stage << ": rel L2 " << c.relative_l2
+                  << ", max abs " << c.max_abs << "\n";
+        check.Expect(c.relative_l2 <= kGate,
+                     name + " " + stage + " within 1e-5");
       }
       // The BF16 torch run, for the device gate (informational here).
       const auto want = v::ReadRecordAsFloat(capture("features." + name));
@@ -97,18 +101,21 @@ int main(int argc, char** argv) {
       t::ReferenceImageEncoder encoder(weights, g);
       const auto features = encoder.Encode(image);
       check.Expect(features.tokens == gh * gw / g.merge_area() &&
-                       features.width == g.text_hidden && features.rows == trace.features,
+                       features.width == g.text_hidden &&
+                       features.rows == trace.features,
                    name + ": ReferenceImageEncoder rows");
     }
     std::cout << "worst stage rel L2 " << worst << " (gate 1e-5)\n";
 
     // Negative controls on the case with several windows and a non-square grid.
     const std::string control = "window";
-    const auto pixels = v::ReadRecordAsFloat(capture("pixel_values." + control));
+    const auto pixels =
+        v::ReadRecordAsFloat(capture("pixel_values." + control));
     const auto [gh, gw] = t::ReadGrid(capture("grid." + control));
     const auto want = v::ReadRecordAsFloat(capture("features." + control));
     const auto plan = v::MakeVisionPlan(g, gh, gw);
-    check.Expect(plan.window_bounds.size() > 2, "control case has several windows");
+    check.Expect(plan.window_bounds.size() > 2,
+                 "control case has several windows");
     struct Control {
       const char* what;
       v::PlanOptions options;
@@ -120,16 +127,19 @@ int main(int argc, char** argv) {
     for (const auto& c : controls) {
       const auto trace = t::RunReference(weights, g, pixels, gh, gw, c.options);
       const auto cmp = t::Compare(trace.features, want);
-      std::cout << "negative control (" << c.what << "): rel L2 " << cmp.relative_l2 << "\n";
+      std::cout << "negative control (" << c.what << "): rel L2 "
+                << cmp.relative_l2 << "\n";
       check.Expect(cmp.relative_l2 > kControlFloor,
                    std::string("negative control detected: ") + c.what);
     }
     {
-      const auto trace = t::RunReference(weights, g, pixels, gh, gw, {.position_offset = 0});
+      const auto trace =
+          t::RunReference(weights, g, pixels, gh, gw, {.position_offset = 0});
       const auto cmp = t::Compare(trace.features, want);
-      std::cout << "RoPE position offset 0 instead of 1: rel L2 " << cmp.relative_l2
-                << " (relative positions only)\n";
-      check.Expect(cmp.relative_l2 <= kGate, "RoPE offset does not change the result");
+      std::cout << "RoPE position offset 0 instead of 1: rel L2 "
+                << cmp.relative_l2 << " (relative positions only)\n";
+      check.Expect(cmp.relative_l2 <= kGate,
+                   "RoPE offset does not change the result");
     }
     return check.Finish("muse_glimmer.vision_reference_tiny");
   } catch (const std::exception& e) {

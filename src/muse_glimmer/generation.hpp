@@ -8,11 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <gufo/ext/sampling.hpp>
 #include <optional>
 #include <span>
 #include <vector>
-
-#include <gufo/ext/sampling.hpp>
 
 #include "session.hpp"
 

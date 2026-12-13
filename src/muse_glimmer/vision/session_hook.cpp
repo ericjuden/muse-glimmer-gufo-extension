@@ -10,6 +10,8 @@
 // Status: written; compiled against wp/runner in a local integration build
 // (docs/STATUS.md); not executed.
 #include <fstream>
+#include <gufo/ext/json.hpp>
+#include <gufo/ext/text.hpp>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -17,9 +19,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <gufo/ext/json.hpp>
-#include <gufo/ext/text.hpp>
 
 #include "../image_hook.hpp"
 #include "geometry.hpp"
@@ -37,7 +36,8 @@ v::ImageProcessorConfig ReadProcessorConfig(const ModelFiles& files) {
   const auto path = files.directory() / "processor_config.json";
   std::ifstream input(path, std::ios::binary);
   if (!input)
-    throw std::runtime_error("Muse-Glimmer: cannot read " + path.filename().string());
+    throw std::runtime_error("Muse-Glimmer: cannot read " +
+                             path.filename().string());
   const std::string text{std::istreambuf_iterator<char>(input), {}};
   return v::ParseImageProcessorConfig(gufo::json::parse(text));
 }
@@ -49,7 +49,8 @@ public:
         processor_(ReadProcessorConfig(files)),
         geometry_(v::GeometryFromConfig(files.config())) {
     v::ValidateGeometry(geometry_);
-    if (processor_.patch != geometry_.patch || processor_.merge != geometry_.merge ||
+    if (processor_.patch != geometry_.patch ||
+        processor_.merge != geometry_.merge ||
         processor_.temporal_patch != geometry_.temporal_patch)
       throw std::runtime_error(
           "Muse-Glimmer: processor_config.json and config.json disagree on the "
@@ -64,7 +65,8 @@ public:
     for (const auto& message : request.messages)
       for (const auto& part : message.images) {
         if (!part.bytes || part.bytes->empty())
-          throw std::invalid_argument("Muse-Glimmer: an image part has no bytes");
+          throw std::invalid_argument(
+              "Muse-Glimmer: an image part has no bytes");
         images.push_back(v::PrepareEncodedImage(*part.bytes, processor_));
       }
     std::vector<std::size_t> tokens;
@@ -76,18 +78,20 @@ public:
     Prompt prompt;
     std::lock_guard<std::mutex> lock(mutex_);
     if (!encoder_)
-      encoder_ = std::make_unique<v::DeviceVisionEncoder>(v::RecordsFromModel(files_),
-                                                          geometry_);
+      encoder_ = std::make_unique<v::DeviceVisionEncoder>(
+          v::RecordsFromModel(files_), geometry_);
     for (std::size_t i = 0; i < images.size(); ++i) {
       const auto features = encoder_->Encode(images[i]);
       const auto& span = expanded.images[i];
-      if (features.tokens != span.count || features.width != geometry_.text_hidden ||
+      if (features.tokens != span.count ||
+          features.width != geometry_.text_hidden ||
           features.rows.size() != features.tokens * features.width)
-        throw std::runtime_error("Muse-Glimmer: image features do not match the prompt");
+        throw std::runtime_error(
+            "Muse-Glimmer: image features do not match the prompt");
       for (std::size_t t = 0; t < span.count; ++t) {
         const auto* row = features.rows.data() + t * features.width;
-        prompt.rows.push_back(
-            PromptRow{span.first + t, std::vector<float>(row, row + features.width)});
+        prompt.rows.push_back(PromptRow{
+            span.first + t, std::vector<float>(row, row + features.width)});
       }
     }
     prompt.ids = std::move(expanded.ids);
@@ -106,13 +110,14 @@ private:
 
 }  // namespace
 
-std::shared_ptr<const ImageHook> CreateImageHook(const ModelFiles& files, Engine&,
-                                                 std::string* error) {
+std::shared_ptr<const ImageHook> CreateImageHook(const ModelFiles& files,
+                                                 Engine&, std::string* error) {
   try {
     return std::make_shared<VisionImageHook>(files);
   } catch (const std::exception& failure) {
     if (error)
-      *error = std::string("Muse-Glimmer image input is unavailable: ") + failure.what();
+      *error = std::string("Muse-Glimmer image input is unavailable: ") +
+               failure.what();
     return nullptr;
   }
 }

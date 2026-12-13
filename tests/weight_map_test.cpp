@@ -37,7 +37,7 @@ std::string Slurp(const fs::path& path) {
   return {std::istreambuf_iterator<char>(input), {}};
 }
 
-template <typename Callable>
+template<typename Callable>
 bool Refuses(Callable&& call) {
   try {
     call();
@@ -81,7 +81,8 @@ bool WriteSparseShard(const fs::path& path, const fs::path& header_file,
     std::ofstream output(path, std::ios::binary);
     std::array<char, 8> length{};
     for (std::size_t i = 0; i < 8; ++i)
-      length[i] = static_cast<char>((std::uint64_t(header.size()) >> (8 * i)) & 255U);
+      length[i] =
+          static_cast<char>((std::uint64_t(header.size()) >> (8 * i)) & 255U);
     output.write(length.data(), 8);
     output.write(header.data(), static_cast<std::streamsize>(header.size()));
     if (!output)
@@ -148,24 +149,31 @@ void Offline(const fs::path& fixtures) {
   auto mutated = [&](auto&& edit) {
     auto copy = first;
     edit(copy);
-    return Refuses([&] { muse_glimmer::CheckShardHeader(config, index, 0, copy); });
+    return Refuses(
+        [&] { muse_glimmer::CheckShardHeader(config, index, 0, copy); });
   };
   Require(mutated([](auto& h) { h.header.tensors[0].shape.back() += 1; }),
           "wrong shape accepted");
-  Require(mutated([](auto& h) { h.header.tensors[0].dtype = gufo::safetensors::Dtype::kF16; }),
+  Require(mutated([](auto& h) {
+            h.header.tensors[0].dtype = gufo::safetensors::Dtype::kF16;
+          }),
           "wrong dtype accepted");
   Require(mutated([](auto& h) { h.header.tensors.pop_back(); }),
           "missing tensor accepted");
-  Require(mutated([](auto& h) { h.header.tensors[1].name = "model.extra.weight"; }),
-          "unexpected tensor accepted");
-  Require(mutated([](auto& h) { h.header.tensors.push_back(h.header.tensors[0]); }),
-          "duplicate tensor accepted");
+  Require(
+      mutated([](auto& h) { h.header.tensors[1].name = "model.extra.weight"; }),
+      "unexpected tensor accepted");
+  Require(
+      mutated([](auto& h) { h.header.tensors.push_back(h.header.tensors[0]); }),
+      "duplicate tensor accepted");
   Require(mutated([](auto& h) { h.header.tensors[0].end -= 2; }),
           "wrong byte length accepted");
-  Require(Refuses([&] { muse_glimmer::CheckShardHeader(config, index, 1, first); }),
-          "shard 1 header accepted as shard 2");
-  Require(Refuses([&] { muse_glimmer::CheckShardHeader(config, index, 2, first); }),
-          "out-of-range shard accepted");
+  Require(
+      Refuses([&] { muse_glimmer::CheckShardHeader(config, index, 1, first); }),
+      "shard 1 header accepted as shard 2");
+  Require(
+      Refuses([&] { muse_glimmer::CheckShardHeader(config, index, 2, first); }),
+      "out-of-range shard accepted");
 
   // Index mutations are refused.
   auto index_with = [&](const std::string& from, const std::string& to) {
@@ -178,17 +186,23 @@ void Offline(const fs::path& fixtures) {
   };
   Require(index_with("\"lm_head.weight\"", "\"lm_head.weightx\""),
           "renamed tensor accepted");
-  Require(index_with("\"model-00002-of-00002.safetensors\"", "\"../x.safetensors\""),
+  Require(index_with("\"model-00002-of-00002.safetensors\"",
+                     "\"../x.safetensors\""),
           "traversal shard accepted");
-  Require(index_with("\"model-00002-of-00002.safetensors\"", "\"x/y.safetensors\""),
-          "nested shard accepted");
+  Require(
+      index_with("\"model-00002-of-00002.safetensors\"", "\"x/y.safetensors\""),
+      "nested shard accepted");
   Require(index_with("\"model-00002-of-00002.safetensors\"", "\"model.bin\""),
           "non-safetensors shard accepted");
-  Require(index_with("59553253376", "59553253377"), "wrong total size accepted");
-  Require(index_with("29776626688", "29776626689"), "wrong total parameters accepted");
-  Require(index_with("\"weight_map\"", "\"weights\""), "missing weight_map accepted");
+  Require(index_with("59553253376", "59553253377"),
+          "wrong total size accepted");
+  Require(index_with("29776626688", "29776626689"),
+          "wrong total parameters accepted");
+  Require(index_with("\"weight_map\"", "\"weights\""),
+          "missing weight_map accepted");
   Require(Refuses([&] {
-            (void)muse_glimmer::ParseIndex(j::parse("{\"weight_map\":{}}"), config);
+            (void)muse_glimmer::ParseIndex(j::parse("{\"weight_map\":{}}"),
+                                           config);
           }),
           "empty index accepted");
 
@@ -198,14 +212,17 @@ void Offline(const fs::path& fixtures) {
                            "model.safetensors.index.json"})
     fs::copy_file(fixtures / name, directory.path / name);
   const bool wrote =
-      WriteSparseShard(directory.path / index.shards[0],
-                       fixtures / "shard-headers/model-00001-of-00002.header.json",
-                       kShard1Size) &&
-      WriteSparseShard(directory.path / index.shards[1],
-                       fixtures / "shard-headers/model-00002-of-00002.header.json",
-                       kShard2Size);
+      WriteSparseShard(
+          directory.path / index.shards[0],
+          fixtures / "shard-headers/model-00001-of-00002.header.json",
+          kShard1Size) &&
+      WriteSparseShard(
+          directory.path / index.shards[1],
+          fixtures / "shard-headers/model-00002-of-00002.header.json",
+          kShard2Size);
   if (!wrote) {
-    std::cout << "sparse shard fixture unavailable here; directory checks skipped\n";
+    std::cout
+        << "sparse shard fixture unavailable here; directory checks skipped\n";
     return;
   }
   {
@@ -215,10 +232,12 @@ void Offline(const fs::path& fixtures) {
             "ModelFiles tensor bytes");
     Require(files.shard_paths().size() == 2, "ModelFiles shards");
     const auto& q = files.Find(Role::kQProj, 3);
-    Require(q.shape == std::vector<std::uint64_t>{4096, 6656} &&
-                q.bytes == 4096ULL * 6656 * 2 &&
-                files.Find("model.language_model.layers.3.self_attn.q_proj.weight").offset == q.offset,
-            "q_proj of layer 3");
+    Require(
+        q.shape == std::vector<std::uint64_t>{4096, 6656} &&
+            q.bytes == 4096ULL * 6656 * 2 &&
+            files.Find("model.language_model.layers.3.self_attn.q_proj.weight")
+                    .offset == q.offset,
+        "q_proj of layer 3");
     Require(files.Find(Role::kLmHead).shard == 1 &&
                 files.Find(Role::kEmbedTokens).shard == 0 &&
                 files.Find(Role::kFinalNorm).shard == 1,
@@ -263,9 +282,11 @@ int main(int argc, char** argv) try {
   Require(argc >= 2, "usage: weight_map_test <fixtures-dir> | --real [dir]");
   if (std::strcmp(argv[1], "--real") == 0) {
     // Test-only: the model directory comes from the environment.
-    const char* model = argc > 2 ? argv[2] : std::getenv("GUFO_MUSE_GLIMMER_MODEL");
+    const char* model =
+        argc > 2 ? argv[2] : std::getenv("GUFO_MUSE_GLIMMER_MODEL");
     if (!model || !*model) {
-      std::cout << "GUFO_MUSE_GLIMMER_MODEL not set; skipping the real-shard check\n";
+      std::cout
+          << "GUFO_MUSE_GLIMMER_MODEL not set; skipping the real-shard check\n";
       return 77;
     }
     return Real(model);

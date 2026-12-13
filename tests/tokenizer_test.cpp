@@ -10,6 +10,8 @@
 // DIR defaults to $GUFO_MUSE_GLIMMER_TOKENIZER, else $GUFO_MUSE_GLIMMER_MODEL
 // (a directory holding tokenizer.json, tokenizer_config.json, config.json,
 // generation_config.json and chat_template.jinja). Neither set: exit 77.
+#include "muse_glimmer/tokenizer.hpp"
+
 #include <cstdlib>
 #include <fstream>
 #include <gufo/ext/json.hpp>
@@ -19,8 +21,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "muse_glimmer/tokenizer.hpp"
 
 using Json = gufo::json::Value;
 namespace {
@@ -44,8 +44,7 @@ Json Load(const char* path) {
   std::ifstream in(path);
   if (!in)
     throw std::runtime_error(std::string("cannot read ") + path);
-  return gufo::json::parse(
-      std::string(std::istreambuf_iterator<char>(in), {}));
+  return gufo::json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
 }
 std::string Show(const std::string& text) {
   std::string out;
@@ -64,8 +63,9 @@ int RunTokenizer(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
     Require(ids == Ids(Get(test, "ids")), "encoding mismatch: " + Show(text));
     const auto decoded = Get(test, "decoded").str();
     Require(tokenizer.Decode(ids) == decoded, "decode mismatch: " + Show(text));
-    Require(tokenizer.Decode(ids, true) == Get(test, "decoded_skip_special").str(),
-            "skip-special decode mismatch: " + Show(text));
+    Require(
+        tokenizer.Decode(ids, true) == Get(test, "decoded_skip_special").str(),
+        "skip-special decode mismatch: " + Show(text));
     if (decoded == text && !Get(test, "special").as_bool()) {
       std::string pieces;
       for (auto id : ids)
@@ -97,7 +97,8 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
     const auto name = Get(test, "name").str();
     const auto rendered = tokenizer.RenderChatJson(
         Get(test, "context").dump(Json::Numbers::kAsParsed));
-    Require(rendered == Get(test, "rendered").str(), "template mismatch: " + name);
+    Require(rendered == Get(test, "rendered").str(),
+            "template mismatch: " + name);
     Require(tokenizer.Encode(rendered, false) == Ids(Get(test, "ids")),
             "chat encoding mismatch: " + name);
     Require(tokenizer.Encode(rendered, false).front() == 200000,
@@ -119,13 +120,15 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
   };
   using gufo::ext::ChatMessage;
   using gufo::ext::ChatRole;
-  same("req-user", TextRequest({ChatMessage(ChatRole::kUser, "What is the capital of Australia?")}));
-  same("req-system", TextRequest({ChatMessage(ChatRole::kSystem, "You are terse."),
-                                  ChatMessage(ChatRole::kUser, "Name a colour.")}));
-  same("req-multiturn",
-       TextRequest({ChatMessage(ChatRole::kUser, "Hi."),
-                    ChatMessage(ChatRole::kAssistant, "Hello!", {}, "Greeting back."),
-                    ChatMessage(ChatRole::kUser, "Bye.")}));
+  same("req-user", TextRequest({ChatMessage(
+                       ChatRole::kUser, "What is the capital of Australia?")}));
+  same("req-system",
+       TextRequest({ChatMessage(ChatRole::kSystem, "You are terse."),
+                    ChatMessage(ChatRole::kUser, "Name a colour.")}));
+  same("req-multiturn", TextRequest({ChatMessage(ChatRole::kUser, "Hi."),
+                                     ChatMessage(ChatRole::kAssistant, "Hello!",
+                                                 {}, "Greeting back."),
+                                     ChatMessage(ChatRole::kUser, "Bye.")}));
   {
     ChatMessage user(ChatRole::kUser, "What is in this picture?");
     user.images.push_back({0, {}, ChatMessage::ImageDetail::kAuto});
@@ -136,7 +139,8 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
     same("req-image-inline", TextRequest({after}));
   }
   {
-    auto request = TextRequest({ChatMessage(ChatRole::kUser, "Think briefly.")});
+    auto request =
+        TextRequest({ChatMessage(ChatRole::kUser, "Think briefly.")});
     request.reasoning.effort = gufo::ReasoningEffort::kLow;
     same("req-low", request);
     request.reasoning.effort = gufo::ReasoningEffort::kMedium;
@@ -167,7 +171,8 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
   rejects(invalid, "tools");
   invalid = base;
   invalid.messages[0].role = ChatRole::kAssistant;
-  invalid.messages[0].images.push_back({0, {}, ChatMessage::ImageDetail::kAuto});
+  invalid.messages[0].images.push_back(
+      {0, {}, ChatMessage::ImageDetail::kAuto});
   rejects(invalid, "image in an assistant turn");
   rejects(gufo::ext::ChatRequest{}, "empty chat");
   std::cout << cases << " chat template cases passed\n";
@@ -179,14 +184,17 @@ int main(int argc, char** argv) {
   try {
     if (argc < 3)
       throw std::runtime_error(
-          "usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json [DIR]");
+          "usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json "
+          "[DIR]");
     const std::string mode = argv[1];
-    const char* dir = argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
+    const char* dir =
+        argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
     if (!dir || !*dir)
       dir = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
     if (!dir || !*dir) {
-      std::cout << "Set GUFO_MUSE_GLIMMER_TOKENIZER (or GUFO_MUSE_GLIMMER_MODEL) "
-                   "to a directory with the model's tokenizer files\n";
+      std::cout
+          << "Set GUFO_MUSE_GLIMMER_TOKENIZER (or GUFO_MUSE_GLIMMER_MODEL) "
+             "to a directory with the model's tokenizer files\n";
       return 77;
     }
     const muse_glimmer::Tokenizer tokenizer(dir);

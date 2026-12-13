@@ -6,12 +6,11 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <gufo/ext/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <gufo/ext/json.hpp>
 
 #include "muse_glimmer/vision/geometry.hpp"
 #include "muse_glimmer/vision/weights.hpp"
@@ -21,7 +20,8 @@ namespace muse_glimmer::vision::test {
 
 struct TinyFixture {
   VisionGeometry geometry;
-  std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> cases;
+  std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>>
+      cases;
 };
 
 inline TinyFixture LoadTinyFixture(const std::filesystem::path& dir) {
@@ -56,7 +56,8 @@ inline TinyFixture LoadTinyFixture(const std::filesystem::path& dir) {
   for (const auto& [name, grid] : cases->members()) {
     if (!grid.is_array() || grid.size() != 2)
       throw std::runtime_error("vision_config.json: bad case " + name);
-    f.cases.push_back({name, {grid.items()[0].as_size(), grid.items()[1].as_size()}});
+    f.cases.push_back(
+        {name, {grid.items()[0].as_size(), grid.items()[1].as_size()}});
   }
   return f;
 }
@@ -66,19 +67,22 @@ inline std::vector<std::int64_t> ReadInt64(const TensorRecord& record) {
   if (record.dtype != gufo::safetensors::Dtype::kI64 || record.bytes % 8 != 0)
     throw std::runtime_error("expected an I64 tensor");
   std::vector<std::int64_t> out(static_cast<std::size_t>(record.bytes / 8));
-  ReadRecordChunks(record, [&](std::uint64_t offset, std::span<const std::byte> bytes) {
-    std::memcpy(reinterpret_cast<std::byte*>(out.data()) + offset, bytes.data(),
-                bytes.size());
-  });
+  ReadRecordChunks(
+      record, [&](std::uint64_t offset, std::span<const std::byte> bytes) {
+        std::memcpy(reinterpret_cast<std::byte*>(out.data()) + offset,
+                    bytes.data(), bytes.size());
+      });
   return out;
 }
 
 // grid tensors hold [1, h, w] (possibly as [1, 3]).
-inline std::pair<std::size_t, std::size_t> ReadGrid(const TensorRecord& record) {
+inline std::pair<std::size_t, std::size_t> ReadGrid(
+    const TensorRecord& record) {
   const auto values = ReadInt64(record);
   if (values.size() != 3 || values[0] != 1 || values[1] <= 0 || values[2] <= 0)
     throw std::runtime_error("expected a grid [1, h, w]");
-  return {static_cast<std::size_t>(values[1]), static_cast<std::size_t>(values[2])};
+  return {static_cast<std::size_t>(values[1]),
+          static_cast<std::size_t>(values[2])};
 }
 
 }  // namespace muse_glimmer::vision::test

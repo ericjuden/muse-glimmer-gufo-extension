@@ -68,21 +68,29 @@ std::vector<std::uint64_t> TextShape(const TextConfig& t, Role role) {
   const auto kv = std::uint64_t(t.kv_heads) * t.head_dim;
   switch (role) {
     case Role::kEmbedTokens:
-    case Role::kLmHead: return {t.vocab, t.hidden};
+    case Role::kLmHead:
+      return {t.vocab, t.hidden};
     case Role::kFinalNorm:
     case Role::kInputNorm:
     case Role::kPostAttnNorm:
     case Role::kPreFfNorm:
-    case Role::kPostFfNorm: return {t.hidden};
+    case Role::kPostFfNorm:
+      return {t.hidden};
     case Role::kQProj:
-    case Role::kAttnGate: return {q, t.hidden};
+    case Role::kAttnGate:
+      return {q, t.hidden};
     case Role::kKProj:
-    case Role::kVProj: return {kv, t.hidden};
-    case Role::kOProj: return {t.hidden, q};
+    case Role::kVProj:
+      return {kv, t.hidden};
+    case Role::kOProj:
+      return {t.hidden, q};
     case Role::kGateProj:
-    case Role::kUpProj: return {t.mlp, t.hidden};
-    case Role::kDownProj: return {t.hidden, t.mlp};
-    default: break;
+    case Role::kUpProj:
+      return {t.mlp, t.hidden};
+    case Role::kDownProj:
+      return {t.hidden, t.mlp};
+    default:
+      break;
   }
   Bad("not a text role: " + TensorName(role, 0));
 }
@@ -101,9 +109,9 @@ UploadPlan PlanTextUpload(const ModelFiles& files) {
   }
   for (const auto& [role, layer] : Order(plan.text)) {
     const auto& location = files.Find(role, layer);
-    UploadItem item{TensorName(role, layer), role,     layer,
-                    location.shape,          location.shard,
-                    location.offset,         location.bytes};
+    UploadItem item{TensorName(role, layer), role,           layer,
+                    location.shape,          location.shard, location.offset,
+                    location.bytes};
     if (item.shape != TextShape(plan.text, role))
       Bad(item.name + " has shape " + ShapeText(item.shape));
     if (item.bytes != Elements(item.shape) * 2U)
@@ -142,8 +150,13 @@ UploadPlan PlanTextUpload(const std::filesystem::path& safetensors,
     }
     if (found->dtype != gufo::safetensors::Dtype::kBF16)
       Bad(name + " is not BF16");
-    UploadItem item{name,       role, layer, found->shape, 0,
-                    FileOffset(shard, *found), found->end - found->begin};
+    UploadItem item{name,
+                    role,
+                    layer,
+                    found->shape,
+                    0,
+                    FileOffset(shard, *found),
+                    found->end - found->begin};
     if (item.shape != TextShape(plan.text, role))
       Bad(name + " has shape " + ShapeText(item.shape));
     if (item.bytes != Elements(item.shape) * 2U)

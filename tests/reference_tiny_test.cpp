@@ -41,7 +41,8 @@ double RelL2(const std::vector<float>& a, const std::vector<float>& b) {
 }
 
 std::int32_t Argmax(const std::vector<float>& v) {
-  return static_cast<std::int32_t>(std::max_element(v.begin(), v.end()) - v.begin());
+  return static_cast<std::int32_t>(std::max_element(v.begin(), v.end()) -
+                                   v.begin());
 }
 
 constexpr double kTolerance = 1e-5;
@@ -61,8 +62,8 @@ TapRequest AllLayers(const ReferenceConfig& c) {
 }
 
 struct Outcome {
-  double worst_tap = 0;     // worst relative L2 over taps, one number per tap
-  double logits = 0;        // relative L2 of the logits
+  double worst_tap = 0;  // worst relative L2 over taps, one number per tap
+  double logits = 0;     // relative L2 of the logits
   std::size_t greedy_ok = 0;
   std::string worst_where;
   double worst() const { return std::max(worst_tap, logits); }
@@ -84,8 +85,11 @@ Outcome Compare(ReferenceEngine& engine, const Case& c,
              taps.hidden == cfg.hidden,
          "tap output shape for " + c.name);
   for (const auto& layer : taps.layers) {
-    const std::vector<float> want(want_taps.begin() + static_cast<std::ptrdiff_t>(layer.layer * per_layer),
-                                  want_taps.begin() + static_cast<std::ptrdiff_t>((layer.layer + 1) * per_layer));
+    const std::vector<float> want(
+        want_taps.begin() +
+            static_cast<std::ptrdiff_t>(layer.layer * per_layer),
+        want_taps.begin() +
+            static_cast<std::ptrdiff_t>((layer.layer + 1) * per_layer));
     const double e = RelL2(layer.values, want);
     if (e > out.worst_tap) {
       out.worst_tap = e;
@@ -131,7 +135,8 @@ int main(int argc, char** argv) {
     const auto bf16 = ReadSmallSafetensors(dir / "capture_bf16.safetensors");
     auto engine = ReferenceEngine::Load(dir / "model");
     const auto& cfg = engine->config();
-    Expect(cfg.layers == 8 && cfg.hidden == 48 && cfg.window == 8 && cfg.vocab == 256,
+    Expect(cfg.layers == 8 && cfg.hidden == 48 && cfg.window == 8 &&
+               cfg.vocab == 256,
            "tiny config dimensions");
 
     std::vector<Case> cases;
@@ -150,9 +155,9 @@ int main(int argc, char** argv) {
     // 1. Faithful graph against the FP32 capture.
     for (const auto& c : cases) {
       const auto o = Compare(*engine, c, fp32);
-      std::cout << c.name << ": worst tap rel L2 " << o.worst_tap << " (" << o.worst_where
-                << "), logits rel L2 " << o.logits << ", greedy " << o.greedy_ok << "/"
-                << kGreedy << "\n";
+      std::cout << c.name << ": worst tap rel L2 " << o.worst_tap << " ("
+                << o.worst_where << "), logits rel L2 " << o.logits
+                << ", greedy " << o.greedy_ok << "/" << kGreedy << "\n";
       Expect(o.worst_tap <= kTolerance, c.name + ": every tap within 1e-5");
       Expect(o.logits <= kTolerance, c.name + ": logits within 1e-5");
       Expect(o.greedy_ok == kGreedy, c.name + ": greedy ids equal");
@@ -165,23 +170,28 @@ int main(int argc, char** argv) {
       bool same = n == 24 && mask.shape.at(1) == n;
       for (std::size_t q = 0; same && q < n; ++q)
         for (std::size_t k = 0; k < n; ++k)
-          if ((mask.u8[q * n + k] != 0) != AttendsTo(LayerKind::kSliding, cfg.window, q, k))
+          if ((mask.u8[q * n + k] != 0) !=
+              AttendsTo(LayerKind::kSliding, cfg.window, q, k))
             same = false;
       Expect(same, "sliding mask equals create_sliding_window_causal_mask");
-      Expect(AttendsTo(LayerKind::kSliding, 8, 20, 13) && !AttendsTo(LayerKind::kSliding, 8, 20, 12) &&
-                 AttendsTo(LayerKind::kFull, 8, 20, 0) && !AttendsTo(LayerKind::kFull, 8, 20, 21),
+      Expect(AttendsTo(LayerKind::kSliding, 8, 20, 13) &&
+                 !AttendsTo(LayerKind::kSliding, 8, 20, 12) &&
+                 AttendsTo(LayerKind::kFull, 8, 20, 0) &&
+                 !AttendsTo(LayerKind::kFull, 8, 20, 21),
              "mask boundary: query 20, window 8 sees keys 13..20");
     }
 
     // 3. The BF16 capture is the same graph at BF16 precision: loose check.
     {
       const auto o = CompareAll(*engine, cases, bf16);
-      std::cout << "vs bf16 capture: worst tap rel L2 " << o.worst_tap << ", logits "
-                << o.logits << "\n";
-      Expect(o.worst_tap < 0.2 && o.logits < 0.2, "FP32 reference is near the BF16 capture");
+      std::cout << "vs bf16 capture: worst tap rel L2 " << o.worst_tap
+                << ", logits " << o.logits << "\n";
+      Expect(o.worst_tap < 0.2 && o.logits < 0.2,
+             "FP32 reference is near the BF16 capture");
     }
 
-    // 4. Incremental append equals one full append (1 token and 5-token chunks).
+    // 4. Incremental append equals one full append (1 token and 5-token
+    // chunks).
     for (const auto& c : cases) {
       engine->Reset();
       TapOutput full_taps;
@@ -198,16 +208,18 @@ int main(int argc, char** argv) {
           TapOutput t;
           engine->Append(std::span(c.ids).subspan(at, n), all, &t);
           for (const auto& layer : t.layers)
-            taps[layer.layer].insert(taps[layer.layer].end(), layer.values.begin(),
-                                     layer.values.end());
+            taps[layer.layer].insert(taps[layer.layer].end(),
+                                     layer.values.begin(), layer.values.end());
           const auto part = engine->AllLogits();
           logits.insert(logits.end(), part.begin(), part.end());
         }
         double worst = RelL2(logits, full_logits);
         for (const auto& layer : full_taps.layers)
           worst = std::max(worst, RelL2(taps[layer.layer], layer.values));
-        std::cout << c.name << ": chunk " << chunk << " vs full: " << worst << "\n";
-        Expect(worst <= 1e-6, c.name + ": chunk " + std::to_string(chunk) + " equals full append");
+        std::cout << c.name << ": chunk " << chunk << " vs full: " << worst
+                  << "\n";
+        Expect(worst <= 1e-6, c.name + ": chunk " + std::to_string(chunk) +
+                                  " equals full append");
         Expect(engine->Length() == c.ids.size(), "length after chunked append");
       }
       // Truncate and re-append reproduces the logits.
@@ -216,9 +228,12 @@ int main(int argc, char** argv) {
       engine->Truncate(7);
       Expect(engine->Length() == 7, "length after truncate");
       engine->Append(std::span(c.ids).subspan(7), {}, nullptr);
-      Expect(RelL2(engine->LastLogits(), std::vector<float>(full_logits.end() - static_cast<std::ptrdiff_t>(cfg.vocab),
-                                                            full_logits.end())) <= 1e-6,
-             c.name + ": truncate then append equals full");
+      Expect(
+          RelL2(engine->LastLogits(),
+                std::vector<float>(
+                    full_logits.end() - static_cast<std::ptrdiff_t>(cfg.vocab),
+                    full_logits.end())) <= 1e-6,
+          c.name + ": truncate then append equals full");
     }
 
     // 5. Overrides replace the row after the embedding norm; the last-row tap.
@@ -233,20 +248,27 @@ int main(int argc, char** argv) {
       const EmbeddingOverride ov[1] = {{5, row}};
       AppendOptions options;
       options.overrides = ov;
-      options.taps.layer_mask = (std::uint64_t{1} << 3) | (std::uint64_t{1} << 7);
+      options.taps.layer_mask =
+          (std::uint64_t{1} << 3) | (std::uint64_t{1} << 7);
       options.taps.rows = TapRows::kLast;
       TapOutput t;
       engine->Reset();
       engine->Append(c.ids, options, &t);
-      Expect(RelL2(engine->LastLogits(), want) <= 1e-6, "override equals the token's input row");
+      Expect(RelL2(engine->LastLogits(), want) <= 1e-6,
+             "override equals the token's input row");
       Expect(t.rows == 1 && t.layers.size() == 2 && t.layers[0].layer == 3 &&
-                 t.layers[1].layer == 7 && t.layers[0].values.size() == cfg.hidden,
+                 t.layers[1].layer == 7 &&
+                 t.layers[0].values.size() == cfg.hidden,
              "last-row tap layout");
       const auto& all = fp32.at("taps.short").f32;
-      // Layer 7's last row of the *unmodified* prompt must differ from the override run.
-      const std::vector<float> plain(all.begin() + static_cast<std::ptrdiff_t>((7 * 12 + 11) * cfg.hidden),
-                                     all.begin() + static_cast<std::ptrdiff_t>((7 * 12 + 12) * cfg.hidden));
-      Expect(RelL2(t.layers[1].values, plain) > 1e-3, "override changes the residual");
+      // Layer 7's last row of the *unmodified* prompt must differ from the
+      // override run.
+      const std::vector<float> plain(
+          all.begin() + static_cast<std::ptrdiff_t>((7 * 12 + 11) * cfg.hidden),
+          all.begin() +
+              static_cast<std::ptrdiff_t>((7 * 12 + 12) * cfg.hidden));
+      Expect(RelL2(t.layers[1].values, plain) > 1e-3,
+             "override changes the residual");
       bool refused = false;
       try {
         const EmbeddingOverride bad[1] = {{99, row}};
@@ -268,7 +290,8 @@ int main(int argc, char** argv) {
       engine->Append(cases[0].ids, options, &t);
       const auto top = engine->HeadReadout(t.layers[0].values, 1, 3);
       const auto logits = engine->LastLogits();
-      Expect(top.size() == 1 && top[0].size() == 3 && top[0][0].id == Argmax(logits) &&
+      Expect(top.size() == 1 && top[0].size() == 3 &&
+                 top[0][0].id == Argmax(logits) &&
                  top[0][0].probability >= top[0][1].probability,
              "head read-out top-1 equals argmax of the logits");
     }
@@ -298,11 +321,12 @@ int main(int argc, char** argv) {
     for (const auto& control : controls) {
       auto broken = ReferenceEngine::Load(dir / "model", control.faults);
       const auto o = CompareAll(*broken, cases, fp32);
-      std::cout << "negative control '" << control.name << "': worst tap " << o.worst_tap
-                << " logits " << o.logits << " greedy " << o.greedy_ok << "/" << 2 * kGreedy
-                << "\n";
+      std::cout << "negative control '" << control.name << "': worst tap "
+                << o.worst_tap << " logits " << o.logits << " greedy "
+                << o.greedy_ok << "/" << 2 * kGreedy << "\n";
       Expect(o.worst() > kTolerance,
-             std::string("negative control must fail the 1e-5 comparison: ") + control.name);
+             std::string("negative control must fail the 1e-5 comparison: ") +
+                 control.name);
     }
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";

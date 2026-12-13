@@ -38,9 +38,9 @@ struct HipEngineOptions {
 };
 
 struct HipLoadReport {
-  MemoryPlan claim;               // printed before any allocation
+  MemoryPlan claim;  // printed before any allocation
   std::uint64_t resident_weight_bytes = 0;
-  double load_seconds = 0.0;      // weight upload
+  double load_seconds = 0.0;           // weight upload
   std::size_t device_free_before = 0;  // hipMemGetInfo before allocation
   std::size_t device_free_after = 0;   // after weights, caches and scratch
   std::size_t device_total = 0;

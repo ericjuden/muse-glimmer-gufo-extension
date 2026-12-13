@@ -3,11 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <gufo/ext/text.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
-
-#include <gufo/ext/text.hpp>
 
 #include "config.hpp"
 

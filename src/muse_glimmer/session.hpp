@@ -31,7 +31,7 @@ public:
 
 // An embedding row replacing the input of one prompt position (image feature).
 struct PromptRow {
-  std::size_t index = 0;  // position in Prompt::ids
+  std::size_t index = 0;   // position in Prompt::ids
   std::vector<float> row;  // FP32, width hidden
 };
 

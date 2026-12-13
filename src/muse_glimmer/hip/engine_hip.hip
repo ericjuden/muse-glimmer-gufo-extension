@@ -33,8 +33,8 @@
 
 namespace muse_glimmer {
 namespace {
-using numerics::Bf16;
 using native::Check;
+using numerics::Bf16;
 
 // A long decode creates one attention plan per key count; bound the cache.
 constexpr std::size_t kPlanLimit = 8192;
@@ -186,15 +186,14 @@ struct HipEngine::Impl {
     native::WeightlessRmsNorm(q.data(), q.data(), rows * t.heads, t.head_dim,
                               rms, static_cast<float>(t.qk_scale_factor),
                               stream);
-    native::WeightlessRmsNorm(k.data(), k.data(), rows * t.kv_heads,
-                              t.head_dim, rms, 1.F, stream);
+    native::WeightlessRmsNorm(k.data(), k.data(), rows * t.kv_heads, t.head_dim,
+                              rms, 1.F, stream);
     if (t.UsesRope(l))
       native::Rope(q.data(), k.data(), rows, t.heads, t.kv_heads, t.head_dim,
                    c.start, cos_table.data(), sin_table.data(), stream);
     native::WriteKv(k.data(), v.data(), keys[l].data(), values[l].data(), rows,
                     KW(), c.start, stream);
-    const std::size_t window =
-        t.kinds[l] == LayerKind::kSliding ? t.window : 0;
+    const std::size_t window = t.kinds[l] == LayerKind::kSliding ? t.window : 0;
     const auto span = kv::ChunkKeys(c.start, rows, window);
     b.Attention(q.data(), KeyRow(l, span.lo), ValueRow(l, span.lo),
                 attention.data(), rows, span.size(), t.heads, t.kv_heads,
@@ -224,16 +223,16 @@ struct HipEngine::Impl {
   // FP32 copy of tapped rows to the host; the only synchronisation inside a
   // forward.
   void Tap(float* destination, std::size_t first_row, std::size_t rows) {
-    native::Bf16ToFloat(At(x, first_row * H() * 2), static_cast<float*>(tap.data()),
-                        rows * H(), stream);
+    native::Bf16ToFloat(At(x, first_row * H() * 2),
+                        static_cast<float*>(tap.data()), rows * H(), stream);
     Check(hipMemcpyAsync(destination, tap.data(), rows * H() * 4,
                          hipMemcpyDeviceToHost, stream),
           "read Muse-Glimmer tap");
     Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer tap");
   }
 
-  void Append(std::span<const std::int32_t> tokens,
-              const AppendOptions& opts, TapOutput* taps) {
+  void Append(std::span<const std::int32_t> tokens, const AppendOptions& opts,
+              TapOutput* taps) {
     kv::CheckAppend(length, tokens.size(), context);
     for (const auto id : tokens)
       if (id < 0 || static_cast<std::size_t>(id) >= t.vocab)
@@ -387,8 +386,9 @@ struct HipEngine::Impl {
                                                  std::size_t count,
                                                  std::size_t top) {
     if (rows.size() != count * H())
-      throw std::invalid_argument("Muse-Glimmer readout rows have the wrong "
-                                  "size");
+      throw std::invalid_argument(
+          "Muse-Glimmer readout rows have the wrong "
+          "size");
     if (!top || top > t.vocab)
       throw std::invalid_argument("Muse-Glimmer readout k out of range");
     std::vector<std::vector<TopEntry>> result;
@@ -408,8 +408,7 @@ struct HipEngine::Impl {
       ReadHead(probabilities.data(), n);
       for (std::size_t r = 0; r < n; ++r) {
         const auto best = numerics::TopKLowest(
-            std::span<const float>(probabilities.data() + r * t.vocab,
-                                   t.vocab),
+            std::span<const float>(probabilities.data() + r * t.vocab, t.vocab),
             top);
         std::vector<TopEntry> entries;
         entries.reserve(best.size());

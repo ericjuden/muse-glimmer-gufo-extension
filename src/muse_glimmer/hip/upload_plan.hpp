@@ -30,10 +30,9 @@ struct UploadItem {
 // The per-layer roles in upload order (12 tensors; the q/k norms carry no
 // weights).
 inline constexpr Role kLayerRoles[] = {
-    Role::kInputNorm,    Role::kQProj,     Role::kKProj,     Role::kVProj,
-    Role::kAttnGate,     Role::kOProj,     Role::kPostAttnNorm,
-    Role::kPreFfNorm,    Role::kGateProj,  Role::kUpProj,    Role::kDownProj,
-    Role::kPostFfNorm};
+    Role::kInputNorm, Role::kQProj,  Role::kKProj,        Role::kVProj,
+    Role::kAttnGate,  Role::kOProj,  Role::kPostAttnNorm, Role::kPreFfNorm,
+    Role::kGateProj,  Role::kUpProj, Role::kDownProj,     Role::kPostFfNorm};
 inline constexpr std::size_t kTensorsPerLayer =
     sizeof(kLayerRoles) / sizeof(kLayerRoles[0]);
 
@@ -74,12 +73,12 @@ struct MemoryPlan {
   std::uint64_t weights = 0;
   std::uint64_t kv_cache = 0;
   std::uint64_t rope_tables = 0;
-  std::uint64_t activations = 0;     // chunk_rows x per-row layer scratch
-  std::uint64_t scores = 0;          // chunk_rows x heads x context BF16
+  std::uint64_t activations = 0;      // chunk_rows x per-row layer scratch
+  std::uint64_t scores = 0;           // chunk_rows x heads x context BF16
   std::uint64_t repeated_values = 0;  // one-query PV layout, context keys
   std::uint64_t blas_workspace = 0;
-  std::uint64_t logits = 0;          // head rows per batch, BF16 + FP32
-  std::uint64_t kept_rows = 0;       // context rows when every row is kept
+  std::uint64_t logits = 0;     // head rows per batch, BF16 + FP32
+  std::uint64_t kept_rows = 0;  // context rows when every row is kept
   std::uint64_t total() const;
 };
 

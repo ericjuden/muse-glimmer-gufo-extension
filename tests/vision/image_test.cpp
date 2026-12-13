@@ -8,18 +8,18 @@
 // Gate per case: pixel_values bit-identical to the reference (SHA-256 of the
 // FP32 bytes), or, when they are not, within V1 (max abs <= 2e-2, mean abs <=
 // 2e-3) of the reference's resized image; the measured maximum is printed.
+#include "muse_glimmer/vision/image.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <gufo/ext/image.hpp>
+#include <gufo/ext/json.hpp>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#include <gufo/ext/image.hpp>
-#include <gufo/ext/json.hpp>
-
-#include "muse_glimmer/vision/image.hpp"
 #include "muse_glimmer/vision/image_prompt.hpp"
 #include "muse_glimmer/vision/weights.hpp"
 #include "test_support.hpp"
@@ -48,11 +48,12 @@ void SmartResizeTable(const fs::path& dir, t::Checker& check) {
     ++rows;
     if (got.height != th || got.width != tw) {
       if (++wrong <= 5)
-        std::cerr << "smart_resize " << h << "x" << w << ": got " << got.height << "x"
-                  << got.width << ", want " << th << "x" << tw << "\n";
+        std::cerr << "smart_resize " << h << "x" << w << ": got " << got.height
+                  << "x" << got.width << ", want " << th << "x" << tw << "\n";
     }
   }
-  std::cout << "smart_resize: " << rows - wrong << "/" << rows << " rows equal\n";
+  std::cout << "smart_resize: " << rows - wrong << "/" << rows
+            << " rows equal\n";
   check.Expect(rows > 6000 && wrong == 0, "smart_resize table");
 }
 
@@ -72,9 +73,11 @@ void ResizeSweep(const fs::path& dir, t::Checker& check) {
     const auto resized = v::ResizeLanczos(v::RgbView{iw, ih, source}, oh, ow);
     ++rows;
     if (t::Sha256(resized) != sha && ++wrong <= 5)
-      std::cerr << "resize " << ih << "x" << iw << " -> " << oh << "x" << ow << " differs\n";
+      std::cerr << "resize " << ih << "x" << iw << " -> " << oh << "x" << ow
+                << " differs\n";
   }
-  std::cout << "resize sweep: " << rows - wrong << "/" << rows << " bit-identical\n";
+  std::cout << "resize sweep: " << rows - wrong << "/" << rows
+            << " bit-identical\n";
   check.Expect(rows == 60 && wrong == 0, "resize sweep");
 }
 
@@ -106,7 +109,8 @@ Source LoadSource(const fs::path& dir, const std::string& spec) {
   return s;
 }
 
-void Cases(const fs::path& dir, const v::ImageProcessorConfig& config, t::Checker& check) {
+void Cases(const fs::path& dir, const v::ImageProcessorConfig& config,
+           t::Checker& check) {
   const auto goldens = j::parse(t::ReadText(dir / "image_goldens.json"));
   const auto& cases = goldens.find("cases")->items();
   check.Expect(cases.size() >= 5, "at least five golden sizes");
@@ -126,17 +130,20 @@ void Cases(const fs::path& dir, const v::ImageProcessorConfig& config, t::Checke
     check.Expect(prepared.grid_h == c.member_size("grid_h") &&
                      prepared.grid_w == c.member_size("grid_w"),
                  name + ": grid");
-    check.Expect(prepared.patches() == c.member_size("patches"), name + ": patches");
+    check.Expect(prepared.patches() == c.member_size("patches"),
+                 name + ": patches");
     check.Expect(prepared.image_tokens() == c.member_size("image_tokens"),
                  name + ": image tokens");
     check.Expect(prepared.patch_dim == 1176 &&
                      prepared.pixel_values.size() == prepared.patches() * 1176,
                  name + ": pixel_values shape");
 
-    const auto resized = v::ResizeLanczos(view, prepared.target_height, prepared.target_width);
-    const bool resized_exact = t::Sha256(resized) == c.member_str("resized_sha256");
-    const bool values_exact =
-        t::Sha256Floats(prepared.pixel_values) == c.member_str("pixel_values_sha256");
+    const auto resized =
+        v::ResizeLanczos(view, prepared.target_height, prepared.target_width);
+    const bool resized_exact =
+        t::Sha256(resized) == c.member_str("resized_sha256");
+    const bool values_exact = t::Sha256Floats(prepared.pixel_values) ==
+                              c.member_str("pixel_values_sha256");
     double max_abs = 0, mean_abs = 0;
     if (!values_exact) {
       // Measure against the reference's resized image when it is stored.
@@ -151,7 +158,8 @@ void Cases(const fs::path& dir, const v::ImageProcessorConfig& config, t::Checke
           double sum = 0;
           for (std::size_t i = 0; i < resized.size(); ++i) {
             const double d =
-                std::abs(static_cast<double>(resized[i]) - want.pixels[i]) / 127.5;
+                std::abs(static_cast<double>(resized[i]) - want.pixels[i]) /
+                127.5;
             sum += d;
             max_abs = std::max(max_abs, d);
           }
@@ -162,13 +170,13 @@ void Cases(const fs::path& dir, const v::ImageProcessorConfig& config, t::Checke
       ++exact;
     }
     worst = std::max(worst, max_abs);
-    std::cout << "case " << name << " " << source.height << "x" << source.width << " -> "
-              << prepared.target_height << "x" << prepared.target_width << " grid "
-              << prepared.grid_h << "x" << prepared.grid_w << " tokens "
-              << prepared.image_tokens() << ": resized "
-              << (resized_exact ? "exact" : "DIFFERS") << ", pixel_values "
-              << (values_exact ? "exact" : "DIFFER") << ", max abs " << max_abs
-              << ", mean abs " << mean_abs << "\n";
+    std::cout << "case " << name << " " << source.height << "x" << source.width
+              << " -> " << prepared.target_height << "x"
+              << prepared.target_width << " grid " << prepared.grid_h << "x"
+              << prepared.grid_w << " tokens " << prepared.image_tokens()
+              << ": resized " << (resized_exact ? "exact" : "DIFFERS")
+              << ", pixel_values " << (values_exact ? "exact" : "DIFFER")
+              << ", max abs " << max_abs << ", mean abs " << mean_abs << "\n";
     check.Expect(values_exact || (max_abs <= kV1Max && mean_abs <= kV1Mean),
                  name + ": pixel_values within V1");
 
@@ -187,23 +195,27 @@ void Cases(const fs::path& dir, const v::ImageProcessorConfig& config, t::Checke
     if (c.member_str("name") != full)
       continue;
     const auto source = LoadSource(dir, c.member_str("source"));
-    const auto prepared =
-        v::PrepareImage(v::RgbView{source.width, source.height, source.rgb}, config);
-    const auto records = v::RecordsFromFile(dir / ("pixel_values_" + full + ".safetensors"));
+    const auto prepared = v::PrepareImage(
+        v::RgbView{source.width, source.height, source.rgb}, config);
+    const auto records =
+        v::RecordsFromFile(dir / ("pixel_values_" + full + ".safetensors"));
     const auto want = v::ReadRecordAsFloat(records("pixel_values"));
     const auto cmp = t::Compare(prepared.pixel_values, want);
-    std::cout << "full pixel_values " << full << ": max abs " << cmp.max_abs << "\n";
+    std::cout << "full pixel_values " << full << ": max abs " << cmp.max_abs
+              << "\n";
     check.Expect(cmp.max_abs == 0.0, full + ": full pixel_values identical");
   }
 }
 
-std::string Replace(std::string text, const std::string& needle, const std::string& with) {
+std::string Replace(std::string text, const std::string& needle,
+                    const std::string& with) {
   const auto at = text.find(needle);
   if (at == std::string::npos)
     throw std::runtime_error("mutation target not found: " + needle);
   // Every mutation targets the image processor, which precedes the video one.
   if (at > text.find("\"video_processor\""))
-    throw std::runtime_error("mutation target is not in image_processor: " + needle);
+    throw std::runtime_error("mutation target is not in image_processor: " +
+                             needle);
   text.replace(at, needle.size(), with);
   return text;
 }
@@ -219,7 +231,8 @@ void ProcessorConfig(const fs::path& fixtures, t::Checker& check) {
     std::cerr << e.what() << "\n";
   }
   check.Expect(accepted, "official processor_config.json accepted");
-  check.Expect(config.patch == 14 && config.merge == 2 && config.temporal_patch == 2 &&
+  check.Expect(config.patch == 14 && config.merge == 2 &&
+                   config.temporal_patch == 2 &&
                    config.max_image_tokens == 4096,
                "official processor geometry");
   const std::vector<std::pair<std::string, std::string>> mutations = {
@@ -234,19 +247,22 @@ void ProcessorConfig(const fs::path& fixtures, t::Checker& check) {
       {"\"image_mean\": [\n      0.5", "\"image_mean\": [\n      0.48145466"},
       {"\"image_processor_type\": \"MuseGlimmerImageProcessor\"",
        "\"image_processor_type\": \"Qwen2VLImageProcessor\""},
-      {"\"do_normalize\": true", "\"do_normalize\": true, \"min_pixels\": 3136"},
+      {"\"do_normalize\": true",
+       "\"do_normalize\": true, \"min_pixels\": 3136"},
   };
   for (const auto& [needle, with] : mutations) {
     const auto mutated = Replace(text, needle, with);
-    check.ExpectThrows([&] { (void)v::ParseImageProcessorConfig(j::parse(mutated)); },
-                       "refuses " + with);
+    check.ExpectThrows(
+        [&] { (void)v::ParseImageProcessorConfig(j::parse(mutated)); },
+        "refuses " + with);
   }
   {
     auto mutated = text;
     const auto at = mutated.find("\"MuseGlimmerProcessor\"");
     mutated.replace(at, 22, "\"OtherProcessor\"");
-    check.ExpectThrows([&] { (void)v::ParseImageProcessorConfig(j::parse(mutated)); },
-                       "refuses another processor_class");
+    check.ExpectThrows(
+        [&] { (void)v::ParseImageProcessorConfig(j::parse(mutated)); },
+        "refuses another processor_class");
   }
 }
 
@@ -257,12 +273,22 @@ void Prompt(t::Checker& check) {
   const std::vector<std::int32_t> rendered = {1, kPatchId, 2, kPatchId, 3};
   const std::vector<std::size_t> tokens = {2, 3};
   const auto expanded = v::ExpandImagePlaceholders(rendered, tokens);
-  const std::vector<std::int32_t> want = {1,        kImageStartId, kPatchId,   kPatchId,
-                                          kImageEndId, 2,          kImageStartId, kPatchId,
-                                          kPatchId, kPatchId,      kImageEndId, 3};
+  const std::vector<std::int32_t> want = {1,
+                                          kImageStartId,
+                                          kPatchId,
+                                          kPatchId,
+                                          kImageEndId,
+                                          2,
+                                          kImageStartId,
+                                          kPatchId,
+                                          kPatchId,
+                                          kPatchId,
+                                          kImageEndId,
+                                          3};
   check.Expect(expanded.ids == want, "placeholder expansion ids");
   check.Expect(expanded.images.size() == 2 && expanded.images[0].first == 2 &&
-                   expanded.images[0].count == 2 && expanded.images[1].first == 7 &&
+                   expanded.images[0].count == 2 &&
+                   expanded.images[1].first == 7 &&
                    expanded.images[1].count == 3,
                "placeholder expansion spans");
   const std::vector<std::size_t> one = {2};
@@ -272,8 +298,10 @@ void Prompt(t::Checker& check) {
   check.ExpectThrows([&] { (void)v::ExpandImagePlaceholders(rendered, zero); },
                      "image with no tokens");
   const std::vector<std::int32_t> video = {1, v::kVideoId};
-  check.ExpectThrows([&] { (void)v::ExpandImagePlaceholders(video, {}); }, "video id");
-  const std::vector<std::int32_t> framed = {kImageStartId, kPatchId, kImageEndId};
+  check.ExpectThrows([&] { (void)v::ExpandImagePlaceholders(video, {}); },
+                     "video id");
+  const std::vector<std::int32_t> framed = {kImageStartId, kPatchId,
+                                            kImageEndId};
   check.ExpectThrows([&] { (void)v::ExpandImagePlaceholders(framed, one); },
                      "pre-framed prompt");
 
@@ -295,12 +323,15 @@ void Prompt(t::Checker& check) {
     check.Expect(overrides[2].index == 5 && overrides[2].row[3] == 107.0F,
                  "override 2 (image 1 row 1)");
   }
-  const auto all = v::OverridesForSlice(expanded, features, 0, expanded.ids.size(), 4);
+  const auto all =
+      v::OverridesForSlice(expanded, features, 0, expanded.ids.size(), 4);
   check.Expect(all.size() == 5, "overrides over the whole prompt");
-  check.ExpectThrows([&] { (void)v::OverridesForSlice(expanded, features, 0, 3, 5); },
-                     "feature width mismatch");
-  check.ExpectThrows([&] { (void)v::OverridesForSlice(expanded, features, 10, 5, 4); },
-                     "slice outside the prompt");
+  check.ExpectThrows(
+      [&] { (void)v::OverridesForSlice(expanded, features, 0, 3, 5); },
+      "feature width mismatch");
+  check.ExpectThrows(
+      [&] { (void)v::OverridesForSlice(expanded, features, 10, 5, 4); },
+      "slice outside the prompt");
 }
 
 void Refusals(const v::ImageProcessorConfig& config, t::Checker& check) {
@@ -308,11 +339,13 @@ void Refusals(const v::ImageProcessorConfig& config, t::Checker& check) {
   check.ExpectThrows([&] { (void)v::PrepareEncodedImage(junk, config); },
                      "undecodable bytes");
   const std::vector<std::uint8_t> none;
-  check.ExpectThrows([&] { (void)v::PrepareImage(v::RgbView{0, 0, none}, config); },
-                     "empty image");
+  check.ExpectThrows(
+      [&] { (void)v::PrepareImage(v::RgbView{0, 0, none}, config); },
+      "empty image");
   const std::vector<std::uint8_t> short_pixels(5);
-  check.ExpectThrows([&] { (void)v::PrepareImage(v::RgbView{2, 2, short_pixels}, config); },
-                     "pixel buffer too short");
+  check.ExpectThrows(
+      [&] { (void)v::PrepareImage(v::RgbView{2, 2, short_pixels}, config); },
+      "pixel buffer too short");
 }
 
 }  // namespace
@@ -326,8 +359,8 @@ int main(int argc, char** argv) {
     const fs::path fixtures = argv[1];
     const fs::path dir = fixtures / "vision";
     t::Checker check;
-    const auto config =
-        v::ParseImageProcessorConfig(j::parse(t::ReadText(fixtures / "processor_config.json")));
+    const auto config = v::ParseImageProcessorConfig(
+        j::parse(t::ReadText(fixtures / "processor_config.json")));
     SmartResizeTable(dir, check);
     ResizeSweep(dir, check);
     Cases(dir, config, check);

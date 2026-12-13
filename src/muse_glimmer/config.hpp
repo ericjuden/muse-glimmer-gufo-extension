@@ -47,7 +47,9 @@ struct TextConfig {
 
   std::size_t q_width() const { return heads * head_dim; }
   std::size_t kv_width() const { return kv_heads * head_dim; }
-  bool UsesRope(std::size_t layer) const { return layer_rope_theta.at(layer) != 0.0; }
+  bool UsesRope(std::size_t layer) const {
+    return layer_rope_theta.at(layer) != 0.0;
+  }
 };
 
 struct VisionConfig {
@@ -75,7 +77,7 @@ struct Config {
   VisionConfig vision;
   std::int64_t image_token = 200092;
   std::int64_t video_token = 200091;
-  std::size_t out_hidden = 6144;       // vision width after the 2x2 merge
+  std::size_t out_hidden = 6144;        // vision width after the 2x2 merge
   std::size_t projector_hidden = 4096;  // adapter width
 };
 

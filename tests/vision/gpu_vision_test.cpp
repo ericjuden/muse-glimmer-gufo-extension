@@ -16,7 +16,8 @@
 //       V3 through the text engine: the reference prompt ids.image with the
 //       device features at its <|patch|> positions, 16 greedy ids identical to
 //       greedy.image, or the first difference where the reference margin is
-//       below 0.5. Needs the engine (built with MUSE_GLIMMER_GPU_VISION_ENGINE).
+//       below 0.5. Needs the engine (built with
+//       MUSE_GLIMMER_GPU_VISION_ENGINE).
 // Exit 77 (skipped) without a visible GPU or without the environment above.
 #include <hip/hip_runtime.h>
 
@@ -61,7 +62,8 @@ bool HaveGpu() {
 }
 
 double Seconds(std::chrono::steady_clock::time_point since) {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - since)
+      .count();
 }
 
 // P2's tools/reference/synthetic_image.py pattern_v1(size), mirrored.
@@ -90,10 +92,11 @@ std::vector<std::uint8_t> PatternV1(std::size_t size) {
 int Tiny(const fs::path& dir) {
   t::Checker check;
   const auto fixture = t::LoadTinyFixture(dir);
-  const auto capture = v::RecordsFromFile(dir / "vision_capture_fp32.safetensors");
+  const auto capture =
+      v::RecordsFromFile(dir / "vision_capture_fp32.safetensors");
   const auto low = v::RecordsFromFile(dir / "vision_capture_bf16.safetensors");
-  v::DeviceVisionEncoder encoder(v::RecordsFromFile(dir / "vision_model.safetensors"),
-                                 fixture.geometry);
+  v::DeviceVisionEncoder encoder(
+      v::RecordsFromFile(dir / "vision_model.safetensors"), fixture.geometry);
   for (const auto& [name, grid] : fixture.cases) {
     const auto pixels = v::ReadRecordAsFloat(capture("pixel_values." + name));
     const auto [gh, gw] = t::ReadGrid(capture("grid." + name));
@@ -104,15 +107,17 @@ int Tiny(const fs::path& dir) {
     const double torch_error = t::Compare(torch_bf16, want).relative_l2;
     const auto device = t::Compare(features.rows, want);
     const auto tower_error =
-        t::Compare(tower, v::ReadRecordAsFloat(capture("tower." + name))).relative_l2;
+        t::Compare(tower, v::ReadRecordAsFloat(capture("tower." + name)))
+            .relative_l2;
     const double gate = std::max(2 * torch_error, 2e-2);
-    std::cout << "tiny " << name << ": device features rel L2 " << device.relative_l2
-              << " (torch bf16 " << torch_error << ", gate " << gate << "), tower rel L2 "
-              << tower_error << "\n";
+    std::cout << "tiny " << name << ": device features rel L2 "
+              << device.relative_l2 << " (torch bf16 " << torch_error
+              << ", gate " << gate << "), tower rel L2 " << tower_error << "\n";
     check.Expect(features.tokens == gh * gw / fixture.geometry.merge_area() &&
                      features.width == fixture.geometry.text_hidden,
                  name + ": feature shape");
-    check.Expect(device.relative_l2 <= gate, name + ": device features within gate");
+    check.Expect(device.relative_l2 <= gate,
+                 name + ": device features within gate");
   }
   return check.Finish("muse_glimmer.gpu.vision_tiny");
 }
@@ -126,7 +131,8 @@ bool OpenReal(Real& real) {
   const char* model = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
   const char* reference = std::getenv("GUFO_MUSE_GLIMMER_REFERENCE");
   if (!model || !*model || !reference || !*reference) {
-    std::cout << "skipped: set GUFO_MUSE_GLIMMER_MODEL and GUFO_MUSE_GLIMMER_REFERENCE\n";
+    std::cout << "skipped: set GUFO_MUSE_GLIMMER_MODEL and "
+                 "GUFO_MUSE_GLIMMER_REFERENCE\n";
     return false;
   }
   fs::path capture = reference;
@@ -153,7 +159,8 @@ int V2() {
   check.Expect(prepared.grid_h == gh && prepared.grid_w == gw, "V1 grid");
   if (prepared.pixel_values.size() == ref_pixels.size()) {
     const auto v1 = t::Compare(prepared.pixel_values, ref_pixels);
-    std::cout << "V1: max abs " << v1.max_abs << ", mean abs " << v1.mean_abs << "\n";
+    std::cout << "V1: max abs " << v1.max_abs << ", mean abs " << v1.mean_abs
+              << "\n";
     check.Expect(v1.max_abs <= kV1Max && v1.mean_abs <= kV1Mean, "V1");
   } else {
     check.Expect(false, "V1 pixel_values size");
@@ -162,19 +169,21 @@ int V2() {
   const auto geometry = v::GeometryFromConfig(real.files->config());
   auto started = std::chrono::steady_clock::now();
   v::DeviceVisionEncoder encoder(v::RecordsFromModel(*real.files), geometry);
-  std::cout << "upload: " << encoder.ResidentBytes() << " bytes in " << Seconds(started)
-            << " s; scratch for " << gh * gw << " patches: "
-            << encoder.ScratchBytesFor(gh * gw) << " bytes\n";
+  std::cout << "upload: " << encoder.ResidentBytes() << " bytes in "
+            << Seconds(started) << " s; scratch for " << gh * gw
+            << " patches: " << encoder.ScratchBytesFor(gh * gw) << " bytes\n";
   started = std::chrono::steady_clock::now();
   const auto from_reference = encoder.EncodePixels(ref_pixels, gh, gw);
   const double encode_seconds = Seconds(started);
   const auto v2 = t::Compare(from_reference.rows, ref_features);
-  std::cout << "V2: rel L2 " << v2.relative_l2 << ", max abs " << v2.max_abs << " ("
-            << from_reference.tokens << " tokens in " << encode_seconds << " s)\n";
+  std::cout << "V2: rel L2 " << v2.relative_l2 << ", max abs " << v2.max_abs
+            << " (" << from_reference.tokens << " tokens in " << encode_seconds
+            << " s)\n";
   check.Expect(v2.relative_l2 <= kV2RelL2, "V2 (reference pixel_values)");
   const auto from_ours = encoder.Encode(prepared);
   const auto ours = t::Compare(from_ours.rows, ref_features);
-  std::cout << "V2 end to end (our pixel_values): rel L2 " << ours.relative_l2 << "\n";
+  std::cout << "V2 end to end (our pixel_values): rel L2 " << ours.relative_l2
+            << "\n";
   check.Expect(ours.relative_l2 <= kV2RelL2, "V2 (our pixel_values)");
   return check.Finish("muse_glimmer.gpu.vision");
 }
@@ -182,7 +191,8 @@ int V2() {
 int V3() {
 #if !defined(MUSE_GLIMMER_GPU_VISION_ENGINE)
   std::cout << "V3 not run: this build has no text engine "
-               "(MUSE_GLIMMER_GPU_VISION_ENGINE is off until P4 and P5 are integrated)\n";
+               "(MUSE_GLIMMER_GPU_VISION_ENGINE is off until P4 and P5 are "
+               "integrated)\n";
   return kSkip;
 #else
   Real real;
@@ -208,9 +218,9 @@ int V3() {
   for (std::size_t i = 0; i < ids.size(); ++i)
     if (ids[i] == v::kPatchId) {
       if (row < features.tokens)
-        overrides.push_back(
-            {i, std::span<const float>(features.rows.data() + row * features.width,
-                                       features.width)});
+        overrides.push_back({i, std::span<const float>(
+                                    features.rows.data() + row * features.width,
+                                    features.width)});
       ++row;
     }
   check.Expect(row == features.tokens, "patch positions equal image tokens");
@@ -218,7 +228,8 @@ int V3() {
     return check.Finish("muse_glimmer.gpu.vision_v3");
 
   std::string error;
-  auto engine = muse_glimmer::CreateEngine(*real.files, ids.size() + greedy.size() + 8, &error);
+  auto engine = muse_glimmer::CreateEngine(
+      *real.files, ids.size() + greedy.size() + 8, &error);
   if (!engine) {
     std::cerr << "engine: " << error << "\n";
     return 1;
@@ -247,7 +258,8 @@ int V3() {
   } else {
     std::cout << "V3: first difference at " << first << " (reference margin "
               << margins[first] << ")\n";
-    check.Expect(margins[first] < kV3Margin, "V3 first difference at a small margin");
+    check.Expect(margins[first] < kV3Margin,
+                 "V3 first difference at a small margin");
   }
   return check.Finish("muse_glimmer.gpu.vision_v3");
 #endif
@@ -257,8 +269,10 @@ int V3() {
 
 int main(int argc, char** argv) {
   const std::string mode = argc >= 2 ? argv[1] : "";
-  if (!((mode == "tiny" && argc == 3) || ((mode == "v2" || mode == "v3") && argc == 2))) {
-    std::cerr << "usage: muse_glimmer_gpu_vision_test tiny <tests/fixtures/tiny> | v2 | v3\n";
+  if (!((mode == "tiny" && argc == 3) ||
+        ((mode == "v2" || mode == "v3") && argc == 2))) {
+    std::cerr << "usage: muse_glimmer_gpu_vision_test tiny "
+                 "<tests/fixtures/tiny> | v2 | v3\n";
     return 2;
   }
   if (!HaveGpu()) {

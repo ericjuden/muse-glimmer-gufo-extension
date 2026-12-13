@@ -115,12 +115,14 @@ void RealPlan(const fs::path& fixtures) {
                            "model.safetensors.index.json"})
     fs::copy_file(fixtures / name, directory.path / name);
   const bool wrote =
-      WriteSparseShard(directory.path / "model-00001-of-00002.safetensors",
-                       fixtures / "shard-headers/model-00001-of-00002.header.json",
-                       kShard1Size) &&
-      WriteSparseShard(directory.path / "model-00002-of-00002.safetensors",
-                       fixtures / "shard-headers/model-00002-of-00002.header.json",
-                       kShard2Size);
+      WriteSparseShard(
+          directory.path / "model-00001-of-00002.safetensors",
+          fixtures / "shard-headers/model-00001-of-00002.header.json",
+          kShard1Size) &&
+      WriteSparseShard(
+          directory.path / "model-00002-of-00002.safetensors",
+          fixtures / "shard-headers/model-00002-of-00002.header.json",
+          kShard2Size);
   Require(wrote, "sparse shard fixture could not be written here");
   muse_glimmer::ModelFiles files(directory.path);
   const auto plan = muse_glimmer::PlanTextUpload(files);
@@ -156,10 +158,11 @@ void RealPlan(const fs::path& fixtures) {
     bytes += item.bytes;
     if (i >= 1 && i < 1 + 52 * muse_glimmer::kTensorsPerLayer) {
       const auto j = i - 1;
-      Expect(item.layer == int(j / muse_glimmer::kTensorsPerLayer) &&
-                 item.role == muse_glimmer::kLayerRoles
-                                  [j % muse_glimmer::kTensorsPerLayer],
-             "layer order at " + std::to_string(i));
+      Expect(
+          item.layer == int(j / muse_glimmer::kTensorsPerLayer) &&
+              item.role ==
+                  muse_glimmer::kLayerRoles[j % muse_glimmer::kTensorsPerLayer],
+          "layer order at " + std::to_string(i));
     }
   }
   Expect(bytes == plan.weight_bytes, "weight byte sum");
@@ -185,8 +188,8 @@ void RealPlan(const fs::path& fixtures) {
   // Memory table at the default and maximum context.
   const auto chunk = kv::PrefillChunkRows(8192, t.heads);
   Expect(chunk == 512, "chunk rows at 8192: " + std::to_string(chunk));
-  const auto m = muse_glimmer::PlanDeviceMemory(t, plan.weight_bytes, 8192,
-                                                chunk, false);
+  const auto m =
+      muse_glimmer::PlanDeviceMemory(t, plan.weight_bytes, 8192, chunk, false);
   std::cout << muse_glimmer::DescribeMemory(m);
   Expect(m.kv_cache == 436207616ULL, "kv bytes at 8192");
   Expect(m.scores == 268435456ULL, "score bytes at 8192");
@@ -201,10 +204,9 @@ void RealPlan(const fs::path& fixtures) {
   Expect(mx.kv_cache == 1744830464ULL, "kv bytes at 32768");
   Expect(mx.scores == 268435456ULL, "score bytes stay at the budget");
   Expect(mx.total() < 60'000'000'000ULL, "total at 32768 below 60 GB");
-  Expect(Refuses([&] {
-           (void)muse_glimmer::PlanDeviceMemory(t, 1, 0, 1, false);
-         }),
-         "context 0 accepted");
+  Expect(
+      Refuses([&] { (void)muse_glimmer::PlanDeviceMemory(t, 1, 0, 1, false); }),
+      "context 0 accepted");
   Expect(Refuses([&] {
            (void)muse_glimmer::PlanDeviceMemory(t, 1, 32769, 1, false);
          }),
@@ -290,8 +292,9 @@ void FilePlans() {
          "F16 final norm accepted");
   auto broken = t;
   broken.kinds.pop_back();
-  Expect(Refuses([&] { (void)muse_glimmer::PlanTextUpload(good, broken, false); }),
-         "inconsistent layer kinds accepted");
+  Expect(
+      Refuses([&] { (void)muse_glimmer::PlanTextUpload(good, broken, false); }),
+      "inconsistent layer kinds accepted");
 }
 
 // The visibility rule written independently, in signed arithmetic.
@@ -304,8 +307,8 @@ void KeyRanges() {
     for (std::size_t q = 0; q < 2600; q += (q < 64 ? 1 : 37)) {
       const auto span = kv::QueryKeys(q, window);
       for (std::size_t k = 0; k < q + 3; ++k) {
-        const bool visible = Visible((long long)q, (long long)k,
-                                     (long long)window);
+        const bool visible =
+            Visible((long long)q, (long long)k, (long long)window);
         Expect(visible == !kv::Masked(q, k, window),
                "mask q=" + std::to_string(q) + " k=" + std::to_string(k) +
                    " w=" + std::to_string(window));
@@ -417,8 +420,8 @@ Tally Compare(const std::vector<std::uint16_t>& table,
     }
   }
   std::cout << name << ": " << tally.exact << " exact, " << tally.explained
-            << " explained by a one-ulp libm difference, "
-            << tally.unexplained << " unexplained\n";
+            << " explained by a one-ulp libm difference, " << tally.unexplained
+            << " unexplained\n";
   return tally;
 }
 
@@ -499,8 +502,7 @@ int Numerics(const fs::path& fixtures) {
       }
     std::cout << "rope.cos/sin." << dim << ": " << exact << " exact, "
               << explained << " explained, " << unexplained
-              << " unexplained; table rows differing " << table_differ
-              << "\n";
+              << " unexplained; table rows differing " << table_differ << "\n";
     Expect(unexplained == 0, "RoPE cos/sin beyond a one-ulp difference");
     Expect(table_differ == explained, "RopeTables disagrees with the check");
   }

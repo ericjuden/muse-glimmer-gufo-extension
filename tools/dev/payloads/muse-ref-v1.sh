@@ -9,14 +9,14 @@
 #
 # (exit 75/76: lane busy or production loaded a model: retry in 5 minutes.)
 # Layout derived from this file's own location: <kit> is <parity>/gpu-kit.
-#   MUSE_SRC      source tree with tools/reference (default <parity>/muse-p2)
+#   MUSE_SRC      source tree with tools/reference (default <parity>/muse-glimmer-gufo-extension, the staged tree)
 #   MUSE_LIBRARY  weights root (default: the NFS Library mount, weights directory)
 # Result: <parity>/muse-glimmer-gufo-extension.ref/v1/{capture.safetensors,capture.json,DONE}.
 set -uo pipefail
 OUT=${1:?out dir}
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(dirname "$KIT")
-SRC=${MUSE_SRC:-$W/muse-p2}
+SRC=${MUSE_SRC:-$W/muse-glimmer-gufo-extension}
 LIB=${MUSE_LIBRARY:-/opt/models/weights}
 MODEL=$LIB/gufoext-muse-glimmer-30b
 LENS=$LIB/gufoext-muse-glimmer-30b-jacobian-lens

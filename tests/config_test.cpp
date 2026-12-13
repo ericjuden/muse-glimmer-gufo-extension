@@ -1,13 +1,13 @@
 // Own work (MIT). The official Muse-Glimmer-30B config is accepted and every
 // single-field mutation is refused.
+#include "muse_glimmer/config.hpp"
+
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "muse_glimmer/config.hpp"
 
 namespace {
 namespace j = gufo::json;
@@ -120,30 +120,42 @@ int main(int argc, char** argv) try {
           "generation defaults");
 
   const std::vector<Mutation> mutations = {
-      {"text hidden size", "\"hidden_size\": 6656", "\"hidden_size\": 6144", true},
-      {"layer count", "\"num_hidden_layers\": 52", "\"num_hidden_layers\": 51", true},
-      {"kv heads", "\"num_key_value_heads\": 2", "\"num_key_value_heads\": 4", true},
-      {"attention heads", "\"num_attention_heads\": 32", "\"num_attention_heads\": 16", false},
+      {"text hidden size", "\"hidden_size\": 6656", "\"hidden_size\": 6144",
+       true},
+      {"layer count", "\"num_hidden_layers\": 52", "\"num_hidden_layers\": 51",
+       true},
+      {"kv heads", "\"num_key_value_heads\": 2", "\"num_key_value_heads\": 4",
+       true},
+      {"attention heads", "\"num_attention_heads\": 32",
+       "\"num_attention_heads\": 16", false},
       {"head dim", "\"head_dim\": 128", "\"head_dim\": 64", true},
-      {"mlp width", "\"intermediate_size\": 19968", "\"intermediate_size\": 16384", true},
-      {"sliding window", "\"sliding_window\": 2048", "\"sliding_window\": 4096", true},
+      {"mlp width", "\"intermediate_size\": 19968",
+       "\"intermediate_size\": 16384", true},
+      {"sliding window", "\"sliding_window\": 2048", "\"sliding_window\": 4096",
+       true},
       {"rms eps", "\"rms_norm_eps\": 1e-05", "\"rms_norm_eps\": 1e-06", true},
-      {"post norm eps", "\"post_norm_eps\": 1e-08", "\"post_norm_eps\": 1e-05", true},
-      {"qk scale", "\"qk_scale_factor\": 3.87", "\"qk_scale_factor\": 1.0", true},
+      {"post norm eps", "\"post_norm_eps\": 1e-08", "\"post_norm_eps\": 1e-05",
+       true},
+      {"qk scale", "\"qk_scale_factor\": 3.87", "\"qk_scale_factor\": 1.0",
+       true},
       {"output multiplier", "\"output_multiplier\": 0.19611613513818404",
        "\"output_multiplier\": 0.2", true},
       {"softcap", "\"final_logit_softcapping\": 20.0",
        "\"final_logit_softcapping\": 30.0", true},
       {"vocab size", "\"vocab_size\": 202048", "\"vocab_size\": 202049", true},
       {"bos id", "\"bos_token_id\": 200000", "\"bos_token_id\": 1", true},
-      {"text eos id", "\"eos_token_id\": 200001", "\"eos_token_id\": 200008", true},
-      {"image token", "\"image_token_id\": 200092", "\"image_token_id\": 200093", true},
-      {"video token", "\"video_token_id\": 200091", "\"video_token_id\": 200090", true},
+      {"text eos id", "\"eos_token_id\": 200001", "\"eos_token_id\": 200008",
+       true},
+      {"image token", "\"image_token_id\": 200092",
+       "\"image_token_id\": 200093", true},
+      {"video token", "\"video_token_id\": 200091",
+       "\"video_token_id\": 200090", true},
       {"hidden activation", "\"hidden_activation\": \"silu\"",
        "\"hidden_activation\": \"gelu\"", true},
       {"tied embeddings", "\"tie_word_embeddings\": false",
        "\"tie_word_embeddings\": true", true},
-      {"attention bias", "\"attention_bias\": false", "\"attention_bias\": true", true},
+      {"attention bias", "\"attention_bias\": false",
+       "\"attention_bias\": true", true},
       {"text model type", "\"model_type\": \"muse_glimmer_text\"",
        "\"model_type\": \"gemma3_text\"", true},
       {"model type", "\"model_type\": \"muse_glimmer\"",
@@ -153,32 +165,39 @@ int main(int argc, char** argv) try {
       {"dtype", "\"dtype\": \"bfloat16\"", "\"dtype\": \"float16\"", true},
       {"rope theta", "\"rope_theta\": 500000.0,\n      \"rope_type\"",
        "\"rope_theta\": 10000.0,\n      \"rope_type\"", true},
-      {"first layer type", "\"sliding_attention\"", "\"full_attention\"", false},
+      {"first layer type", "\"sliding_attention\"", "\"full_attention\"",
+       false},
       {"first layer theta", "\"layer_rope_theta\": [\n      500000.0",
        "\"layer_rope_theta\": [\n      0", true},
-      {"no-position layer gets rope", "500000.0,\n      0,", "500000.0,\n      500000.0,",
-       false},
+      {"no-position layer gets rope", "500000.0,\n      0,",
+       "500000.0,\n      500000.0,", false},
       {"unknown field", "\"dtype\": \"bfloat16\",",
        "\"dtype\": \"bfloat16\",\n  \"quantization_config\": {},", true},
       {"missing field", "\"use_cache\": true,", "", true},
       {"use cache", "\"use_cache\": true", "\"use_cache\": false", true},
       {"vision hidden", "\"hidden_size\": 1536", "\"hidden_size\": 1024", true},
-      {"vision layers", "\"num_hidden_layers\": 50", "\"num_hidden_layers\": 49", true},
+      {"vision layers", "\"num_hidden_layers\": 50",
+       "\"num_hidden_layers\": 49", true},
       {"vision patch", "\"patch_size\": 14", "\"patch_size\": 16", true},
       {"vision merge", "\"merge_size\": 2", "\"merge_size\": 3", true},
-      {"vision first layer type", "\"window_attention\"", "\"full_attention\"", false},
-      {"vision rope theta", "\"rope_theta\": 10000.0", "\"rope_theta\": 500000.0", true},
-      {"vision activation", "\"hidden_act\": \"gelu\"", "\"hidden_act\": \"silu\"", true},
+      {"vision first layer type", "\"window_attention\"", "\"full_attention\"",
+       false},
+      {"vision rope theta", "\"rope_theta\": 10000.0",
+       "\"rope_theta\": 500000.0", true},
+      {"vision activation", "\"hidden_act\": \"gelu\"",
+       "\"hidden_act\": \"silu\"", true},
       {"projector hidden", "\"projector_hidden_size\": 4096",
        "\"projector_hidden_size\": 2048", true},
-      {"out hidden", "\"out_hidden_size\": 6144", "\"out_hidden_size\": 6656", true},
+      {"out hidden", "\"out_hidden_size\": 6144", "\"out_hidden_size\": 6656",
+       true},
   };
   for (const auto& m : mutations) {
     Require(!Accepts(Replace(official, m.needle, m.with, m.unique)),
             std::string("mutation accepted: ") + m.name);
   }
-  Require(!Accepts("{}") && !Accepts("[]") && !Accepts("{\"architectures\": []}"),
-          "empty configs accepted");
+  Require(
+      !Accepts("{}") && !Accepts("[]") && !Accepts("{\"architectures\": []}"),
+      "empty configs accepted");
 
   const std::vector<Mutation> generation_mutations = {
       {"eos list", "200008", "200009", true},
@@ -193,9 +212,8 @@ int main(int argc, char** argv) try {
                 Replace(generation_text, m.needle, m.with, m.unique)),
             std::string("generation mutation accepted: ") + m.name);
 
-  std::cout << "muse_glimmer.config ok: " << mutations.size()
-            << " config and " << generation_mutations.size()
-            << " generation mutations refused\n";
+  std::cout << "muse_glimmer.config ok: " << mutations.size() << " config and "
+            << generation_mutations.size() << " generation mutations refused\n";
   return 0;
 } catch (const std::exception& error) {
   std::cerr << "FAIL: " << error.what() << "\n";

@@ -9,12 +9,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <gufo/ext/safetensors.hpp>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include <gufo/ext/safetensors.hpp>
 
 #include "../model_files.hpp"
 #include "geometry.hpp"

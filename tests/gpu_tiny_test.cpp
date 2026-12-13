@@ -217,8 +217,8 @@ void Override(HipEngine& engine, std::span<const std::int32_t> ids,
     const auto& b = taps.layers[l].values;
     Expect(std::equal(a.begin(), a.begin() + j * t.hidden, b.begin()),
            "override changed rows before it at layer " + std::to_string(l));
-    Expect(!std::equal(a.begin() + j * t.hidden,
-                       a.begin() + (j + 1) * t.hidden, b.begin() + j * t.hidden),
+    Expect(!std::equal(a.begin() + j * t.hidden, a.begin() + (j + 1) * t.hidden,
+                       b.begin() + j * t.hidden),
            "override did not change its row at layer " + std::to_string(l));
   }
 }
@@ -267,28 +267,29 @@ void Tables(const fs::path& fixtures, const muse_glimmer::TextConfig& t) {
   out32.Resize(65536 * 4);
   const auto m = static_cast<float>(t.output_multiplier);
   const auto cap = static_cast<float>(t.softcap);
-  const auto compare = [&](const std::string& name,
-                           const std::vector<nm::Bf16>& got,
-                           const std::function<nm::Bf16(nm::Bf16, float)>& alt) {
-    const auto want = tables.Words(name);
-    std::size_t exact = 0, explained = 0, unexplained = 0;
-    for (std::uint32_t i = 0; i < 65536; ++i) {
-      const auto x = static_cast<nm::Bf16>(i);
-      if (nm::IsNanBf16(x))
-        continue;
-      if (got[i] == want[i] || (nm::IsNanBf16(got[i]) && nm::IsNanBf16(want[i])))
-        ++exact;
-      else if (alt(x, INFINITY) == want[i] || alt(x, -INFINITY) == want[i] ||
-               alt(x, 0.F) == want[i])
-        ++explained;
-      else
-        ++unexplained;
-    }
-    std::printf("  device %-8s %zu exact, %zu explained, %zu unexplained\n",
-                name.c_str(), exact, explained, unexplained);
-    Expect(unexplained == 0 && explained <= 64,
-           "device " + name + " differs from the torch table");
-  };
+  const auto compare =
+      [&](const std::string& name, const std::vector<nm::Bf16>& got,
+          const std::function<nm::Bf16(nm::Bf16, float)>& alt) {
+        const auto want = tables.Words(name);
+        std::size_t exact = 0, explained = 0, unexplained = 0;
+        for (std::uint32_t i = 0; i < 65536; ++i) {
+          const auto x = static_cast<nm::Bf16>(i);
+          if (nm::IsNanBf16(x))
+            continue;
+          if (got[i] == want[i] ||
+              (nm::IsNanBf16(got[i]) && nm::IsNanBf16(want[i])))
+            ++exact;
+          else if (alt(x, INFINITY) == want[i] ||
+                   alt(x, -INFINITY) == want[i] || alt(x, 0.F) == want[i])
+            ++explained;
+          else
+            ++unexplained;
+        }
+        std::printf("  device %-8s %zu exact, %zu explained, %zu unexplained\n",
+                    name.c_str(), exact, explained, unexplained);
+        Expect(unexplained == 0 && explained <= 64,
+               "device " + name + " differs from the torch table");
+      };
   std::vector<nm::Bf16> got(65536);
   muse_glimmer::native::Softcap(in.data(), static_cast<float*>(out32.data()),
                                 65536, m, cap, nullptr);
@@ -376,9 +377,10 @@ int Main(const fs::path& fixtures) {
         same32 += i < want32.size() && got[i] == want32[i];
         same16 += i < want16.size() && got[i] == want16[i];
       }
-      std::printf("  greedy %s: %zu/%zu equal to fp32, %zu/%zu to bf16 "
-                  "(not gated)\n",
-                  c.c_str(), same32, want32.size(), same16, want16.size());
+      std::printf(
+          "  greedy %s: %zu/%zu equal to fp32, %zu/%zu to bf16 "
+          "(not gated)\n",
+          c.c_str(), same32, want32.size(), same16, want16.size());
     }
   }
   Tables(fixtures, t);
@@ -395,7 +397,8 @@ int Main(const fs::path& fixtures) {
 int main(int argc, char** argv) {
   try {
     if (argc != 2)
-      throw std::invalid_argument("usage: muse_glimmer_gpu_tiny_test <fixtures>");
+      throw std::invalid_argument(
+          "usage: muse_glimmer_gpu_tiny_test <fixtures>");
     return Main(argv[1]);
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gpu.tiny: " << error.what() << "\n";

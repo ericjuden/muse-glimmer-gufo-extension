@@ -27,7 +27,8 @@ VisionGeometry GeometryFromConfig(const Config& config) {
   for (const auto kind : v.kinds)
     g.full_layer.push_back(kind == VisionLayerKind::kFull);
   if (v.pos_height != v.pos_width)
-    throw std::invalid_argument("Muse-Glimmer vision: non-square position table");
+    throw std::invalid_argument(
+        "Muse-Glimmer vision: non-square position table");
   ValidateGeometry(g);
   return g;
 }

@@ -50,8 +50,8 @@ std::vector<float> LayerNorm(const std::vector<float>& in, std::size_t rows,
     var /= static_cast<double>(width);
     const double inv = 1.0 / std::sqrt(var + eps);
     for (std::size_t i = 0; i < width; ++i)
-      out[r * width + i] =
-          static_cast<float>((x[i] - mean) * inv * w[i] + static_cast<double>(b[i]));
+      out[r * width + i] = static_cast<float>((x[i] - mean) * inv * w[i] +
+                                              static_cast<double>(b[i]));
   }
   return out;
 }
@@ -103,8 +103,9 @@ ReferenceWeights LoadReferenceWeights(const TensorRecords& records,
 }
 
 ReferenceTrace RunReference(const ReferenceWeights& w, const VisionGeometry& g,
-                            std::span<const float> pixel_values, std::size_t grid_h,
-                            std::size_t grid_w, const PlanOptions& options) {
+                            std::span<const float> pixel_values,
+                            std::size_t grid_h, std::size_t grid_w,
+                            const PlanOptions& options) {
   const auto plan = MakeVisionPlan(g, grid_h, grid_w, options);
   const std::size_t n = plan.tokens, h = g.hidden, hd = g.head_dim();
   if (pixel_values.size() != n * g.patch_dim())
@@ -146,7 +147,8 @@ ReferenceTrace RunReference(const ReferenceWeights& w, const VisionGeometry& g,
   const auto inverse = RopeInverseFrequencies(g);
   std::vector<float> cos_table(n * hd), sin_table(n * hd);
   for (std::size_t t = 0; t < n; ++t)
-    RopeRow(inverse, plan.rope_positions[t], &cos_table[t * hd], &sin_table[t * hd]);
+    RopeRow(inverse, plan.rope_positions[t], &cos_table[t * hd],
+            &sin_table[t * hd]);
   auto rope = [&](std::vector<float>& v) {
     std::vector<float> rotated(hd);
     for (std::size_t t = 0; t < n; ++t)
@@ -155,7 +157,8 @@ ReferenceTrace RunReference(const ReferenceWeights& w, const VisionGeometry& g,
         const std::size_t half = hd / 2;
         for (std::size_t j = 0; j < hd; ++j) {
           const float other = j < half ? -row[j + half] : row[j - half];
-          rotated[j] = row[j] * cos_table[t * hd + j] + other * sin_table[t * hd + j];
+          rotated[j] =
+              row[j] * cos_table[t * hd + j] + other * sin_table[t * hd + j];
         }
         std::copy(rotated.begin(), rotated.end(), row);
       }
@@ -221,19 +224,22 @@ ReferenceTrace RunReference(const ReferenceWeights& w, const VisionGeometry& g,
       for (std::size_t d = 0; d < h; ++d)
         trace.tower[r * g.out_hidden + d * a + kk] = x[src * h + d];
     }
-  trace.adapter = Linear(trace.tower, m, g.out_hidden, w.adapter_fc1, g.projector, nullptr);
+  trace.adapter =
+      Linear(trace.tower, m, g.out_hidden, w.adapter_fc1, g.projector, nullptr);
   Gelu(trace.adapter);
-  trace.adapter = Linear(trace.adapter, m, g.projector, w.adapter_fc2, g.projector, nullptr);
+  trace.adapter = Linear(trace.adapter, m, g.projector, w.adapter_fc2,
+                         g.projector, nullptr);
   Gelu(trace.adapter);
-  trace.projection = Linear(trace.adapter, m, g.projector, w.projection, g.text_hidden, nullptr);
+  trace.projection = Linear(trace.adapter, m, g.projector, w.projection,
+                            g.text_hidden, nullptr);
   trace.features = trace.projection;
   for (std::size_t r = 0; r < m; ++r) {
     float* row = trace.features.data() + r * g.text_hidden;
     double sum = 0;
     for (std::size_t d = 0; d < g.text_hidden; ++d)
       sum += static_cast<double>(row[d]) * row[d];
-    const double inv =
-        std::pow(sum / static_cast<double>(g.text_hidden) + g.feature_norm_eps, -0.5);
+    const double inv = std::pow(
+        sum / static_cast<double>(g.text_hidden) + g.feature_norm_eps, -0.5);
     for (std::size_t d = 0; d < g.text_hidden; ++d)
       row[d] = static_cast<float>(row[d] * inv);
   }
@@ -241,8 +247,8 @@ ReferenceTrace RunReference(const ReferenceWeights& w, const VisionGeometry& g,
 }
 
 ImageFeatures ReferenceImageEncoder::Encode(const PreparedImage& image) {
-  auto trace = RunReference(weights_, geometry_, image.pixel_values, image.grid_h,
-                            image.grid_w);
+  auto trace = RunReference(weights_, geometry_, image.pixel_values,
+                            image.grid_h, image.grid_w);
   ImageFeatures out;
   out.width = geometry_.text_hidden;
   out.tokens = trace.features.size() / out.width;

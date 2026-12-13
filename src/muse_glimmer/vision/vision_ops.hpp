@@ -36,7 +36,7 @@ public:
   void Reserve(std::size_t bytes);
   void* data() const noexcept { return data_; }
   std::size_t size() const noexcept { return bytes_; }
-  template <typename T>
+  template<typename T>
   T* as() const noexcept {
     return static_cast<T*>(data_);
   }
@@ -66,13 +66,14 @@ public:
   void Linear(const Bf16* in, const Bf16* weight, const Bf16* bias, Bf16* out,
               std::size_t rows, std::size_t out_width, std::size_t in_width);
 
-  // values[t][d] = bf16(values[t][d] + bf16(sum_k table[taps[t][k]][d] * w[t][k]))
+  // values[t][d] = bf16(values[t][d] + bf16(sum_k table[taps[t][k]][d] *
+  // w[t][k]))
   void AddPositions(Bf16* values, const Bf16* table, const std::uint32_t* taps,
                     const float* weights, std::size_t rows, std::size_t width);
 
   // LayerNorm with weight and bias, FP32 inside, bf16 out.
-  void LayerNorm(const Bf16* in, const Bf16* weight, const Bf16* bias, Bf16* out,
-                 std::size_t rows, std::size_t width, float eps);
+  void LayerNorm(const Bf16* in, const Bf16* weight, const Bf16* bias,
+                 Bf16* out, std::size_t rows, std::size_t width, float eps);
 
   // out[i] = in[rows[i]], `width` bf16 per row.
   void GatherRows(const Bf16* in, const std::uint32_t* rows, Bf16* out,
@@ -99,13 +100,15 @@ public:
   void Gelu(Bf16* values, std::size_t count);
   // out[r][d * area + s] = in[source[r * area + s]][d]
   void MergeGather(const Bf16* in, const std::uint32_t* source, Bf16* out,
-                   std::size_t merged_rows, std::size_t width, std::size_t area);
+                   std::size_t merged_rows, std::size_t width,
+                   std::size_t area);
   // out (FP32) = bf16(x * (mean(x^2) + eps)^-0.5), weightless.
   void RmsNormToF32(const Bf16* in, float* out, std::size_t rows,
                     std::size_t width, float eps);
 
 private:
-  void BroadcastRows(const Bf16* row, Bf16* out, std::size_t rows, std::size_t width);
+  void BroadcastRows(const Bf16* row, Bf16* out, std::size_t rows,
+                     std::size_t width);
   hipStream_t stream_;
   hipblasHandle_t blas_ = nullptr;
 };

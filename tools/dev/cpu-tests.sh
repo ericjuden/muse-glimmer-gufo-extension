@@ -18,4 +18,4 @@ exec flock -w 3600 "$LOCKS/ref.lock" \
   GUFO_MUSE_GLIMMER_TOKENIZER="${GUFO_MUSE_GLIMMER_TOKENIZER:-}" \
   GUFO_MUSE_GLIMMER_REFERENCE="${GUFO_MUSE_GLIMMER_REFERENCE:-}" \
   GUFO_MUSE_GLIMMER_LENS="${GUFO_MUSE_GLIMMER_LENS:-}" \
-  ctest --test-dir "$B" -L cpu -LE 'gpu|hip|npu' --output-on-failure "$@"
+  ctest --test-dir "$B" -L cpu -LE 'gpu|hip|npu' -R '^muse_glimmer\.' --output-on-failure "$@"

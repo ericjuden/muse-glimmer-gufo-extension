@@ -39,7 +39,8 @@ constexpr RoleName kNames[] = {
     {Role::kQProj, "model.language_model.layers.%d.self_attn.q_proj.weight"},
     {Role::kKProj, "model.language_model.layers.%d.self_attn.k_proj.weight"},
     {Role::kVProj, "model.language_model.layers.%d.self_attn.v_proj.weight"},
-    {Role::kAttnGate, "model.language_model.layers.%d.self_attn.gate_proj.weight"},
+    {Role::kAttnGate,
+     "model.language_model.layers.%d.self_attn.gate_proj.weight"},
     {Role::kOProj, "model.language_model.layers.%d.self_attn.o_proj.weight"},
     {Role::kPostAttnNorm,
      "model.language_model.layers.%d.post_attention_layernorm.weight"},
@@ -88,22 +89,31 @@ std::vector<std::uint64_t> ExpectedShape(const Config& c, Role role) {
   const auto& v = c.vision;
   switch (role) {
     case Role::kEmbedTokens:
-    case Role::kLmHead: return Shape({t.vocab, t.hidden});
+    case Role::kLmHead:
+      return Shape({t.vocab, t.hidden});
     case Role::kFinalNorm:
     case Role::kInputNorm:
     case Role::kPostAttnNorm:
     case Role::kPreFfNorm:
-    case Role::kPostFfNorm: return Shape({t.hidden});
+    case Role::kPostFfNorm:
+      return Shape({t.hidden});
     case Role::kQProj:
-    case Role::kAttnGate: return Shape({t.q_width(), t.hidden});
+    case Role::kAttnGate:
+      return Shape({t.q_width(), t.hidden});
     case Role::kKProj:
-    case Role::kVProj: return Shape({t.kv_width(), t.hidden});
-    case Role::kOProj: return Shape({t.hidden, t.q_width()});
+    case Role::kVProj:
+      return Shape({t.kv_width(), t.hidden});
+    case Role::kOProj:
+      return Shape({t.hidden, t.q_width()});
     case Role::kGateProj:
-    case Role::kUpProj: return Shape({t.mlp, t.hidden});
-    case Role::kDownProj: return Shape({t.hidden, t.mlp});
-    case Role::kVisPatchEmbed: return Shape({v.hidden, v.patch_dim()});
-    case Role::kVisPositionTable: return Shape({v.max_positions, v.hidden});
+    case Role::kUpProj:
+      return Shape({t.mlp, t.hidden});
+    case Role::kDownProj:
+      return Shape({t.hidden, t.mlp});
+    case Role::kVisPatchEmbed:
+      return Shape({v.hidden, v.patch_dim()});
+    case Role::kVisPositionTable:
+      return Shape({v.max_positions, v.hidden});
     case Role::kVisLnPreWeight:
     case Role::kVisLnPreBias:
     case Role::kVisLnPostWeight:
@@ -116,18 +126,25 @@ std::vector<std::uint64_t> ExpectedShape(const Config& c, Role role) {
     case Role::kVisKBias:
     case Role::kVisVBias:
     case Role::kVisProjBias:
-    case Role::kVisFc2Bias: return Shape({v.hidden});
-    case Role::kAdapterFc1: return Shape({c.projector_hidden, c.out_hidden});
+    case Role::kVisFc2Bias:
+      return Shape({v.hidden});
+    case Role::kAdapterFc1:
+      return Shape({c.projector_hidden, c.out_hidden});
     case Role::kAdapterFc2:
       return Shape({c.projector_hidden, c.projector_hidden});
-    case Role::kVisionProjection: return Shape({t.hidden, c.projector_hidden});
+    case Role::kVisionProjection:
+      return Shape({t.hidden, c.projector_hidden});
     case Role::kVisQWeight:
     case Role::kVisKWeight:
     case Role::kVisVWeight:
-    case Role::kVisProjWeight: return Shape({v.hidden, v.hidden});
-    case Role::kVisFc1Weight: return Shape({v.mlp, v.hidden});
-    case Role::kVisFc1Bias: return Shape({v.mlp});
-    case Role::kVisFc2Weight: return Shape({v.hidden, v.mlp});
+    case Role::kVisProjWeight:
+      return Shape({v.hidden, v.hidden});
+    case Role::kVisFc1Weight:
+      return Shape({v.mlp, v.hidden});
+    case Role::kVisFc1Bias:
+      return Shape({v.mlp});
+    case Role::kVisFc2Weight:
+      return Shape({v.hidden, v.mlp});
   }
   Bad("unknown role");
 }
@@ -141,7 +158,9 @@ bool IsPerLayer(Role role) {
          role >= Role::kVisNorm1Weight;
 }
 
-bool IsVision(Role role) { return role >= Role::kVisPatchEmbed; }
+bool IsVision(Role role) {
+  return role >= Role::kVisPatchEmbed;
+}
 
 std::uint64_t TensorSpec::elements() const {
   std::uint64_t n = 1;
@@ -211,10 +230,9 @@ IndexMap ParseIndex(const gufo::json::Value& index, const Config& config) {
       Bad("index names an unexpected tensor " + name);
   result.shards.assign(shard_names.begin(), shard_names.end());
   for (const auto& [name, shard] : assigned)
-    result.shard_of.emplace(
-        name, std::lower_bound(result.shards.begin(), result.shards.end(),
-                               shard) -
-                  result.shards.begin());
+    result.shard_of.emplace(name, std::lower_bound(result.shards.begin(),
+                                                   result.shards.end(), shard) -
+                                      result.shards.begin());
   result.total_parameters = parameters;
   result.total_size = parameters * kBytesPerElement;
   const auto* metadata = index.find("metadata");
@@ -249,9 +267,10 @@ void CheckShardHeader(const Config& config, const IndexMap& index,
     if (tensor.dtype != Dtype::kBF16)
       Bad(tensor.name + " is not BF16");
     if (tensor.shape != spec->second->shape)
-      Bad(tensor.name + " has shape " + ShapeText(tensor.shape) + ", expected " +
-          ShapeText(spec->second->shape));
-    if (tensor.end - tensor.begin != spec->second->elements() * kBytesPerElement)
+      Bad(tensor.name + " has shape " + ShapeText(tensor.shape) +
+          ", expected " + ShapeText(spec->second->shape));
+    if (tensor.end - tensor.begin !=
+        spec->second->elements() * kBytesPerElement)
       Bad(tensor.name + " has the wrong byte length");
     if (!present.insert(tensor.name).second)
       Bad("duplicate tensor " + tensor.name);

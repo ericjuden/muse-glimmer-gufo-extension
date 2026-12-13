@@ -12,7 +12,8 @@ namespace {
 namespace j = gufo::json;
 
 [[noreturn]] void Refuse(const std::string& where, const std::string& what) {
-  throw std::invalid_argument("unsupported Muse-Glimmer " + where + ": " + what);
+  throw std::invalid_argument("unsupported Muse-Glimmer " + where + ": " +
+                              what);
 }
 
 // Reads an object field by field and refuses members nobody asked for.
@@ -34,22 +35,26 @@ public:
   void Int(const std::string& key, std::int64_t expected) {
     const auto& v = Get(key);
     if (!v.is_number() || v.as_double() != static_cast<double>(expected))
-      Refuse(Path(key), "expected " + std::to_string(expected) + ", got " + v.dump());
+      Refuse(Path(key),
+             "expected " + std::to_string(expected) + ", got " + v.dump());
   }
   void Real(const std::string& key, double expected) {
     const auto& v = Get(key);
     if (!v.is_number() || v.as_double() != expected)
-      Refuse(Path(key), "expected " + j::Value(expected).dump() + ", got " + v.dump());
+      Refuse(Path(key),
+             "expected " + j::Value(expected).dump() + ", got " + v.dump());
   }
   void Str(const std::string& key, std::string_view expected) {
     const auto& v = Get(key);
     if (!v.is_string() || v.str() != expected)
-      Refuse(Path(key), "expected \"" + std::string(expected) + "\", got " + v.dump());
+      Refuse(Path(key),
+             "expected \"" + std::string(expected) + "\", got " + v.dump());
   }
   void Bool(const std::string& key, bool expected) {
     const auto& v = Get(key);
     if (!v.is_bool() || v.as_bool() != expected)
-      Refuse(Path(key), std::string("expected ") + (expected ? "true" : "false"));
+      Refuse(Path(key),
+             std::string("expected ") + (expected ? "true" : "false"));
   }
   void Null(const std::string& key) {
     if (!Get(key).is_null())
@@ -158,8 +163,9 @@ VisionConfig ParseVision(const j::Value& value) {
     const auto& type = types.items()[i];
     if (!type.is_string() ||
         type.str() != (full ? "full_attention" : "window_attention"))
-      Refuse("vision_config.layer_types[" + std::to_string(i) + "]",
-             "expected window attention except every fourth layer and the last");
+      Refuse(
+          "vision_config.layer_types[" + std::to_string(i) + "]",
+          "expected window attention except every fourth layer and the last");
     v.kinds.push_back(full ? VisionLayerKind::kFull : VisionLayerKind::kWindow);
   }
   f.Finish();
@@ -175,7 +181,8 @@ Config ParseConfig(const j::Value& config) {
   if (!architectures.is_array() || architectures.size() != 1 ||
       !architectures.items()[0].is_string() ||
       architectures.items()[0].str() != kArchitecture)
-    Refuse("config.architectures", "expected [\"" + std::string(kArchitecture) + "\"]");
+    Refuse("config.architectures",
+           "expected [\"" + std::string(kArchitecture) + "\"]");
   f.Str("dtype", "bfloat16");
   f.Int("image_token_id", c.image_token);
   f.Str("model_type", "muse_glimmer");

@@ -14,10 +14,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <gufo/ext/json.hpp>
 #include <span>
 #include <vector>
-
-#include <gufo/ext/json.hpp>
 
 namespace muse_glimmer::vision {
 
@@ -33,7 +32,8 @@ struct ImageProcessorConfig {
   double std = 0.5;                             // all three channels
 };
 
-ImageProcessorConfig ParseImageProcessorConfig(const gufo::json::Value& processor);
+ImageProcessorConfig ParseImageProcessorConfig(
+    const gufo::json::Value& processor);
 
 // Packed RGB8, row-major, display orientation (gufo::core::DecodeImage).
 struct RgbView {
@@ -57,8 +57,8 @@ TargetSize SmartResize(std::size_t height, std::size_t width, std::size_t unit,
 // torch uint8 antialiased Lanczos-3 resize (torchvision resize with
 // InterpolationMode.LANCZOS, antialias=True, CPU): width pass, then height
 // pass, int16 coefficients, uint8 intermediate. Same size: a copy.
-std::vector<std::uint8_t> ResizeLanczos(const RgbView& image, std::size_t height,
-                                        std::size_t width);
+std::vector<std::uint8_t> ResizeLanczos(const RgbView& image,
+                                        std::size_t height, std::size_t width);
 
 struct PreparedImage {
   std::size_t source_height = 0, source_width = 0;

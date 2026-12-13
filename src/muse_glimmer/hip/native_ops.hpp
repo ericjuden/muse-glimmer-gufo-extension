@@ -121,8 +121,8 @@ public:
                  void* output, std::size_t queries, std::size_t keys,
                  std::size_t query_heads, std::size_t key_heads,
                  std::size_t head_dim, float scale, std::size_t query_start,
-                 std::size_t key_start, std::size_t window,
-                 hipStream_t stream, std::size_t value_capacity = 0);
+                 std::size_t key_start, std::size_t window, hipStream_t stream,
+                 std::size_t value_capacity = 0);
   // Allocates the score and repeated-value scratch up front (the memory
   // claim), so an out-of-memory happens at load and not mid-generation.
   void Reserve(std::size_t score_bytes, std::size_t repeated_value_bytes);

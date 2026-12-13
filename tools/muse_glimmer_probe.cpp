@@ -70,19 +70,32 @@ Arguments Parse(int argc, char** argv) {
     if (i + 1 >= argc)
       throw std::invalid_argument("missing value after " + flag);
     const std::string value = argv[++i];
-    if (flag == "--model") a.model = value;
-    else if (flag == "--tiny") a.tiny = value;
-    else if (flag == "--ids-file") a.ids_file = value;
-    else if (flag == "--case") a.cases.push_back(value);
-    else if (flag == "--ids") a.ids = value;
-    else if (flag == "--out") a.out = value;
-    else if (flag == "--taps") a.taps = value;
-    else if (flag == "--tap-layers") a.tap_layers = value;
-    else if (flag == "--logits") a.logits = value;
-    else if (flag == "--greedy") a.greedy = std::stoull(value);
-    else if (flag == "--context") a.context = std::stoull(value);
-    else if (flag == "--chunk") a.chunk = std::stoull(value);
-    else throw std::invalid_argument("unknown flag " + flag);
+    if (flag == "--model")
+      a.model = value;
+    else if (flag == "--tiny")
+      a.tiny = value;
+    else if (flag == "--ids-file")
+      a.ids_file = value;
+    else if (flag == "--case")
+      a.cases.push_back(value);
+    else if (flag == "--ids")
+      a.ids = value;
+    else if (flag == "--out")
+      a.out = value;
+    else if (flag == "--taps")
+      a.taps = value;
+    else if (flag == "--tap-layers")
+      a.tap_layers = value;
+    else if (flag == "--logits")
+      a.logits = value;
+    else if (flag == "--greedy")
+      a.greedy = std::stoull(value);
+    else if (flag == "--context")
+      a.context = std::stoull(value);
+    else if (flag == "--chunk")
+      a.chunk = std::stoull(value);
+    else
+      throw std::invalid_argument("unknown flag " + flag);
   }
   if (a.model.empty() == a.tiny.empty())
     throw std::invalid_argument("give exactly one of --model and --tiny");
@@ -134,19 +147,19 @@ int Main(int argc, char** argv) {
         muse_glimmer::testing::TinyPlan(tiny), options);
   }
   const auto& report = engine->load_report();
-  std::printf("load: %.2f s total, weights %.2f s (%.2f GB/s), %llu weight "
-              "bytes resident\n",
-              Seconds(open_start), report.load_seconds,
-              report.load_seconds > 0
-                  ? double(report.resident_weight_bytes) / report.load_seconds /
-                        1e9
-                  : 0.0,
-              static_cast<unsigned long long>(report.resident_weight_bytes));
-  std::printf("device memory: %zu free of %zu before loading, %zu free after "
-              "(claim %llu bytes)\n",
-              report.device_free_before, report.device_total,
-              report.device_free_after,
-              static_cast<unsigned long long>(report.claim.total()));
+  std::printf(
+      "load: %.2f s total, weights %.2f s (%.2f GB/s), %llu weight "
+      "bytes resident\n",
+      Seconds(open_start), report.load_seconds,
+      report.load_seconds > 0
+          ? double(report.resident_weight_bytes) / report.load_seconds / 1e9
+          : 0.0,
+      static_cast<unsigned long long>(report.resident_weight_bytes));
+  std::printf(
+      "device memory: %zu free of %zu before loading, %zu free after "
+      "(claim %llu bytes)\n",
+      report.device_free_before, report.device_total, report.device_free_after,
+      static_cast<unsigned long long>(report.claim.total()));
   const auto& t = engine->text();
 
   std::vector<std::int32_t> layers;
@@ -199,8 +212,7 @@ int Main(int argc, char** argv) {
       std::vector<float> stacked;
       for (const auto& layer : taps.layers)
         stacked.insert(stacked.end(), layer.values.begin(), layer.values.end());
-      writer.Floats("taps." + c, {layers.size(), taps.rows, t.hidden},
-                    stacked);
+      writer.Floats("taps." + c, {layers.size(), taps.rows, t.hidden}, stacked);
     }
     start = Clock::now();
     std::vector<std::int32_t> greedy;
@@ -216,11 +228,12 @@ int Main(int argc, char** argv) {
     const double decode = Seconds(start);
     if (a.greedy)
       writer.Ints("greedy." + c, {greedy.size()}, greedy);
-    std::printf("case %s: %zu tokens prefill %.3f s (%.1f tok/s); %zu greedy "
-                "in %.3f s (%.2f tok/s)\n",
-                c.c_str(), ids.size(), prefill, double(ids.size()) / prefill,
-                greedy.size(), decode,
-                greedy.size() > 1 ? double(greedy.size() - 1) / decode : 0.0);
+    std::printf(
+        "case %s: %zu tokens prefill %.3f s (%.1f tok/s); %zu greedy "
+        "in %.3f s (%.2f tok/s)\n",
+        c.c_str(), ids.size(), prefill, double(ids.size()) / prefill,
+        greedy.size(), decode,
+        greedy.size() > 1 ? double(greedy.size() - 1) / decode : 0.0);
   }
   writer.Metadata("producer", "muse_glimmer_probe");
   writer.Metadata("context", std::to_string(engine->ContextLimit()));

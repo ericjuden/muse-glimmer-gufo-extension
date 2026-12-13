@@ -4,8 +4,8 @@
 // into a provider.
 #pragma once
 
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -193,9 +193,11 @@ public:
         shape.push_back(gufo::json::Value(static_cast<unsigned long long>(d)));
       tensor.append_member("shape", std::move(shape));
       auto offsets = gufo::json::Value::array();
-      offsets.push_back(gufo::json::Value(static_cast<unsigned long long>(offset)));
+      offsets.push_back(
+          gufo::json::Value(static_cast<unsigned long long>(offset)));
       offset += entry.bytes.size();
-      offsets.push_back(gufo::json::Value(static_cast<unsigned long long>(offset)));
+      offsets.push_back(
+          gufo::json::Value(static_cast<unsigned long long>(offset)));
       tensor.append_member("data_offsets", std::move(offsets));
       header.append_member(entry.name, std::move(tensor));
     }

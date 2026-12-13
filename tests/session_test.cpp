@@ -3,9 +3,11 @@
 // fake engine that implements engine.hpp. (The CPU reference engine of package
 // P3 can replace the fake on integration; the contract checked here is the
 // engine interface, not any numerics.)
+#include "muse_glimmer/session.hpp"
+
 #include <algorithm>
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -16,14 +18,13 @@
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
 #include "muse_glimmer/runner_options.hpp"
-#include "muse_glimmer/session.hpp"
 
 namespace {
 using namespace muse_glimmer;
 namespace s = gufo::sampling;
 
 constexpr std::size_t kVocab = 300;
-constexpr std::int32_t kEos = 200001 % 300;      // not used as real ids here
+constexpr std::int32_t kEos = 200001 % 300;     // not used as real ids here
 constexpr std::int32_t kStopA = 7, kStopB = 9;  // stand-ins for 200001 / 200008
 
 void Require(bool condition, const std::string& message) {
@@ -64,7 +65,8 @@ public:
     Require(!ids_.empty(), "logits on an empty engine");
     std::vector<float> logits(kVocab, 0.0F);
     const auto pos = ids_.size();
-    std::int32_t next = static_cast<std::int32_t>((ids_.back() * 31 + pos) % 50) + 20;
+    std::int32_t next =
+        static_cast<std::int32_t>((ids_.back() * 31 + pos) % 50) + 20;
     const auto it = script.find(pos);
     if (it != script.end())
       next = it->second;
@@ -73,7 +75,8 @@ public:
   }
   std::vector<float> AllLogits() override { return {}; }
   std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float>,
-                                                 std::size_t, std::size_t) override {
+                                                 std::size_t,
+                                                 std::size_t) override {
     return {};
   }
   std::size_t ContextLimit() const override { return limit_; }
@@ -100,24 +103,29 @@ Prompt Text(std::initializer_list<std::int32_t> ids) {
   return prompt;
 }
 
-s::SamplerState Greedy() { return s::SamplerState(s::SamplingConfig{}); }
+s::SamplerState Greedy() {
+  return s::SamplerState(s::SamplingConfig{});
+}
 
 void TestReuse() {
   FakeEngine engine(256);
   Session session(engine, {kStopA, kStopB}, 4);
 
   // Cold prompt of 10 tokens: chunks of 4, 4, 2.
-  auto stats = session.Prefill(Text({1, 2, 3, 4, 5, 6, 7 + 100, 8, 9 + 100, 10}), {});
+  auto stats =
+      session.Prefill(Text({1, 2, 3, 4, 5, 6, 7 + 100, 8, 9 + 100, 10}), {});
   Require(stats.reused == 0 && stats.appended == 10, "cold prefill counts");
   Require(engine.appends.size() == 3 && engine.appends[0].count == 4 &&
               engine.appends[2].at == 8 && engine.appends[2].count == 2,
           "cold prefill is chunked at the current length");
-  Require(engine.Length() == 10 && session.Length() == 10, "length after prefill");
+  Require(engine.Length() == 10 && session.Length() == 10,
+          "length after prefill");
 
   // The identical prompt again: all but the last token is reused.
   engine.appends.clear();
   stats = session.Prefill(Text({1, 2, 3, 4, 5, 6, 107, 8, 109, 10}), {});
-  Require(stats.reused == 9 && stats.appended == 1, "identical prompt reuses n-1");
+  Require(stats.reused == 9 && stats.appended == 1,
+          "identical prompt reuses n-1");
   Require(engine.truncates.back() == 9 && engine.appends.size() == 1 &&
               engine.appends[0].at == 9,
           "identical prompt truncates one and appends the last token");
@@ -125,8 +133,10 @@ void TestReuse() {
   // A longer prompt that extends the history: no truncation, only the tail.
   engine.truncates.clear();
   engine.appends.clear();
-  stats = session.Prefill(Text({1, 2, 3, 4, 5, 6, 107, 8, 109, 10, 11, 12}), {});
-  Require(stats.reused == 10 && stats.appended == 2, "extension reuses the history");
+  stats =
+      session.Prefill(Text({1, 2, 3, 4, 5, 6, 107, 8, 109, 10, 11, 12}), {});
+  Require(stats.reused == 10 && stats.appended == 2,
+          "extension reuses the history");
   Require(engine.truncates.empty() && engine.appends.size() == 1 &&
               engine.appends[0].at == 10,
           "extension appends at the end only");
@@ -135,14 +145,17 @@ void TestReuse() {
   engine.truncates.clear();
   engine.appends.clear();
   stats = session.Prefill(Text({1, 2, 3, 4, 5, 99, 107}), {});
-  Require(stats.reused == 5 && stats.appended == 2, "divergence reuses the prefix");
-  Require(engine.truncates == std::vector<std::size_t>{5}, "divergence truncates");
+  Require(stats.reused == 5 && stats.appended == 2,
+          "divergence reuses the prefix");
+  Require(engine.truncates == std::vector<std::size_t>{5},
+          "divergence truncates");
   Require(engine.Length() == 7, "engine length after divergence");
 
   // A disjoint prompt resets.
   const auto resets = engine.resets;
   stats = session.Prefill(Text({50, 51}), {});
-  Require(stats.reused == 0 && engine.resets == resets + 1, "disjoint prompt resets");
+  Require(stats.reused == 0 && engine.resets == resets + 1,
+          "disjoint prompt resets");
   Require(engine.Length() == 2, "engine length after reset");
 
   // Generated tokens stay in the history and are reusable by the next turn.
@@ -151,8 +164,9 @@ void TestReuse() {
   go.max_tokens = 3;
   go.valid_vocab = kVocab;
   const auto generated = Generate(session, sampler, go, {}, {});
-  Require(generated.tokens.size() == 3 && generated.finish == FinishReason::kLength,
-          "length finish");
+  Require(
+      generated.tokens.size() == 3 && generated.finish == FinishReason::kLength,
+      "length finish");
   // The last output token is not advanced: history = prompt + 2 generated.
   Require(session.Length() == 4, "history ends at the last computed token");
   Prompt next = Text({50, 51});
@@ -161,7 +175,8 @@ void TestReuse() {
   next.ids.push_back(77);
   engine.appends.clear();
   stats = session.Prefill(next, {});
-  Require(stats.reused == 4 && stats.appended == 1, "next turn reuses generated tokens");
+  Require(stats.reused == 4 && stats.appended == 1,
+          "next turn reuses generated tokens");
 }
 
 void TestStopIds() {
@@ -214,13 +229,15 @@ void TestCancellation() {
     go.max_tokens = 50;
     go.valid_vocab = kVocab;
     std::size_t checks = 0;
-    const auto result = Generate(
-        session, sampler, go, [&] { return ++checks > 4; }, {});
+    const auto result =
+        Generate(session, sampler, go, [&] { return ++checks > 4; }, {});
     Require(result.finish == FinishReason::kCancelled, "cancel finish");
-    Require(!result.tokens.empty() && result.tokens.size() < 50, "cancel between tokens");
+    Require(!result.tokens.empty() && result.tokens.size() < 50,
+            "cancel between tokens");
     // History is consistent: a following prefill of the same text reuses it.
     const auto stats = session.Prefill(Text({3, 4, 5, 6}), {});
-    Require(stats.reused == 3 && stats.appended == 1, "cancelled run keeps a valid history");
+    Require(stats.reused == 3 && stats.appended == 1,
+            "cancelled run keeps a valid history");
   }
   {
     // Cancel between prefill chunks: the first chunk is computed, the rest not.
@@ -229,7 +246,8 @@ void TestCancellation() {
     std::size_t checks = 0;
     bool cancelled = false;
     try {
-      session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 8}), [&] { return ++checks > 1; });
+      session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 8}),
+                      [&] { return ++checks > 1; });
     } catch (const CancelledError&) {
       cancelled = true;
     }
@@ -238,7 +256,8 @@ void TestCancellation() {
             "only the first chunk was computed and no frontier is claimed");
     // The next request resumes from the computed chunk.
     const auto stats = session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 8}), {});
-    Require(stats.reused == 3 && stats.appended == 5, "resume after a cancelled prefill");
+    Require(stats.reused == 3 && stats.appended == 5,
+            "resume after a cancelled prefill");
   }
   {
     // on_token returning false cancels too.
@@ -251,8 +270,9 @@ void TestCancellation() {
     go.valid_vocab = kVocab;
     const auto result =
         Generate(session, sampler, go, {}, [](std::int32_t) { return false; });
-    Require(result.finish == FinishReason::kCancelled && result.tokens.size() == 1,
-            "callback cancellation");
+    Require(
+        result.finish == FinishReason::kCancelled && result.tokens.size() == 1,
+        "callback cancellation");
   }
 }
 
@@ -263,7 +283,8 @@ void TestLimits() {
   try {
     session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 8, 9}), {});
   } catch (const ContextLimitError& error) {
-    refused = std::string(error.what()).find("does not fit") != std::string::npos;
+    refused =
+        std::string(error.what()).find("does not fit") != std::string::npos;
   }
   Require(refused, "a prompt over the limit is refused with a clear message");
   Require(engine.appends.empty(), "an oversized prompt touches nothing");
@@ -298,13 +319,15 @@ void TestLimits() {
 void TestRows() {
   FakeEngine engine(64);
   Session session(engine, {kStopA}, 4);
-  const std::vector<float> a(FakeEngine::kHidden, 0.5F), b(FakeEngine::kHidden, 0.25F);
+  const std::vector<float> a(FakeEngine::kHidden, 0.5F),
+      b(FakeEngine::kHidden, 0.25F);
   Prompt image = Text({1, 2, 90, 90, 90, 3, 4, 5});
   image.rows = {{2, a}, {3, a}, {4, a}};
   auto stats = session.Prefill(image, {});
   Require(stats.appended == 8, "image prompt appended");
   Require((engine.override_positions == std::vector<std::size_t>{2, 3, 4}),
-          "override indices are relative to each chunk and land on the right positions");
+          "override indices are relative to each chunk and land on the right "
+          "positions");
 
   // Same ids and rows: reuse. Different rows at position 3: reuse stops there.
   Prompt same = image;
@@ -331,14 +354,17 @@ void TestRows() {
 }
 
 void TestSelection() {
-  const auto is_stop = [](std::int32_t id) { return id == kStopA || id == kStopB; };
+  const auto is_stop = [](std::int32_t id) {
+    return id == kStopA || id == kStopB;
+  };
   std::vector<float> logits(kVocab, 0.0F);
   logits[40] = 5.0F;
   logits[12] = 5.0F;  // tie: the lowest index wins
   {
     auto sampler = Greedy();
     const auto pick = SelectToken(logits, kVocab, sampler, is_stop, true);
-    Require(pick.token == 12 && !pick.stop, "greedy takes the lowest-index argmax");
+    Require(pick.token == 12 && !pick.stop,
+            "greedy takes the lowest-index argmax");
   }
   {
     // Only ids below valid_vocab are candidates.
@@ -347,13 +373,15 @@ void TestSelection() {
     wide[3] = 1.0F;
     auto sampler = Greedy();
     const auto pick = SelectToken(wide, 100, sampler, is_stop, true);
-    Require(pick.token == 3, "padding ids beyond the tokenizer are never chosen");
+    Require(pick.token == 3,
+            "padding ids beyond the tokenizer are never chosen");
   }
   {
     std::vector<float> stop(kVocab, 0.0F);
     stop[kStopB] = 4.0F;
     auto sampler = Greedy();
-    Require(SelectToken(stop, kVocab, sampler, is_stop, true).stop, "stop id selected");
+    Require(SelectToken(stop, kVocab, sampler, is_stop, true).stop,
+            "stop id selected");
     Require(!SelectToken(stop, kVocab, sampler, is_stop, false).stop,
             "stop_at_eos off");
   }
@@ -404,13 +432,14 @@ void TestOptions() {
   Require(ResolveContext(std::nullopt, 4096) == 4096, "host context request");
   Require(ResolveContext(16384, 4096) == 16384, "--muse-ctx wins");
   Require(ResolveContext(32768, 0) == 32768, "maximum context is accepted");
-  for (const std::int64_t bad : {std::int64_t{0}, std::int64_t{-1}, std::int64_t{32769},
-                                 std::int64_t{131072}}) {
+  for (const std::int64_t bad : {std::int64_t{0}, std::int64_t{-1},
+                                 std::int64_t{32769}, std::int64_t{131072}}) {
     bool refused = false;
     try {
       ResolveContext(bad, 0);
     } catch (const std::invalid_argument& error) {
-      refused = std::string(error.what()).find("--muse-ctx") != std::string::npos;
+      refused =
+          std::string(error.what()).find("--muse-ctx") != std::string::npos;
     }
     Require(refused, "context " + std::to_string(bad) + " is refused");
   }

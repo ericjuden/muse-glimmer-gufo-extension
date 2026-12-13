@@ -1,6 +1,4 @@
 // Own work (MIT); see device_model.hpp for the donor credits.
-#include "muse_glimmer/hip/device_model.hpp"
-
 #include <chrono>
 #include <cstdio>
 #include <gufo/ext/experimental/weight_upload.hpp>
@@ -9,6 +7,8 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+
+#include "muse_glimmer/hip/device_model.hpp"
 
 namespace muse_glimmer {
 namespace {
@@ -28,9 +28,9 @@ public:
       files_.push_back(file);
       const auto size = gufo::platform::FileSizeBytes(file);
       if (!size || *size != plan.shard_sizes[i])
-        throw std::runtime_error("Muse-Glimmer: " +
-                                 plan.shards[i].filename().string() +
-                                 " changed size since discovery");
+        throw std::runtime_error(
+            "Muse-Glimmer: " + plan.shards[i].filename().string() +
+            " changed size since discovery");
       regions_.push_back({.data = nullptr,
                           .size = static_cast<std::size_t>(*size),
                           .file_descriptor = file,
@@ -74,26 +74,43 @@ std::uint64_t DeviceLayer::Bytes() const noexcept {
 
 native::DeviceBuffer& DeviceModel::Destination(const UploadItem& item) {
   switch (item.role) {
-    case Role::kEmbedTokens: return embedding_;
-    case Role::kFinalNorm: return final_norm_;
-    case Role::kLmHead: return head_;
-    default: break;
+    case Role::kEmbedTokens:
+      return embedding_;
+    case Role::kFinalNorm:
+      return final_norm_;
+    case Role::kLmHead:
+      return head_;
+    default:
+      break;
   }
   auto& l = layers_.at(static_cast<std::size_t>(item.layer));
   switch (item.role) {
-    case Role::kInputNorm: return l.input_norm;
-    case Role::kQProj: return l.q;
-    case Role::kKProj: return l.k;
-    case Role::kVProj: return l.v;
-    case Role::kAttnGate: return l.gate;
-    case Role::kOProj: return l.o;
-    case Role::kPostAttnNorm: return l.post_attention_norm;
-    case Role::kPreFfNorm: return l.pre_feedforward_norm;
-    case Role::kGateProj: return l.mlp_gate;
-    case Role::kUpProj: return l.mlp_up;
-    case Role::kDownProj: return l.mlp_down;
-    case Role::kPostFfNorm: return l.post_feedforward_norm;
-    default: break;
+    case Role::kInputNorm:
+      return l.input_norm;
+    case Role::kQProj:
+      return l.q;
+    case Role::kKProj:
+      return l.k;
+    case Role::kVProj:
+      return l.v;
+    case Role::kAttnGate:
+      return l.gate;
+    case Role::kOProj:
+      return l.o;
+    case Role::kPostAttnNorm:
+      return l.post_attention_norm;
+    case Role::kPreFfNorm:
+      return l.pre_feedforward_norm;
+    case Role::kGateProj:
+      return l.mlp_gate;
+    case Role::kUpProj:
+      return l.mlp_up;
+    case Role::kDownProj:
+      return l.mlp_down;
+    case Role::kPostFfNorm:
+      return l.post_feedforward_norm;
+    default:
+      break;
   }
   throw std::invalid_argument("Muse-Glimmer: not a text tensor: " + item.name);
 }
@@ -141,9 +158,9 @@ DeviceModel::DeviceModel(const UploadPlan& plan, const Log& log)
     Drain(upload.get());
     throw;
   }
-  upload_seconds_ = std::chrono::duration<double>(
-                        std::chrono::steady_clock::now() - begin)
-                        .count();
+  upload_seconds_ =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - begin)
+          .count();
 }
 
 std::uint64_t DeviceModel::ResidentBytes() const noexcept {

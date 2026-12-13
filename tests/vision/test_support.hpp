@@ -9,14 +9,13 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <gufo/ext/sha256.hpp>
 #include <iostream>
 #include <iterator>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include <gufo/ext/sha256.hpp>
 
 namespace muse_glimmer::vision::test {
 
@@ -26,12 +25,15 @@ inline std::vector<std::uint8_t> Pattern(std::size_t height, std::size_t width,
   for (std::int64_t y = 0; y < static_cast<std::int64_t>(height); ++y)
     for (std::int64_t x = 0; x < static_cast<std::int64_t>(width); ++x)
       for (std::int64_t c = 0; c < 3; ++c) {
-        std::int64_t v = (x * 3 + y * 5 + c * 85 + salt * 17 + ((x / 7) ^ (y / 11)) * 29 +
-                          ((x * x + 3 * y * y + 7 * c + salt) % 23) * 4) %
-                         256;
+        std::int64_t v =
+            (x * 3 + y * 5 + c * 85 + salt * 17 + ((x / 7) ^ (y / 11)) * 29 +
+             ((x * x + 3 * y * y + 7 * c + salt) % 23) * 4) %
+            256;
         if (((x / 64) + (y / 48) + salt) % 2 == 1)
           v = 255 - v;
-        out[(static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)) * 3 +
+        out[(static_cast<std::size_t>(y) * width +
+             static_cast<std::size_t>(x)) *
+                3 +
             static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v);
       }
   return out;
@@ -71,7 +73,8 @@ inline std::string Sha256Floats(std::span<const float> values) {
     std::uint32_t u = 0;
     std::memcpy(&u, &values[i], 4);
     for (int b = 0; b < 4; ++b)
-      bytes[i * 4 + static_cast<std::size_t>(b)] = static_cast<std::uint8_t>(u >> (8 * b));
+      bytes[i * 4 + static_cast<std::size_t>(b)] =
+          static_cast<std::uint8_t>(u >> (8 * b));
   }
   return Sha256(bytes);
 }
@@ -82,10 +85,11 @@ struct Comparison {
   double mean_abs = 0;
 };
 
-inline Comparison Compare(std::span<const float> got, std::span<const float> want) {
+inline Comparison Compare(std::span<const float> got,
+                          std::span<const float> want) {
   if (got.size() != want.size())
-    throw std::runtime_error("size mismatch: " + std::to_string(got.size()) + " vs " +
-                             std::to_string(want.size()));
+    throw std::runtime_error("size mismatch: " + std::to_string(got.size()) +
+                             " vs " + std::to_string(want.size()));
   double diff = 0, norm = 0, sum = 0, worst = 0;
   for (std::size_t i = 0; i < got.size(); ++i) {
     const double d = static_cast<double>(got[i]) - static_cast<double>(want[i]);
@@ -110,7 +114,7 @@ public:
       std::cerr << "FAIL: " << what << "\n";
     }
   }
-  template <typename F>
+  template<typename F>
   void ExpectThrows(F&& f, const std::string& what) {
     bool threw = false;
     try {
@@ -121,7 +125,8 @@ public:
     Expect(threw, what + " (expected an exception)");
   }
   int Finish(const char* name) const {
-    std::cout << name << ": " << checks_ - failures_ << "/" << checks_ << " checks passed\n";
+    std::cout << name << ": " << checks_ - failures_ << "/" << checks_
+              << " checks passed\n";
     return failures_ == 0 ? 0 : 1;
   }
 

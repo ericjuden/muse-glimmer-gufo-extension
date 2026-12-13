@@ -99,8 +99,12 @@ void RmsNormCentered(const float* x, const float* w, std::size_t n, double eps,
                               (1.0 + static_cast<double>(w[i])));
 }
 
-double Sigmoid(double x) { return 1.0 / (1.0 + std::exp(-x)); }
-double Silu(double x) { return x * Sigmoid(x); }
+double Sigmoid(double x) {
+  return 1.0 / (1.0 + std::exp(-x));
+}
+double Silu(double x) {
+  return x * Sigmoid(x);
+}
 
 struct LayerWeights {
   std::vector<float> input_norm, q, k, v, gate, o, post_attn_norm, pre_ff_norm,
@@ -109,7 +113,8 @@ struct LayerWeights {
 
 }  // namespace
 
-bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q, std::size_t k) {
+bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q,
+               std::size_t k) {
   if (k > q)
     return false;
   if (kind == LayerKind::kFull)
@@ -228,14 +233,16 @@ struct ReferenceEngine::Impl {
   std::size_t kv_width() const { return cfg.kv_heads * cfg.head_dim; }
   std::size_t q_width() const { return cfg.heads * cfg.head_dim; }
   std::size_t window() const {
-    const long long w = static_cast<long long>(cfg.window) + faults.window_delta;
+    const long long w =
+        static_cast<long long>(cfg.window) + faults.window_delta;
     return static_cast<std::size_t>(std::max<long long>(w, 0));
   }
 
   // Final norm, head, multiplier, softcap for one row.
   void Head(const float* x, float* out) const {
     std::vector<float> normed(cfg.hidden);
-    RmsNormWeighted(x, final_norm.data(), cfg.hidden, cfg.rms_eps, normed.data());
+    RmsNormWeighted(x, final_norm.data(), cfg.hidden, cfg.rms_eps,
+                    normed.data());
     Linear(normed.data(), 1, cfg.hidden, lm_head.data(), cfg.vocab, out);
     for (std::size_t v = 0; v < cfg.vocab; ++v) {
       float value = out[v] * static_cast<float>(cfg.output_multiplier);
@@ -248,8 +255,9 @@ struct ReferenceEngine::Impl {
   }
 
   std::vector<float> Embed(std::int32_t id) const {
-    std::vector<float> row(embed.begin() + static_cast<std::ptrdiff_t>(id * cfg.hidden),
-                           embed.begin() + static_cast<std::ptrdiff_t>((id + 1) * cfg.hidden));
+    std::vector<float> row(
+        embed.begin() + static_cast<std::ptrdiff_t>(id * cfg.hidden),
+        embed.begin() + static_cast<std::ptrdiff_t>((id + 1) * cfg.hidden));
     if (!faults.drop_embed_norm) {
       std::vector<float> normed(cfg.hidden);
       RmsNormPlain(row.data(), cfg.hidden, cfg.rms_eps, normed.data());
@@ -279,7 +287,8 @@ struct ReferenceEngine::Impl {
         faults.post_norm_eps >= 0 ? faults.post_norm_eps : cfg.post_norm_eps;
     const bool rope = cfg.layer_rope_theta[l] != 0.0 || faults.rope_on_nope;
 
-    std::vector<float> normed(rows * H), q(rows * qw), k(rows * kw), v(rows * kw);
+    std::vector<float> normed(rows * H), q(rows * qw), k(rows * kw),
+        v(rows * kw);
     for (std::size_t r = 0; r < rows; ++r)
       RmsNormCentered(x + r * H, w.input_norm.data(), H, cfg.rms_eps,
                       normed.data() + r * H);
@@ -361,7 +370,8 @@ struct ReferenceEngine::Impl {
     // Gate before o_proj: attn * sigmoid(gate_proj(normed input)) (:361-362).
     if (!faults.drop_gate)
       for (std::size_t i = 0; i < attn.size(); ++i)
-        attn[i] = static_cast<float>(static_cast<double>(attn[i]) * Sigmoid(gate[i]));
+        attn[i] =
+            static_cast<float>(static_cast<double>(attn[i]) * Sigmoid(gate[i]));
     std::vector<float> o(rows * H), post(H);
     Linear(attn.data(), rows, qw, w.o.data(), H, o.data());
     for (std::size_t r = 0; r < rows; ++r) {
@@ -403,9 +413,9 @@ std::unique_ptr<ReferenceEngine> ReferenceEngine::Load(
   const auto& c = impl->cfg;
   const std::uint64_t params =
       2ULL * c.vocab * c.hidden +
-      c.layers * (2ULL * c.hidden * c.heads * c.head_dim * 2 +
-                  2ULL * c.hidden * c.kv_heads * c.head_dim +
-                  3ULL * c.hidden * c.mlp);
+      c.layers *
+          (2ULL * c.hidden * c.heads * c.head_dim * 2 +
+           2ULL * c.hidden * c.kv_heads * c.head_dim + 3ULL * c.hidden * c.mlp);
   if (params > 50'000'000ULL)
     Bad("model too large for the test reference (" + std::to_string(params) +
         " parameters)");
@@ -445,14 +455,16 @@ std::unique_ptr<ReferenceEngine> ReferenceEngine::Load(
   // inv_freq = 1 / theta^(2i / head_dim), float32 (rope_theta of the config).
   for (std::size_t i = 0; i < c.head_dim / 2; ++i)
     impl->inv_freq.push_back(static_cast<float>(
-        1.0 / std::pow(c.rope_theta,
-                       static_cast<double>(2 * i) / static_cast<double>(c.head_dim))));
+        1.0 / std::pow(c.rope_theta, static_cast<double>(2 * i) /
+                                         static_cast<double>(c.head_dim))));
   impl->k_cache.resize(c.layers);
   impl->v_cache.resize(c.layers);
   return std::unique_ptr<ReferenceEngine>(new ReferenceEngine(std::move(impl)));
 }
 
-const ReferenceConfig& ReferenceEngine::config() const { return impl_->cfg; }
+const ReferenceConfig& ReferenceEngine::config() const {
+  return impl_->cfg;
+}
 
 std::vector<float> ReferenceEngine::EmbeddingRow(std::int32_t id) const {
   if (id < 0 || static_cast<std::size_t>(id) >= impl_->cfg.vocab)
@@ -460,7 +472,9 @@ std::vector<float> ReferenceEngine::EmbeddingRow(std::int32_t id) const {
   return impl_->Embed(id);
 }
 
-void ReferenceEngine::Reset() { Truncate(0); }
+void ReferenceEngine::Reset() {
+  Truncate(0);
+}
 
 void ReferenceEngine::Truncate(std::size_t n) {
   auto& s = *impl_;
@@ -491,7 +505,8 @@ void ReferenceEngine::Append(std::span<const std::int32_t> ids,
       throw std::invalid_argument("bad embedding override");
   if (options.taps.Any() && !taps)
     throw std::invalid_argument("taps requested without an output");
-  if (options.taps.Any() && c.layers < 64 && (options.taps.layer_mask >> c.layers) != 0)
+  if (options.taps.Any() && c.layers < 64 &&
+      (options.taps.layer_mask >> c.layers) != 0)
     throw std::invalid_argument("tap mask names a layer the model lacks");
   if (rows == 0)
     return;
@@ -500,12 +515,14 @@ void ReferenceEngine::Append(std::span<const std::int32_t> ids,
   std::vector<float> x(rows * H);
   for (std::size_t r = 0; r < rows; ++r) {
     const auto row = s.Embed(ids[r]);
-    std::copy(row.begin(), row.end(), x.begin() + static_cast<std::ptrdiff_t>(r * H));
+    std::copy(row.begin(), row.end(),
+              x.begin() + static_cast<std::ptrdiff_t>(r * H));
   }
   // Overrides replace the row after the embedding norm (HF: masked_scatter
   // into the normed inputs_embeds, MuseGlimmerModel.forward).
   for (const auto& o : options.overrides)
-    std::copy(o.row.begin(), o.row.end(), x.begin() + static_cast<std::ptrdiff_t>(o.index * H));
+    std::copy(o.row.begin(), o.row.end(),
+              x.begin() + static_cast<std::ptrdiff_t>(o.index * H));
 
   if (taps) {
     taps->rows = options.taps.rows == TapRows::kLast ? 1 : rows;
@@ -518,8 +535,10 @@ void ReferenceEngine::Append(std::span<const std::int32_t> ids,
     if (options.taps.Wants(l)) {
       TapLayer t;
       t.layer = l;
-      const std::size_t from = options.taps.rows == TapRows::kLast ? rows - 1 : 0;
-      t.values.assign(x.begin() + static_cast<std::ptrdiff_t>(from * H), x.end());
+      const std::size_t from =
+          options.taps.rows == TapRows::kLast ? rows - 1 : 0;
+      t.values.assign(x.begin() + static_cast<std::ptrdiff_t>(from * H),
+                      x.end());
       taps->layers.push_back(std::move(t));
     }
   }
@@ -561,20 +580,27 @@ std::vector<std::vector<TopEntry>> ReferenceEngine::HeadReadout(
     std::vector<std::int32_t> order(s.cfg.vocab);
     std::iota(order.begin(), order.end(), 0);
     const std::size_t top = std::min(k, order.size());
-    std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(top),
-                      order.end(), [&](std::int32_t a, std::int32_t b) {
-                        return logits[a] != logits[b] ? logits[a] > logits[b] : a < b;
-                      });
+    std::partial_sort(
+        order.begin(), order.begin() + static_cast<std::ptrdiff_t>(top),
+        order.end(), [&](std::int32_t a, std::int32_t b) {
+          return logits[a] != logits[b] ? logits[a] > logits[b] : a < b;
+        });
     std::vector<TopEntry> entries;
     for (std::size_t i = 0; i < top; ++i)
-      entries.push_back({order[i], static_cast<float>(
-                                       std::exp(static_cast<double>(logits[order[i]]) - maxv) / sum)});
+      entries.push_back(
+          {order[i],
+           static_cast<float>(
+               std::exp(static_cast<double>(logits[order[i]]) - maxv) / sum)});
     result.push_back(std::move(entries));
   }
   return result;
 }
 
-std::size_t ReferenceEngine::ContextLimit() const { return impl_->cfg.max_positions; }
-std::size_t ReferenceEngine::Length() const { return impl_->length; }
+std::size_t ReferenceEngine::ContextLimit() const {
+  return impl_->cfg.max_positions;
+}
+std::size_t ReferenceEngine::Length() const {
+  return impl_->length;
+}
 
 }  // namespace muse_glimmer

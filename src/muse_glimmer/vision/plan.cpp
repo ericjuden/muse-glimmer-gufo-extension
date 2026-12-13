@@ -47,7 +47,8 @@ VisionPlan MakeVisionPlan(const VisionGeometry& g, std::size_t grid_h,
   if (!grid_h || !grid_w || grid_h % g.merge != 0 || grid_w % g.merge != 0)
     throw std::invalid_argument(
         "Muse-Glimmer vision: grid " + std::to_string(grid_h) + "x" +
-        std::to_string(grid_w) + " is empty or not a multiple of the merge size");
+        std::to_string(grid_w) +
+        " is empty or not a multiple of the merge size");
   if (grid_h > (std::size_t{1} << 16) || grid_w > (std::size_t{1} << 16) ||
       grid_h * grid_w > (std::size_t{1} << 31))
     throw std::invalid_argument("Muse-Glimmer vision: grid too large");
@@ -66,9 +67,12 @@ VisionPlan MakeVisionPlan(const VisionGeometry& g, std::size_t grid_h,
     const std::size_t columns = (grid_w + window - 1) / window;
     for (std::size_t wy = 0; wy < rows; ++wy)
       for (std::size_t wx = 0; wx < columns; ++wx) {
-        for (std::size_t y = wy * window; y < std::min(grid_h, (wy + 1) * window); ++y)
-          for (std::size_t x = wx * window; x < std::min(grid_w, (wx + 1) * window); ++x)
-            plan.window_order.push_back(static_cast<std::uint32_t>(y * grid_w + x));
+        for (std::size_t y = wy * window;
+             y < std::min(grid_h, (wy + 1) * window); ++y)
+          for (std::size_t x = wx * window;
+               x < std::min(grid_w, (wx + 1) * window); ++x)
+            plan.window_order.push_back(
+                static_cast<std::uint32_t>(y * grid_w + x));
         plan.window_bounds.push_back(
             static_cast<std::uint32_t>(plan.window_order.size()));
       }
@@ -93,9 +97,9 @@ VisionPlan MakeVisionPlan(const VisionGeometry& g, std::size_t grid_h,
       const std::size_t t = y * grid_w + x;
       const auto h = static_cast<std::uint32_t>(y) + offset;
       const auto w = static_cast<std::uint32_t>(x) + offset;
-      plan.rope_positions[t] =
-          options.flip_positions ? std::array<std::uint32_t, 2>{w, h}
-                                 : std::array<std::uint32_t, 2>{h, w};
+      plan.rope_positions[t] = options.flip_positions
+                                   ? std::array<std::uint32_t, 2>{w, h}
+                                   : std::array<std::uint32_t, 2>{h, w};
       const auto& r = row_taps[y];
       const auto& c = column_taps[x];
       for (int a = 0; a < 2; ++a)
