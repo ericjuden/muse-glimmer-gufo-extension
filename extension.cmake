@@ -377,6 +377,81 @@ if(TARGET muse_glimmer_gpu_vision_test)
 endif()
 # ---- end P6 ----------------------------------------------------------------
 
+# ---- Q6: image input for the quantized model (added by q4/vision) ----------
+# The released BF16 tower fed from mmproj-kquant.gguf: header validation, the
+# tensor map, bounded Q4_K/Q6_K -> BF16 dequantization (vision/mmproj_gguf.*,
+# vision/kquant_dequant.*) and the gguf provider's image hook
+# (vision/gguf_hook.cpp, built on the tower hook shared with the released
+# path). MUSE_GLIMMER_GGUF_IMAGE_INPUT=OFF builds the text-only provider:
+# gguf_hook_none.cpp stands in, so call sites do not change. The tests are
+# built either way (every target extension.json declares must be defined).
+option(MUSE_GLIMMER_GGUF_IMAGE_INPUT
+  "Image input for the quantized model (mmproj-kquant.gguf on the vision tower)" ON)
+set(_muse_glimmer_mmproj_cpu
+  "${_muse_glimmer_root}/vision/mmproj_gguf.cpp"
+  "${_muse_glimmer_root}/vision/kquant_dequant.cpp")
+
+if(TARGET gufo_muse_glimmer_hip)
+  if(MUSE_GLIMMER_GGUF_IMAGE_INPUT)
+    target_sources(gufo_muse_glimmer_hip PRIVATE
+      ${_muse_glimmer_mmproj_cpu}
+      "${_muse_glimmer_root}/vision/gguf_hook.cpp")
+    target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_GGUF_IMAGE_INPUT=1)
+    if(NOT MUSE_GLIMMER_IMAGE_INPUT)
+      # The tower is shared with the released path: add it when that switch
+      # is OFF (when ON, the P6 block above already did).
+      target_sources(gufo_muse_glimmer_hip PRIVATE
+        ${_muse_glimmer_vision_cpu} ${_muse_glimmer_vision_device})
+    endif()
+  else()
+    target_sources(gufo_muse_glimmer_hip PRIVATE
+      "${_muse_glimmer_root}/vision/gguf_hook_none.cpp")
+  endif()
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_mmproj_map_test
+  SOURCES
+    tests/vision/mmproj_map_test.cpp
+    ${_muse_glimmer_mmproj_cpu}
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_mmproj_map_test)
+  target_include_directories(muse_glimmer_mmproj_map_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  # Offline: a synthetic mmproj written by the test.
+  add_test(NAME muse_glimmer.mmproj_map_synthetic COMMAND muse_glimmer_mmproj_map_test synthetic)
+  set_tests_properties(muse_glimmer.mmproj_map_synthetic PROPERTIES LABELS "muse_glimmer;cpu;vision")
+  # Real files: GUFO_MUSE_GLIMMER_GGUF (directory with mmproj-kquant.gguf) and
+  # GUFO_MUSE_GLIMMER_MODEL; exit 77 (skipped) when either is unset.
+  add_test(NAME muse_glimmer.mmproj_map COMMAND muse_glimmer_mmproj_map_test real)
+  set_tests_properties(muse_glimmer.mmproj_map PROPERTIES
+    LABELS "muse_glimmer;cpu;vision;real" SKIP_RETURN_CODE 77)
+endif()
+
+# V-Q on the device (tests/vision/gpu_q4_vision_test.cpp).
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_vision_test
+  SOURCES
+    tests/vision/gpu_q4_vision_test.cpp
+    ${_muse_glimmer_mmproj_cpu}
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_vision_device}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET muse_glimmer_gpu_q4_vision_test)
+  target_include_directories(muse_glimmer_gpu_q4_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_target_properties(muse_glimmer_gpu_q4_vision_test PROPERTIES
+    HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
+  add_test(NAME muse_glimmer.gpu.q4_vision COMMAND muse_glimmer_gpu_q4_vision_test)
+  set_tests_properties(muse_glimmer.gpu.q4_vision PROPERTIES
+    LABELS "muse_glimmer;gpu;vision;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end Q6 ----------------------------------------------------------------
+
 # ---- P7: Jacobian lens, branch `lens` only (added by P7) -------------------
 # The lens is a second provider of the same extension: muse_glimmer_jlens
 # (capability decision, POST /v1/systemone, `gufo decide`). Its target links the

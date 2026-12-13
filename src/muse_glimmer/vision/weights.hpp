@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <gufo/ext/safetensors.hpp>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -92,5 +93,28 @@ void ReadRecordChunks(
 // The whole tensor as FP32 (BF16 or F32 on disk). For the tiny fixture and
 // tests; the device path uploads BF16 chunks instead.
 std::vector<float> ReadRecordAsFloat(const TensorRecord& record);
+
+// Where the tower gets its weights from: the official safetensors checkpoint
+// (released path) or the mmproj GGUF (mmproj_gguf.hpp). Either way the tower
+// receives every tensor as BF16, row-major, in the shape VisionTensorShape
+// gives, in chunks of at most kReadChunkBytes, so the device upload never
+// holds more than one chunk on the host.
+class VisionWeightSource {
+public:
+  using ChunkSink =
+      std::function<void(std::uint64_t, std::span<const std::byte>)>;
+  virtual ~VisionWeightSource() = default;
+  // Size in bytes of the tensor as the tower stores it (BF16). Throws
+  // std::runtime_error naming the tensor if it is missing or malformed.
+  virtual std::uint64_t Bytes(VisionTensor tensor, std::size_t layer) const = 0;
+  // Calls `sink(offset_in_tensor, bytes)` in order until Bytes() are
+  // delivered. One Stream at a time per source.
+  virtual void Stream(VisionTensor tensor, std::size_t layer,
+                      const ChunkSink& sink) const = 0;
+};
+
+// The official-checkpoint source: RequireVisionTensor + ReadRecordChunks.
+std::unique_ptr<VisionWeightSource> MakeSafetensorsSource(
+    TensorRecords records, VisionGeometry geometry);
 
 }  // namespace muse_glimmer::vision

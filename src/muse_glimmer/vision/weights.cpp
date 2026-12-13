@@ -244,4 +244,32 @@ std::vector<float> ReadRecordAsFloat(const TensorRecord& record) {
   return out;
 }
 
+namespace {
+
+class SafetensorsSource final : public VisionWeightSource {
+public:
+  SafetensorsSource(TensorRecords records, VisionGeometry geometry)
+      : records_(std::move(records)), geometry_(std::move(geometry)) {}
+  std::uint64_t Bytes(VisionTensor tensor, std::size_t layer) const override {
+    return RequireVisionTensor(records_, geometry_, tensor, layer).bytes;
+  }
+  void Stream(VisionTensor tensor, std::size_t layer,
+              const ChunkSink& sink) const override {
+    ReadRecordChunks(RequireVisionTensor(records_, geometry_, tensor, layer),
+                     sink);
+  }
+
+private:
+  TensorRecords records_;
+  VisionGeometry geometry_;
+};
+
+}  // namespace
+
+std::unique_ptr<VisionWeightSource> MakeSafetensorsSource(
+    TensorRecords records, VisionGeometry geometry) {
+  return std::make_unique<SafetensorsSource>(std::move(records),
+                                             std::move(geometry));
+}
+
 }  // namespace muse_glimmer::vision

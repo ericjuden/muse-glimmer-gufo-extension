@@ -233,6 +233,23 @@ text-only use of an image-enabled build holds no vision memory.
 Checked: the provider and the text targets build with the option on and off
 (docs/STATUS.md).
 
+### Quantized model (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`)
+
+Image input for the quantized model is its own option (Q6 block of
+`extension.cmake`, default ON): `-DMUSE_GLIMMER_GGUF_IMAGE_INPUT=OFF`, or change
+the `ON` in `option(MUSE_GLIMMER_GGUF_IMAGE_INPUT ...)` before an SDK install.
+OFF compiles `vision/gguf_hook_none.cpp` instead of `mmproj_gguf.cpp`,
+`kquant_dequant.cpp` and `gguf_hook.cpp`; `CreateGgufImageHook` then returns
+null and the gguf provider is text-only. The switch is independent of
+`MUSE_GLIMMER_IMAGE_INPUT` (the released BF16 path); if only the latter is OFF
+the vision tower is still compiled for the gguf hook.
+
+Tests: `muse_glimmer.mmproj_map_synthetic` (offline) and
+`muse_glimmer.mmproj_map` (needs `GUFO_MUSE_GLIMMER_GGUF`, a directory with
+`mmproj-kquant.gguf`, and `GUFO_MUSE_GLIMMER_MODEL`; exit 77 otherwise).
+`tools/dev/cpu-tests.sh` passes both variables through. The device gate is
+`muse_glimmer.gpu.q4_vision`.
+
 ## 6. Vision tests
 
 CPU, no GPU visible (both read only committed fixtures):

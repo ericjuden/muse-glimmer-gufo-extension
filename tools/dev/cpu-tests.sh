@@ -9,14 +9,14 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/host-env.sh"
 cd "$W"
-exec flock -w 3600 "$LOCKS/ref.lock" \
+exec flock -w "${LOCK_WAIT:-3600}" "$LOCKS/ref.lock" \
   systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- nice -n 10 \
   nix develop "$SDK_ROOT/checked-profile" --command \
   "$RUNTIME_TEST" -- \
   env HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= \
   GUFO_MUSE_GLIMMER_MODEL="${GUFO_MUSE_GLIMMER_MODEL:-}" \
+  GUFO_MUSE_GLIMMER_GGUF="${GUFO_MUSE_GLIMMER_GGUF:-}" \
   GUFO_MUSE_GLIMMER_TOKENIZER="${GUFO_MUSE_GLIMMER_TOKENIZER:-}" \
   GUFO_MUSE_GLIMMER_REFERENCE="${GUFO_MUSE_GLIMMER_REFERENCE:-}" \
   GUFO_MUSE_GLIMMER_LENS="${GUFO_MUSE_GLIMMER_LENS:-}" \
-  GUFO_MUSE_GLIMMER_GGUF="${GUFO_MUSE_GLIMMER_GGUF:-}" \
   ctest --test-dir "$B" -L cpu -LE 'gpu|hip|npu' -R '^muse_glimmer\.' --output-on-failure "$@"

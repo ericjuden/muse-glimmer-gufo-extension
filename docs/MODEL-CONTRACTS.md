@@ -687,3 +687,53 @@ explain the gap, and the post-norm eps control moves the taps by 0.009, so this
 run cannot resolve that one term: its source is the line cited above). The test
 `muse_glimmer.gguf_reference_tiny` reads it with the test-only reader
 (`reference_gguf.{hpp,cpp}`); it is described in `docs/REFERENCE.md`.
+
+## Quantized image input (package Q6, release 0.3.0)
+
+The quantized model takes images through `mmproj-kquant.gguf` (unsloth,
+`Muse-Glimmer-30B-GGUF` @ `faa5b025`) on the released BF16 tower; the tower,
+the CPU preprocessing, the perception norm and the override rows are the ones
+of "Vision input" above. Only the weights' source differs.
+
+Header facts (read from the real file; `vision/mmproj_gguf.cpp` refuses any
+other): `general.architecture = clip`, `clip.projector_type = muse-glimmer`,
+`clip.vision.{block_count 50, embedding_length 1536, feed_forward_length 8960,
+attention.head_count 16, patch_size 14, image_size 896, spatial_merge_size 2,
+projection_dim 6656, attention.layer_norm_epsilon 1e-5, image_mean/std
+[0.5 x3]}`; 809 tensors (16 per block + 9) of types Q4_K (200: attn_q, attn_k,
+attn_out, ffn_up), Q6_K (100: attn_v, ffn_down), F32 (506: biases, norms,
+patch and position tables) and BF16 (3: mm.0, mm.1, mm.2).
+
+Mapping (GGUF `ne` is innermost first, so `ne = {in, out}` is the tower's
+row-major `[out][in]`; every matrix maps without a transpose):
+
+| GGUF | tower |
+| --- | --- |
+| `v.blk.N.attn_q/k/v/out.{weight,bias}` | `layers.N.attn.{q,k,v}_proj`, `attn.proj` |
+| `v.blk.N.ffn_up/ffn_down.{weight,bias}` | `layers.N.mlp.fc1/fc2` |
+| `v.blk.N.ln1/ln2.{weight,bias}` | `layers.N.norm1/norm2` |
+| `v.pre_ln`, `v.post_ln` | `ln_pre`, `ln_post` |
+| `v.position_embd.weight` `(1536, 1024)` | position table `[1024][1536]` (identical to the checkpoint's, measured) |
+| `v.patch_embd.weight` `(14, 14, 3, 1536)` | patch embedding `[1536][1176]`, see below |
+| `mm.0`, `mm.1`, `mm.2` (no biases) | adapter fc1, adapter fc2, vision projection |
+
+Patch embedding (measured on the real files): the GGUF stores one temporal
+slice, laid out `[out][channel][y][x]`; it equals the sum of the checkpoint's
+two temporal slices (relative L2 0.0 against `sum_t W[:, t]`; cosine with
+either single slice 0.997). An image reaches the tower as two identical
+temporal frames, so the sum is equivalent. The loader gives each of the
+tower's two slices half of the file's values (division by two is exact in
+BF16), which keeps the tensor shape and the device code unchanged. The only
+difference from the checkpoint path is that the sum is rounded to BF16 once.
+
+Layer kinds are not in the file: the loader uses the official pattern (full
+attention in layers 3, 7, ..., 47 and 49, window attention elsewhere), the
+position table side 32, `rope_theta` 10000 and the feature norm eps 1e-5 of
+`config.json` as constants (they are checked only indirectly, by V-Q).
+F32 tensors are rounded to BF16 (nearest even; the checkpoint's BF16 values
+survive F32 exactly). Q4_K and Q6_K are dequantized in FP32 on the CPU
+(`vision/kquant_dequant.cpp`) and rounded once to BF16.
+
+The preprocessing of llama.cpp (resize filter, size rule) is not claimed to
+equal the torchvision Lanczos path used here; V-Q uses a 448 x 448 image
+that needs no resize.

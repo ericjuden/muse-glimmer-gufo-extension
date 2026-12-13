@@ -394,6 +394,33 @@ hidden), ctest: `muse_glimmer.config`, `muse_glimmer.weight_map`,
 (32/32 checks) passed. The tiny fixture regenerated under the lock has the
 committed hashes (deterministic). `tools/dev/check.sh lint`: ok.
 
+## Package Q6 (image input for the quantized model, release 0.3.0)
+
+Labels: written / compiled / cpu-tested / measured / assumed. Branch `q4/vision`
+from `origin/main` (0.2.0). No HIP code ran.
+
+| Item | State |
+| --- | --- |
+| `vision/mmproj_gguf.{hpp,cpp}`: GGUF v3 header reader, validation of the real facts (architecture clip, projector muse-glimmer, 50 blocks, 1536/8960/16/14/896/2/6656, eps 1e-5, 809 tensors, types Q4_K/Q6_K/F32/BF16, shapes, offsets inside the file), the tensor map, the BF16 weight source | written, compiled, cpu-tested (synthetic) |
+| `vision/kquant_dequant.{hpp,cpp}`: private credited copy of Gufo v0.41.0's Q4_K/Q6_K dequantization (replace with Q2's `third_party` copy at integration) | written, compiled, cpu-tested (bit-exact against an independent ggml-style loop on the synthetic file) |
+| `vision/weights.*`, `vision.{hpp,hip}`: `VisionWeightSource` seam; the tower's constructor takes the official safetensors (unchanged behaviour) or any source | written, compiled (gfx1151); the released path's CPU tests pass |
+| `vision/tower_hook.hpp`, `gguf_hook.{hpp,cpp}`, `gguf_hook_none.cpp`: the gguf provider's image hook, shared with the released hook (`session_hook.cpp` now uses `TowerImageHook`) | written, compiled; not executed (needs the gguf provider of Q5/Q8 to call `CreateGgufImageHook(mmproj_path, &error)`) |
+| Switch `MUSE_GLIMMER_GGUF_IMAGE_INPUT` (default ON) | compiled ON and OFF (OFF links `gguf_hook_none.cpp`); also with `MUSE_GLIMMER_IMAGE_INPUT=OFF` |
+| `muse_glimmer.mmproj_map_synthetic` (123 checks), `muse_glimmer.mmproj_map` (real files, 2,432 checks) | cpu-tested and measured on compute-host under `ref.lock`, 16G, runtime-test. All 809 tensors map; min cosine per class: 1.0 for every F32/BF16 tensor (relative L2 0, exact), Q4_K attn_q/k/out and ffn_up 0.9956 to 0.9971 (relative L2 mean 0.072 to 0.076, max 0.094), Q6_K attn_v and ffn_down 0.9992 (relative L2 mean 0.027 to 0.032, max 0.040), patch embedding cosine 0.9974 with either frame (frame-sum relative L2 0.002); peak host working set 33.6 MB |
+| `muse_glimmer.gpu.q4_vision` (V-Q: stage A features vs the official tower, stage B 16 greedy ids through the quantized engine) | written, compiled; not run. Stage B needs `-DMUSE_GLIMMER_GPU_Q4_ENGINE` and the one adaptation function `MakeQuantizedEngine` once Q2's seam lands |
+
+Integration notes (Q8): add the Q6 block of `extension.cmake` and the two
+`extension.json` targets/tests; the gguf provider calls
+`CreateGgufImageHook(<mmproj path>, &error)` and feeds the returned `Prompt`
+rows as embedding overrides like the released runner; `--muse-mmproj` selects
+the file; V-Q needs the q4v1 capture to carry `ids.image`, `greedy.image`,
+`greedy_margin.image` (or `margin.image`) and, optionally,
+`image_features.image`.
+
+Deviations from the plan: see "Deviations" in `plans/muse-q4.md` (patch
+embedding is one summed temporal slice in the file; layer kinds and a few
+constants are not in the file).
+
 ## Package P7 (Jacobian lens, release 0.2.0)
 
 Details: [LENS.md](LENS.md).

@@ -34,6 +34,11 @@ public:
   // std::runtime_error("cancelled").
   DeviceVisionEncoder(const TensorRecords& records, VisionGeometry geometry,
                       std::function<bool()> cancelled = {});
+  // The same tower fed from any weight source (the official safetensors or the
+  // mmproj GGUF dequantized to BF16 on the fly). The source is only used
+  // inside the constructor.
+  DeviceVisionEncoder(const VisionWeightSource& source, VisionGeometry geometry,
+                      std::function<bool()> cancelled = {});
   ~DeviceVisionEncoder() override;
   DeviceVisionEncoder(const DeviceVisionEncoder&) = delete;
   DeviceVisionEncoder& operator=(const DeviceVisionEncoder&) = delete;

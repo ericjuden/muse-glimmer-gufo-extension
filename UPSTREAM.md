@@ -113,3 +113,13 @@ the pinned `config.json`, `generation_config.json`, `processor_config.json`,
 `tools/reference/capture_engine_tables.py`); hashes and sources are in
 `tests/fixtures/PROVENANCE.md`, which also records how the generated tokenizer,
 tiny-model and vision fixtures were made.
+
+Quantized image input (Q6): `src/muse_glimmer/vision/kquant_dequant.{hpp,cpp}`
+adapt the CPU Q4_K and Q6_K dequantization of Gufo v0.41.0 (`06aea4c`, MIT,
+`src/runtime/quant/ggml_dequant.{cpp,hpp}`; licence in
+`third_party/gufo-LICENSE-MIT`). The GGUF header reader
+(`vision/mmproj_gguf.cpp`) is written from the GGUF specification (ggml-org/ggml
+`docs/gguf.md`, v3); the K-quant block layouts match llama.cpp b11719
+(`ggml-quants.c`), used as specification only, no code copied. The test's
+reference dequantization loops are written independently from the same
+layouts.
