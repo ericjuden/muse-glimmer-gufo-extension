@@ -109,6 +109,14 @@ public:
   std::size_t ContextLimit() const override;
   std::size_t Length() const override;
 
+  // Diagnostic for the bisect of the distance to llama.cpp (tools/
+  // bisect_layers.py, muse_glimmer_q4_probe --replay): decoder layer `layer`
+  // alone on `input` (rows x hidden FP32, positions 0 to rows - 1), the
+  // layer's output rows returned. Needs an empty engine (Length() == 0);
+  // call Reset() before using the engine for anything else.
+  std::vector<float> ReplayLayer(std::size_t layer, std::span<const float> input,
+                                 std::size_t rows);
+
   // DraftHost (gguf/draft_host.hpp).
   std::vector<float> EmbedRows(std::span<const TokenId> ids) override;
   std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,

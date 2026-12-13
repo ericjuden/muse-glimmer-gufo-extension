@@ -466,3 +466,35 @@ missing, 4 a skipped test; neither is a pass. Warm the weights outside the lane
 - `tools/compare_reference.py --gates L-T2,L-T3`: the llama.cpp gates; `tools/test_compare_reference.py` checks the rules on synthetic captures.
 - `tools/ladder_table.py`: the ladder table (above).
 - `serving_check.py` and `bench_decode.py` take `--mmproj FILE` (`--muse-mmproj`): the q5 and q6 directories hold no projector.
+
+UD-Q5_K_XL and UD-Q6_K_XL (`gufoext-muse-glimmer-30b-unsloth-q5`, `-q6` in the
+library) open and decode on the CPU side (every tensor type is in the engine's
+accepted set) and need `need_GiB` 28 and 32. This release declares no model id
+for them; to try one, point `--model` at its file with the same drafter and
+projector, and say in the notes that the id served is still the Q4 one.
+
+## 9. Bisect of the distance to llama.cpp (package M6, branch `q2/bisect`)
+
+Question: is the device-to-llama.cpp residual distance that grows after layer 13 (worst 0.247) this
+engine, llama.cpp's CPU arithmetic, or the file? A neutral exact run of the llama.cpp graph decides
+(`docs/QUALITY.md`, "Bisect"). Stage the tree as `$W/muse-q2-bisect` and build it in
+`$W/muse-q2-bisect.build` as in section 1 (`NAME=muse-q2-bisect`); the new CPU-only targets are
+`muse_glimmer_exact_layers` (test-only) and, in the llama.cpp build tree, `llama_capture_layers`
+(built by the payload). Copy the three payloads to `<kit>/payloads`.
+
+| Step | Payload | max_s | need_GiB | What it does |
+| --- | --- | --- | --- | --- |
+| `muse-q2-bisect-exact` | `muse-q2-bisect-exact.sh` | 3300 | 8 | `# lane: cpu`. The exact CPU run, one layer at a time (a layer dequantized, every row of every case run through it in FP64 accumulation, freed), cases `system` and `factual` (`MUSE_BISECT_CASES`). Cut to the first case if the run passes 2,400 s (`cut.txt`, `exact.DONE`). Writes `$W/muse-q4.ref/q4layers/exact.safetensors` and `exact.DONE`. |
+| `muse-q2-bisect-llama` | `muse-q2-bisect-llama.sh` | 2700 | 8 | `# lane: cpu`. llama.cpp b11719 CPU, `l_out` of all 52 layers at every position for the same ids: `llama.safetensors` (f16 K/V, as q4v1) and `llama-kvf32.safetensors`, plus `llama.DONE`. |
+| `muse-q2-bisect` | `muse-q2-bisect.sh` | 900 | 22 | Device half (hardware round): the probe with `--taps all` and the one-layer replays on the exact residuals, then `tools/bisect_layers.py` per row set; prints the verdict. |
+
+Launch the CPU steps as in section 8 with `env LANE=cpu WAIT=3600` (two CPU jobs may run at once; they wait for
+a slot). Score by hand, on any host with numpy:
+
+    python3 -I tools/bisect_layers.py --exact q4layers/exact.safetensors --llama q4layers/llama.safetensors \
+        --bf16 <v1 capture dir> --prior-three-way docs/artifacts/q4-taps-three-way.json [--device dump.safetensors]
+    python3 -I tools/bisect_layers.py --selftest
+
+Tiny check (CPU): `muse_glimmer.exact_layers_tiny` runs the layer-at-a-time tool on the tiny GGUF and compares every layer's
+residual with the fixture capture at 1e-5.
+

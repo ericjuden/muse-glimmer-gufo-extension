@@ -1001,3 +1001,32 @@ install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROO
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"
   DESTINATION share/licenses/gufo/extensions/muse_glimmer)
+
+# ---- M6 (bisect): exact CPU run of the llama.cpp graph, layer by layer ------
+# TEST-ONLY, like the Q3 reference it is built on. The ctest runs the tool on the
+# tiny GGUF and checks every layer's residual against the fixture's capture
+# (the same numbers the whole-engine test gates at 1e-5).
+gufo_extension_target(
+  NAME muse_glimmer_exact_layers
+  SOURCES
+    tools/reference/exact_layers.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/reference_gguf.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_exact_layers)
+  target_include_directories(muse_glimmer_exact_layers PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_include_directories(muse_glimmer_exact_layers PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.exact_layers_tiny COMMAND muse_glimmer_exact_layers
+    --gguf "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4.gguf"
+    --ids-file "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4_capture.safetensors"
+    --case short --case window --threads 3
+    --out "${CMAKE_CURRENT_BINARY_DIR}/exact_layers_tiny.safetensors"
+    --compare "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4_capture.safetensors" --tol 1e-5)
+  set_tests_properties(muse_glimmer.exact_layers_tiny PROPERTIES LABELS "muse_glimmer;cpu;reference")
+endif()
+# ---- end M6 ----------------------------------------------------------------

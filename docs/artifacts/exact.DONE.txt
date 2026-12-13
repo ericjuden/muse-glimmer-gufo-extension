@@ -1,0 +1,5 @@
+DONE
+cases: system factual
+sha256: a53a659a44365d7556631e6f9d709f766057aee3337d3d561e2320a6fec1763f
+gguf: Muse-Glimmer-30B-UD-Q4_K_XL.gguf 15878222368 bytes
+head: 6a26dd12485d56c8342f9af56cf3178c2bc76c64

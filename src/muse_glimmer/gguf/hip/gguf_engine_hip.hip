@@ -399,6 +399,29 @@ struct GgufEngine::Impl {
     rows_valid = true;
   }
 
+  // Diagnostic (package M6): decoder layer `l` alone on `input` (rows x
+  // hidden FP32, positions 0..rows-1, the engine empty), the output rows back
+  // to the host. Only layer l's K/V are written; the caller resets the engine
+  // before any other use.
+  std::vector<float> ReplayLayer(std::size_t l, std::span<const float> input,
+                                 std::size_t rows) {
+    if (length != 0)
+      throw std::logic_error("Muse-Glimmer replay needs an empty engine");
+    if (l >= t.layers || input.size() != rows * H())
+      throw std::invalid_argument("Muse-Glimmer replay: bad layer or rows");
+    std::vector<float> out(rows * H());
+    for (const auto& c : plan::SplitAppend(0, rows, context)) {
+      Check(hipMemcpy(F(x), input.data() + c.begin * H(),
+                      c.rows * H() * sizeof(float), hipMemcpyHostToDevice),
+            "upload Muse-Glimmer replay rows");
+      Layer(l, c);
+      Tap(out.data() + c.begin * H(), 0, c.rows);
+    }
+    rows_valid = false;
+    logits_cached = false;
+    return out;
+  }
+
   void Truncate(std::size_t n) {
     if (n > length)
       throw std::invalid_argument("Muse-Glimmer truncate past the length");
@@ -575,6 +598,11 @@ void GgufEngine::Append(std::span<const std::int32_t> ids,
 }
 void GgufEngine::Truncate(std::size_t n) {
   impl_->Truncate(n);
+}
+std::vector<float> GgufEngine::ReplayLayer(std::size_t layer,
+                                           std::span<const float> input,
+                                           std::size_t rows) {
+  return impl_->ReplayLayer(layer, input, rows);
 }
 std::vector<float> GgufEngine::LastLogits() {
   return impl_->LastLogits();

@@ -51,7 +51,11 @@ struct GgufValue {
 
 class GgufFile {
 public:
+  // Small files only (<= 64 MiB): read fully into memory.
   static GgufFile Open(const std::filesystem::path& file);
+  // Any size: the file is mapped read-only (page cache, not process memory);
+  // tensors are decoded on demand by Dequantize and DequantizeRows.
+  static GgufFile OpenMapped(const std::filesystem::path& file);
 
   const std::map<std::string, GgufValue>& metadata() const { return meta_; }
   const GgufValue* Find(const std::string& key) const;
@@ -70,8 +74,15 @@ public:
       const GgufTensorInfo& info,
       std::optional<GgmlType> read_as = std::nullopt) const;
 
+  // FP32 values of `count` rows of a 2-D tensor starting at row `first`
+  // (a row is ne[0] elements).
+  std::vector<float> DequantizeRows(const GgufTensorInfo& info,
+                                    std::size_t first, std::size_t count) const;
+
 private:
-  std::vector<std::uint8_t> data_;
+  void Parse();
+  std::span<const std::uint8_t> view_;
+  std::shared_ptr<const void> keep_;  // owns the bytes or the mapping
   std::size_t data_start_ = 0;
   std::map<std::string, GgufValue> meta_;
   std::vector<GgufTensorInfo> tensors_;
@@ -85,6 +96,10 @@ ReferenceConfig ReadGgufReferenceConfig(const GgufFile& file);
 ReferenceWeights LoadGgufWeights(const GgufFile& file,
                                  const ReferenceConfig& config,
                                  const ReferenceFaults& faults = {});
+// The weights of one decoder layer, dequantized (about 2.3 GB of FP32 for the
+// real model): the layer-at-a-time exact run frees it after use.
+LayerWeights LoadGgufLayer(const GgufFile& file, const ReferenceConfig& config,
+                           std::size_t layer);
 std::unique_ptr<ReferenceEngine> LoadGgufReference(
     const std::filesystem::path& file, const ReferenceFaults& faults = {});
 

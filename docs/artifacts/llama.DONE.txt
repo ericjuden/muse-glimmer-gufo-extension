@@ -1,0 +1,6 @@
+DONE
+cases: system factual
+sha256: bba0ebd430eebf65357fbc998c28445905f542a3ad4e214d0770c5db021d53a6
+llama.cpp: b11719 5aeac37a35b44fde4bdffaec9159f2fcb253b622
+kv: f16 (and f32 in llama-kvf32.safetensors when present)
+gguf: Muse-Glimmer-30B-UD-Q4_K_XL.gguf 15878222368 bytes

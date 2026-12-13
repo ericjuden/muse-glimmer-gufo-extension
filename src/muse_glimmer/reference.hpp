@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -104,6 +105,26 @@ struct LoadedTensor {
 std::map<std::string, LoadedTensor> ReadSmallSafetensors(
     const std::filesystem::path& file);
 
+// Layer-at-a-time use of the GGUF graph (tools/reference/exact_layers.cpp): the
+// real model does not fit the engine below, so the caller dequantizes one
+// layer, runs every row of a prompt through it (fresh K/V, positions from 0)
+// and frees it. `x` is [rows][hidden], updated in place to the layer's output
+// (the residual stream after the layer). `weights` is only borrowed.
+void RunGgufLayer(const ReferenceConfig& config, std::size_t layer,
+                  LayerWeights& weights, std::size_t rows, float* x);
+// The input row of a token from its raw embedding row (the weightless RMS
+// norm that follows the lookup).
+std::vector<float> ReferenceEmbedRow(const ReferenceConfig& config,
+                                     const float* raw);
+// How the matrix products split their output rows over workers: called as
+// parallel_for(n, body) it must run body(begin, end) over disjoint ranges that
+// together cover [0, n), and return when all are done. Default (empty): the
+// caller's thread. The results do not depend on the partition. The thread pool
+// itself lives in the tool (src/ never creates threads).
+using ReferenceParallelFor = std::function<void(
+    std::size_t, const std::function<void(std::size_t, std::size_t)>&)>;
+void SetReferenceParallel(ReferenceParallelFor parallel_for);
+
 class ReferenceEngine final : public Engine, public DraftHost {
 public:
   // Builds the engine from dense weights (checked against `config`). Used by
@@ -146,6 +167,8 @@ public:
 
 private:
   struct Impl;
+  friend void RunGgufLayer(const ReferenceConfig&, std::size_t, LayerWeights&,
+                           std::size_t, float*);
   explicit ReferenceEngine(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };

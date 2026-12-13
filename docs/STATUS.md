@@ -48,6 +48,22 @@ All on the compute host, in-tree build under `build.lock` (`tools/dev/build.sh`,
 `gpu.q4_kernels`, `gpu.q4_parity`, `gpu.dflash` and `gpu.q4_vision` compile with the new variables and options and
 were not executed.
 
+## Package M6 (bisect of the distance to llama.cpp, branch `q2/bisect`, 2026-12-13)
+
+- **cpu-tested, measured on the CPU lane**: `tools/reference/exact_layers.cpp` (target `muse_glimmer_exact_layers`, test-only)
+  runs the llama.cpp graph on the real Q4 file one layer at a time on `reference_gguf` / `reference_dequant.hpp`
+  (`GgufFile::OpenMapped`, `DequantizeRows`, `LoadGgufLayer`, `RunGgufLayer`, `ReferenceEmbedRow`, `SetReferenceParallel`).
+  Ctest `muse_glimmer.exact_layers_tiny`: every layer's residual on the tiny model against the fixture capture at 1e-5, three
+  threads. Real run: 52 layers, prompts `system` and `factual` of q4v1, 216 s wall, 16 threads; output
+  `q4layers/exact.safetensors` (`exact.DONE`). `llama_capture --all-layers --kv f16|f32 --flash auto|off` gave
+  `q4layers/llama.safetensors` and `llama-kvf32.safetensors` (`llama.DONE`). `tools/bisect_layers.py` (self-test:
+  `--selftest`) prints the curve and the verdict by the fixed rule. Result and curve: `QUALITY.md`, "Bisect".
+- **compiled, not run**: probe `--replay-in` / `--replay-layers` and `GgufEngine::ReplayLayer` (one layer alone on given rows;
+  additive, nothing else in the engine changed); payload `muse-q2-bisect.sh` (the device half, kit step `muse-q2-bisect`,
+  max_s 900, need_GiB 22). `--taps all` of the probe already dumped all 52 layers at every position; it is now documented.
+- Not run: the device half (device-to-exact, first layer over 1e-3, the replays); more than two prompts; any toolcall-shaped
+  prompt (q4v1 holds none; see the plan's Deviations); Q5 and Q6.
+
 ## Device round (unit muse-q4, release 0.3.0, 2026-12-13): measured
 
 gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0. Every device step ran as a job of the
