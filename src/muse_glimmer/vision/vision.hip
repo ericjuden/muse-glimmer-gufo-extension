@@ -63,7 +63,7 @@ struct DeviceVisionEncoder::Impl {
       merged;
   Buffer adapter1, adapter2, projected, features, tower_f32;
 
-  Impl(const TensorRecords& records, VisionGeometry geometry,
+  Impl(const VisionWeightSource& records, VisionGeometry geometry,
        std::function<bool()> cancel)
       : g(std::move(geometry)), cancelled(std::move(cancel)) {
     ValidateGeometry(g);
@@ -116,18 +116,27 @@ struct DeviceVisionEncoder::Impl {
     }
   }
 
-  void Upload(Buffer& buffer, const TensorRecords& records, VisionTensor tensor,
-              std::size_t layer = 0) {
-    const auto record = RequireVisionTensor(records, g, tensor, layer);
-    buffer.Reserve(static_cast<std::size_t>(record.bytes));
+  void Upload(Buffer& buffer, const VisionWeightSource& source,
+              VisionTensor tensor, std::size_t layer = 0) {
+    const auto total = source.Bytes(tensor, layer);
+    buffer.Reserve(static_cast<std::size_t>(total));
     auto* base = static_cast<char*>(buffer.data());
-    ReadRecordChunks(
-        record, [&](std::uint64_t offset, std::span<const std::byte> bytes) {
-          Check(hipMemcpy(base + offset, bytes.data(), bytes.size(),
-                          hipMemcpyHostToDevice),
-                "weight upload");
-        });
-    resident += static_cast<std::size_t>(record.bytes);
+    std::uint64_t delivered = 0;
+    source.Stream(tensor, layer,
+                  [&](std::uint64_t offset, std::span<const std::byte> bytes) {
+                    if (offset != delivered || offset + bytes.size() > total)
+                      throw std::runtime_error(
+                          "Muse-Glimmer vision: weight source delivered "
+                          "chunks out of order");
+                    Check(hipMemcpy(base + offset, bytes.data(), bytes.size(),
+                                    hipMemcpyHostToDevice),
+                          "weight upload");
+                    delivered += bytes.size();
+                  });
+    if (delivered != total)
+      throw std::runtime_error(
+          "Muse-Glimmer vision: weight source delivered a short tensor");
+    resident += static_cast<std::size_t>(total);
   }
 
   std::size_t ScratchBytes(std::size_t n) const {
@@ -307,7 +316,14 @@ struct DeviceVisionEncoder::Impl {
 DeviceVisionEncoder::DeviceVisionEncoder(const TensorRecords& records,
                                          VisionGeometry geometry,
                                          std::function<bool()> cancelled)
-    : impl_(std::make_unique<Impl>(records, std::move(geometry),
+    // The temporary source lives to the end of the delegated constructor.
+    : DeviceVisionEncoder(*MakeSafetensorsSource(records, geometry), geometry,
+                          std::move(cancelled)) {}
+
+DeviceVisionEncoder::DeviceVisionEncoder(const VisionWeightSource& source,
+                                         VisionGeometry geometry,
+                                         std::function<bool()> cancelled)
+    : impl_(std::make_unique<Impl>(source, std::move(geometry),
                                    std::move(cancelled))) {}
 
 DeviceVisionEncoder::~DeviceVisionEncoder() = default;

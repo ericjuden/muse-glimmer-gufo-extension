@@ -1,0 +1,72 @@
+UpdateCTestConfiguration  from :<work>/muse-q4-engine.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q4-engine.build/DartConfiguration.tcl
+Test project <work>/muse-q4-engine.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 239
+    Start 239: muse_glimmer.gguf_files_real
+
+239: Test command: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_files_test "--real"
+239: Working Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+239: Test timeout computed to be: 1500
+239: Muse-Glimmer-30B-UD-Q5_K_XL.gguf: 731 tensors (F32 313, Q8_0 164, Q5_K 104, Q6_K 150), 21776505088 weight bytes, file type 17
+239: Muse-Glimmer GGUF engine: device memory claim 22.252 GB (22252284480 bytes): weights 21.777 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+239: gguf_files: ok
+1/2 Test #239: muse_glimmer.gguf_files_real ........   Passed    0.06 sec
+test 241
+    Start 241: muse_glimmer.gguf_kquant_cpu_real
+
+241: Test command: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_kquant_cpu_test "--real"
+241: Working Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+241: Test timeout computed to be: 1500
+241: blk.0.ffn_gate.weight rows 0         16 rows x   6656: decode bit-exact yes, mirror error batch 1.05e-08 gemv 1.05e-08 (of sum |w x|)
+241: blk.0.ffn_gate.weight rows 9984      16 rows x   6656: decode bit-exact yes, mirror error batch 8.65e-09 gemv 8.65e-09 (of sum |w x|)
+241: blk.0.ffn_gate.weight rows 19952     16 rows x   6656: decode bit-exact yes, mirror error batch 6.19e-09 gemv 6.19e-09 (of sum |w x|)
+241: blk.0.ffn_down.weight rows 0         16 rows x  19968: decode bit-exact yes, mirror error batch 3.23e-09 gemv 3.23e-09 (of sum |w x|)
+241: blk.0.ffn_down.weight rows 3328      16 rows x  19968: decode bit-exact yes, mirror error batch 2.80e-09 gemv 2.80e-09 (of sum |w x|)
+241: blk.0.ffn_down.weight rows 6640      16 rows x  19968: decode bit-exact yes, mirror error batch 3.90e-09 gemv 3.90e-09 (of sum |w x|)
+241: blk.0.attn_output.weight rows 0      16 rows x   4096: decode bit-exact yes, mirror error batch 4.82e-09 gemv 4.82e-09 (of sum |w x|)
+241: blk.0.attn_output.weight rows 3328   16 rows x   4096: decode bit-exact yes, mirror error batch 3.66e-09 gemv 3.66e-09 (of sum |w x|)
+241: blk.0.attn_output.weight rows 6640   16 rows x   4096: decode bit-exact yes, mirror error batch 5.16e-09 gemv 5.16e-09 (of sum |w x|)
+241: token_embd.weight rows 0             16 rows x   6656: decode bit-exact yes, mirror error batch 8.67e-09 gemv 8.67e-09 (of sum |w x|)
+241: token_embd.weight rows 101024        16 rows x   6656: decode bit-exact yes, mirror error batch 3.36e-09 gemv 3.36e-09 (of sum |w x|)
+241: token_embd.weight rows 202032        16 rows x   6656: decode bit-exact yes, mirror error batch 5.10e-09 gemv 5.10e-09 (of sum |w x|)
+241: blk.0.attn_q.weight rows 0           16 rows x   6656: decode bit-exact yes, mirror error batch 4.19e-09 gemv 4.19e-09 (of sum |w x|)
+241: blk.0.attn_q.weight rows 2048        16 rows x   6656: decode bit-exact yes, mirror error batch 4.62e-09 gemv 4.62e-09 (of sum |w x|)
+241: blk.0.attn_q.weight rows 4080        16 rows x   6656: decode bit-exact yes, mirror error batch 3.84e-09 gemv 3.84e-09 (of sum |w x|)
+241: blk.45.attn_output.weight rows 0     16 rows x   4096: decode bit-exact yes, mirror error batch 4.40e-09 gemv 1.34e-08 (of sum |w x|)
+241: blk.45.attn_output.weight rows 3328   16 rows x   4096: decode bit-exact yes, mirror error batch 6.93e-09 gemv 7.28e-09 (of sum |w x|)
+241: blk.45.attn_output.weight rows 6640   16 rows x   4096: decode bit-exact yes, mirror error batch 8.60e-09 gemv 1.40e-08 (of sum |w x|)
+241: output.weight rows 0                 16 rows x   6656: decode bit-exact yes, mirror error batch 3.62e-09 gemv 2.12e-08 (of sum |w x|)
+241: output.weight rows 101024            16 rows x   6656: decode bit-exact yes, mirror error batch 6.46e-09 gemv 1.62e-08 (of sum |w x|)
+241: output.weight rows 202032            16 rows x   6656: decode bit-exact yes, mirror error batch 4.66e-09 gemv 7.11e-09 (of sum |w x|)
+241: blk.0.attn_k.weight rows 0           16 rows x   6656: decode bit-exact yes, mirror error batch 3.22e-09 gemv 1.05e-08 (of sum |w x|)
+241: blk.0.attn_k.weight rows 128         16 rows x   6656: decode bit-exact yes, mirror error batch 3.09e-09 gemv 1.29e-08 (of sum |w x|)
+241: blk.0.attn_k.weight rows 240         16 rows x   6656: decode bit-exact yes, mirror error batch 3.23e-09 gemv 2.15e-08 (of sum |w x|)
+241: blk.0.attn_gate.weight rows 0        16 rows x   6656: decode bit-exact yes, mirror error batch 4.61e-09 gemv 9.62e-09 (of sum |w x|)
+241: blk.0.attn_gate.weight rows 2048     16 rows x   6656: decode bit-exact yes, mirror error batch 4.03e-09 gemv 1.54e-08 (of sum |w x|)
+241: blk.0.attn_gate.weight rows 4080     16 rows x   6656: decode bit-exact yes, mirror error batch 5.07e-09 gemv 1.31e-08 (of sum |w x|)
+241: token_embd.weight 64 rows            64 rows x   6656: decode bit-exact yes, mirror error batch 5.71e-09 gemv 5.71e-09 (of sum |w x|)
+241: output.weight 64 rows                64 rows x   6656: decode bit-exact yes, mirror error batch 6.65e-09 gemv 1.68e-08 (of sum |w x|)
+241: 9 (type, shape) classes checked
+241: gguf_kquant_cpu: ok
+2/2 Test #241: muse_glimmer.gguf_kquant_cpu_real ...   Passed    0.12 sec
+
+The following tests passed:
+	muse_glimmer.gguf_files_real
+	muse_glimmer.gguf_kquant_cpu_real
+
+100% tests passed out of 2
+
+Label Time Summary:
+cpu             =   0.19 sec*proc (2 tests)
+gguf            =   0.19 sec*proc (2 tests)
+kernels         =   0.12 sec*proc (1 test)
+muse_glimmer    =   0.19 sec*proc (2 tests)
+real            =   0.19 sec*proc (2 tests)
+
+Total Test time (real) =   0.19 sec

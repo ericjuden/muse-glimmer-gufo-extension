@@ -6,7 +6,11 @@
 // tools/reference/capture_tokenizer.py (transformers); request-to-template
 // mapping checks for text, system, multi-turn, image and refusal cases.
 //
-// usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json [DIR]
+// usage: muse_glimmer_tokenizer_test tokenizer|chat|chat-gguf GOLDEN.json [DIR]
+//        [TEMPLATE]
+// chat-gguf renders with the chat template string of the quantized model's GGUF
+// (TEMPLATE, tests/fixtures/gguf_chat_template.jinja) instead of the model
+// directory's chat_template.jinja, against the same goldens.
 // DIR defaults to $GUFO_MUSE_GLIMMER_TOKENIZER, else $GUFO_MUSE_GLIMMER_MODEL
 // (a directory holding tokenizer.json, tokenizer_config.json, config.json,
 // generation_config.json and chat_template.jinja). Neither set: exit 77.
@@ -18,6 +22,7 @@
 #include <gufo/ext/text.hpp>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -91,12 +96,24 @@ gufo::ext::ChatRequest TextRequest(
   return gufo::ext::ChatRequest(std::move(messages));
 }
 
-int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
+// `differs` names goldens that the template under test is known to render
+// differently from the official template (the GGUF string is an older
+// revision, docs/MODEL-CONTRACTS.md): they must still differ, so a template
+// that starts to match is noticed, and every other golden must match.
+int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
+            const std::set<std::string>& differs = {}) {
   std::size_t cases = 0;
+  std::size_t differing = 0;
   for (const auto& test : Get(root, "chat").items()) {
     const auto name = Get(test, "name").str();
     const auto rendered = tokenizer.RenderChatJson(
         Get(test, "context").dump(Json::Numbers::kAsParsed));
+    if (differs.count(name)) {
+      Require(rendered != Get(test, "rendered").str(),
+              "known difference no longer differs: " + name);
+      ++differing;
+      continue;
+    }
     Require(rendered == Get(test, "rendered").str(),
             "template mismatch: " + name);
     Require(tokenizer.Encode(rendered, false) == Ids(Get(test, "ids")),
@@ -148,6 +165,17 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
     request.reasoning.effort = gufo::ReasoningEffort::kXHigh;
     request.reasoning.enabled = true;
     same("req-high", request);
+    // The mapping of every effort level: minimal and low -> low, medium ->
+    // medium, high, xhigh and max -> high; thinking switched off -> low.
+    request.reasoning.effort = gufo::ReasoningEffort::kMinimal;
+    same("req-low", request);
+    request.reasoning.effort = gufo::ReasoningEffort::kHigh;
+    same("req-high", request);
+    request.reasoning.effort = gufo::ReasoningEffort::kMax;
+    same("req-high", request);
+    request.reasoning.effort.reset();
+    request.reasoning.enabled = false;
+    same("req-low", request);
   }
   // Unsupported requests are refused, never silently reshaped.
   auto rejects = [&](const gufo::ext::ChatRequest& invalid, const char* what) {
@@ -175,7 +203,11 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
       {0, {}, ChatMessage::ImageDetail::kAuto});
   rejects(invalid, "image in an assistant turn");
   rejects(gufo::ext::ChatRequest{}, "empty chat");
-  std::cout << cases << " chat template cases passed\n";
+  Require(differing == differs.size(), "a known difference has no golden");
+  std::cout << cases << " chat template cases passed";
+  if (differing)
+    std::cout << ", " << differing << " known differences";
+  std::cout << "\n";
   return 0;
 }
 }  // namespace
@@ -187,8 +219,9 @@ int main(int argc, char** argv) {
           "usage: muse_glimmer_tokenizer_test tokenizer|chat GOLDEN.json "
           "[DIR]");
     const std::string mode = argv[1];
-    const char* dir =
-        argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
+    const char* dir = argc > 3 && *argv[3]
+                          ? argv[3]
+                          : std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
     if (!dir || !*dir)
       dir = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
     if (!dir || !*dir) {
@@ -197,8 +230,28 @@ int main(int argc, char** argv) {
              "to a directory with the model's tokenizer files\n";
       return 77;
     }
-    const muse_glimmer::Tokenizer tokenizer(dir);
     const auto root = Load(argv[2]);
+    if (mode == "chat-gguf") {
+      if (argc < 5)
+        throw std::runtime_error("chat-gguf needs the template file");
+      std::ifstream in(argv[4], std::ios::binary);
+      if (!in)
+        throw std::runtime_error(std::string("cannot read ") + argv[4]);
+      muse_glimmer::GgufTokenizerSource source;
+      source.chat_template.assign(std::istreambuf_iterator<char>(in), {});
+      source.bos_id = 200000;
+      source.stop_ids = {200001, 200008};
+      const muse_glimmer::Tokenizer gguf_tokenizer(dir, source);
+      Require(gguf_tokenizer.IsStop(200001) && gguf_tokenizer.IsStop(200008) &&
+                  !gguf_tokenizer.IsStop(200000),
+              "stop ids come from the GGUF");
+      // The GGUF template lacks two features of the official one: the
+      // "Reasoning effort" -> "Reasoning strength" normalisation of a system
+      // prompt, and the response_format statement.
+      return RunChat(gguf_tokenizer, root,
+                     {"system-effort-normalised", "response-format"});
+    }
+    const muse_glimmer::Tokenizer tokenizer(dir);
     if (mode == "tokenizer")
       return RunTokenizer(tokenizer, root);
     if (mode == "chat")

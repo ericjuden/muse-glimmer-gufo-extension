@@ -1,0 +1,135 @@
+// The Muse-Glimmer text engine for a K-quant GGUF on a HIP device (gfx1151).
+// Own work (MIT). HIP-free header: the probe and the tests include it from
+// plain C++; the implementation is gguf_engine_hip.hip.
+//
+// The graph is llama.cpp b11719's muse-glimmer graph (docs/MODEL-CONTRACTS.md,
+// "GGUF graph"). Numerics: weights stay in their stored blocks and every
+// projection runs through the vendored Gufo sixteen-row K-quant kernel on the
+// packed blocks (FP32 activations and accumulation); the residual stream,
+// norms, attention and elementwise steps are FP32; keys and values are
+// stored as binary16 (llama.cpp's default cache type) or, as an option for
+// the tiny-model gate, FP32.
+//
+// One arithmetic at every row count (requirement G-inv, docs/HARDWARE.md):
+// each projection is launched on whole groups of sixteen rows, whatever the
+// append size, and the kernel computes each row on its own; attention and
+// norms are one work-group per row with a fixed reduction order that depends
+// only on the row's position. Appending 1, 5 or 16 rows therefore gives the
+// bits of single-token appends, and Truncate then re-Append gives the bits of
+// a fresh run.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "muse_glimmer/engine.hpp"
+#include "muse_glimmer/gguf/draft_host.hpp"
+#include "muse_glimmer/gguf/gguf_config.hpp"
+#include "muse_glimmer/gguf/gguf_files.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+
+namespace muse_glimmer {
+
+struct GgufEngineOptions {
+  // Positions the K/V cache holds: 1..32768, default 8192.
+  std::size_t context = gguf_plan::kDefaultContext;
+  // FP32 keys and values instead of binary16 (the tiny-model gate K1 runs
+  // both; production uses binary16 as llama.cpp does).
+  bool kv_fp32 = false;
+  // Keep every row of the last Append for AllLogits (tests and the probe);
+  // otherwise the last 64 rows are kept.
+  bool keep_all_rows = false;
+  // Full 64-row spans of a prefill chunk as one four-group launch instead of
+  // four single-group launches (one pass over the weights instead of four).
+  // On since muse_glimmer.gpu.q4_kernels showed on the device that both give
+  // the same bits for every class of the UD-Q4_K_XL file ("grouped bits
+  // same"); the parity rerun's dump is compared bit for bit with a run
+  // without it (docs/HARDWARE.md, "Q4: decode route").
+  bool grouped = true;
+  // Single-row work (a one-token append, the one-row head of LastLogits)
+  // through the vendored single-row GEMV instead of a padded sixteen-row
+  // launch. muse_glimmer.gpu.q4_kernels showed on the device that the GEMV
+  // gives the bits of the sixteen-row kernel for every (type, shape) class
+  // of the UD-Q4_K_XL file ("GEMV bits same"), and gpu.q4_tiny checks G-inv
+  // end to end with this route, so one-token appends keep the bits of
+  // multi-row appends (docs/HARDWARE.md, "Q4: decode route").
+  bool gemv_decode = true;
+  // Diagnostic only, never set by the provider: round every projection's
+  // FP32 input through llama.cpp's Q8_K activation format first
+  // (gguf_ops::Q8KRoundTrip), to measure how much of the distance to the
+  // llama.cpp CPU reference (gate Q-T5) comes from that rounding.
+  bool emulate_q8k_activations = false;
+  // Diagnostic only, never set by the provider: attention with the
+  // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
+  // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
+  bool emulate_llama_cpu_attention = false;
+  // Load messages (the memory claim, timings). May be empty.
+  std::function<void(std::string_view)> log;
+};
+
+struct GgufLoadReport {
+  gguf_plan::MemoryPlan claim;  // printed before any allocation
+  std::uint64_t resident_weight_bytes = 0;
+  double load_seconds = 0.0;           // weight upload
+  std::size_t device_free_before = 0;  // hipMemGetInfo before allocation
+  std::size_t device_free_after = 0;   // after weights, caches and scratch
+  std::size_t device_total = 0;
+};
+
+class GgufEngine final : public Engine, public DraftHost {
+public:
+  static std::unique_ptr<GgufEngine> Open(const GgufFiles& files,
+                                          const GgufEngineOptions& options);
+  ~GgufEngine() override;
+  GgufEngine(const GgufEngine&) = delete;
+  GgufEngine& operator=(const GgufEngine&) = delete;
+
+  void Reset() override;
+  void Append(std::span<const std::int32_t> ids, const AppendOptions& options,
+              TapOutput* taps) override;
+  // After Truncate(n) with n < Length(), LastLogits stays available when
+  // position n - 1 is among the kept rows of the last Append (a rejected
+  // draft suffix); otherwise it throws std::logic_error until the next
+  // Append. AllLogits throws until the next Append.
+  void Truncate(std::size_t n) override;
+  std::vector<float> LastLogits() override;
+  std::vector<float> AllLogits() override;
+  // Final norm, head, logit scale and soft-cap in FP32 (the same steps as the
+  // model's own logits), then an FP32 softmax; top k, lowest id on ties.
+  // FP32 throughout, so the lens read-out is the same (Engine's default).
+  std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float> rows,
+                                                 std::size_t count,
+                                                 std::size_t k) override;
+  std::size_t ContextLimit() const override;
+  std::size_t Length() const override;
+
+  // DraftHost (gguf/draft_host.hpp).
+  std::vector<float> EmbedRows(std::span<const TokenId> ids) override;
+  std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
+                                  std::size_t n_rows) override;
+  // The dequantized token_embd rows without the weightless norm: what
+  // llama.cpp's drafter reads (src/models/dflash.cpp:947, ggml_get_rows on
+  // the shared table, no embedding scale in the drafter file). EmbedRows
+  // above is the normed row (the DraftHost contract, the target's layer-0
+  // input). The drafter decides which one it wants (hardware check D2).
+  std::vector<float> RawEmbedRows(std::span<const TokenId> ids);
+
+  const GgufTextConfig& config() const;
+  const GgufEngineOptions& options() const;
+  const GgufLoadReport& load_report() const;
+  // Blocks until the device finished all queued work (timing).
+  void Synchronize();
+
+private:
+  struct Impl;
+  explicit GgufEngine(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace muse_glimmer

@@ -194,3 +194,69 @@ probabilities at positions 0, T/2 and T-1 for every source layer, and the anchor
 | `lens/neg_global.pt` | `da10f1d12963fef8ea5fda1af55a4871b2324fca3b48a402bf4ed5bca1e4c3c5` |
 | `lens/neg_proto4.pt` | `585e245a69046f377e09b50c9274f038166ed6ed915f37c768e878e291b55a85` |
 | `tools/reference/make_lens_fixtures.py` (generator) | `7be6c706e4ca93ac03f44018d12ab2b1a25a62f995d58c5395a4b47884ca297f` |
+
+## Tiny DFlash drafter fixtures (`tiny_dflash/`), added by package Q4 (branch `q4/draft-core`)
+
+Generated, not downloaded. Regeneration (CPU, reference environment: Python 3.13.16, torch 2.14.1, numpy 2.5.3, gguf-py from
+the llama.cpp b11719 tree):
+
+    python3 -I tools/reference/make_tiny_dflash.py --gguf-py <llama.cpp>/gguf-py --out tests/fixtures/tiny_dflash
+
+Seed 20261213. `tiny_dflash.gguf` is a drafter with the real file's layout at a small size (hidden 256, 2 blocks, 2 heads x 128,
+1 KV head, FFN 512, target layer inputs [2, 6], block size 4, window 8, mask id 7): the matrices are random valid packed
+Q4_K / Q6_K blocks (Q6_K for `attn_v` and `ffn_down`), the norms are random around 1. The target's embedding (512 x 256), its
+head and the context features are not stored: both the generator and the tests rebuild them from a splitmix64 stream. The
+capture holds the FP32 torch result of the graph in `docs/MODEL-CONTRACTS.md` for five scenarios (hidden rows, proposals; top-2
+margin of at least 0.05 enforced) and three bit-exact dequantization checks.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny_dflash/tiny_dflash.gguf` | `a139a93e4e6e27c2d06b4f3b8199d88e2c4688a9e45be6891467bf902e48fa9c` |
+| `tiny_dflash/dflash_capture_fp32.safetensors` | `a91f5e174b5761107999208304c9c606a4325a032d24055f33a6c18350ee6652` |
+
+## Tiny K-quant GGUF fixture (`tiny/tiny_q4*`), added by package q4/cpuref
+
+Generated, not downloaded. Regeneration (CPU, seconds; needs a clone of
+`https://github.com/ggml-org/llama.cpp` at tag `b11719`, commit
+`5aeac37a35b44fde4bdffaec9159f2fcb253b622`, of which only `gguf-py/` is used):
+
+    python3 -I tools/reference/make_tiny_gguf.py --llama-cpp LLAMA_CPP_B11719 \
+        --out tests/fixtures/tiny --fp32-out tiny_q4_fp32.safetensors
+
+Environment: Python 3.13.16, numpy 2.5.3, torch 2.14.1 (CPU), safetensors; seed
+20261213 (each tensor is seeded by seed XOR crc32(name)); the two prompts are the first
+seeded draws whose eight greedy steps all have a top-1 / top-2 logit gap of at least
+0.1 (draw 2 for `short`, draw 1 for `window`). Two runs gave identical bytes.
+
+| Fixture | Bytes | SHA-256 |
+| --- | --- | --- |
+| `tiny/tiny_q4.gguf` | 3,187,296 | `0a2ef6b36acef436884230b50fb6007b3e9fdeb05f25b61ad899290d8fec36c3` |
+| `tiny/tiny_q4_capture.safetensors` | 393,208 | `763a4b7eff9308fc2a60fb89cc6863b077d790ceecfc401a7c1df5b61e370ab0` |
+| `tiny_q4_fp32.safetensors` (not committed, 22 MB, `--fp32-out`) | 22,072,600 | `a12afb95eec7f7279de8efe745ad11a1c4ce4e5ac16008ba18957ee3aa5a098f` |
+| `tools/reference/make_tiny_gguf.py` (generator) | | `482a9d5f147fdac6ec9096f24be871aea70513117dadbaf6ee8d1be29545ce97` |
+
+The committed part is 3.58 MB, not under the 1.5 MB the plan asked for: the
+dimensions the plan fixes (hidden 256, MLP 512, 8 layers, vocab 512) hold 5.5 million
+weights, which is 3.1 MB at 4.5 bits per weight, and random packed blocks do not
+compress. The FP32 dequantization is not committed; its per-tensor SHA-256 (of the
+row-major float32 bytes gguf-py's `gguf.quants.dequantize` returns) is in the capture
+(`sha256.<tensor>`), which is what the test compares the C++ dequantization with.
+
+Contents of `tiny_q4.gguf`: the real header's keys (`muse-glimmer.*`, same values for
+eps 9.99999747e-06, logit scale 0.1961161345243454, softcap 20, rope base 500000,
+pattern UINT32 4) and its 14 tensors per block (including the F32 `attn_q_norm` and
+`attn_k_norm`), `token_embd`, `output_norm`, `output`; 63 Q4_K, 3 Q5_K (`output.weight`,
+`blk.2.attn_output.weight`, `blk.5.attn_output.weight`), 49 F32; a minimal gpt2 vocabulary
+of 512 tokens so that llama.cpp can open it.
+
+Capture tensors (`tiny_q4_capture.safetensors`): `ids.<case>`, `taps.<case>` [8][T][256],
+`logits.<case>` [T][512], `greedy.<case>` [8] for cases `short` (T=12) and `window`
+(T=24); `mask.window` [24][24] uint8 (llama.cpp's `is_masked_swa`); `sha256.<tensor>` (115
+entries, 32 bytes); `probe.q6_k.{blocks,fp32}` and `probe.q8_0.{blocks,fp32}` (6 random
+blocks each, for the two types the real files hold but the fixture does not).
+
+`docs/artifacts/tiny-q4-llama-crosscheck.json` is an informational run of the real
+llama.cpp b11719 CPU build on `tiny_q4.gguf` (`tools/reference/check_tiny_llama.py`):
+greedy ids equal on both cases (8 of 8 each), top-1 equal at every position, last-position
+relative L2 0.010 to 0.029 on the layer residuals and 0.016 / 0.036 on the logits
+(llama.cpp quantizes activations to Q8_K and keeps K/V in f16; the FP32 oracle does neither).

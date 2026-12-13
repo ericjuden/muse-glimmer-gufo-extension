@@ -36,6 +36,8 @@ void Session::Reset() {
   engine_.Reset();
   history_.clear();
   frontier_ = false;
+  if (observer_)
+    observer_->OnTruncate(0);
 }
 
 PrefillStats Session::Prefill(const Prompt& prompt,
@@ -73,6 +75,8 @@ PrefillStats Session::Prefill(const Prompt& prompt,
     // on what remains.
     engine_.Truncate(common);
     history_.resize(common);
+    if (observer_)
+      observer_->OnTruncate(common);
   }
   frontier_ = false;
 
@@ -94,10 +98,15 @@ PrefillStats Session::Prefill(const Prompt& prompt,
     }
     AppendOptions options;
     options.overrides = overrides;
+    TapOutput taps;
+    if (observer_)
+      options.taps = {observer_->WantedLayers(), TapRows::kAll};
     try {
       engine_.Append(
           std::span<const std::int32_t>(prompt.ids).subspan(at, end - at),
-          options, nullptr);
+          options, observer_ ? &taps : nullptr);
+      if (observer_)
+        observer_->OnRows(at, taps);
     } catch (...) {
       Reset();  // the engine's state after a failed append is unknown
       throw;
@@ -123,13 +132,64 @@ void Session::Advance(std::int32_t token, const CancelCheck& cancelled) {
   const std::int32_t ids[1] = {token};
   frontier_ = false;
   try {
-    engine_.Append(ids, AppendOptions{}, nullptr);
+    AppendOptions options;
+    TapOutput taps;
+    if (observer_)
+      options.taps = {observer_->WantedLayers(), TapRows::kAll};
+    engine_.Append(ids, options, observer_ ? &taps : nullptr);
+    if (observer_)
+      observer_->OnRows(history_.size(), taps);
   } catch (...) {
     Reset();
     throw;
   }
   history_.push_back({token, 0});
   frontier_ = true;
+}
+
+std::vector<float> Session::AppendBlock(std::span<const std::int32_t> ids,
+                                        const CancelCheck& cancelled) {
+  if (history_.empty())
+    throw std::logic_error("Muse-Glimmer block append without a prompt");
+  if (ids.empty())
+    throw std::invalid_argument("Muse-Glimmer block append of no tokens");
+  if (history_.size() + ids.size() > engine_.ContextLimit())
+    throw ContextLimitError(
+        "Muse-Glimmer context of " + std::to_string(engine_.ContextLimit()) +
+        " tokens is full (raise --muse-ctx, at most 32768)");
+  if (cancelled && cancelled())
+    throw CancelledError();
+  frontier_ = false;
+  std::vector<float> logits;
+  try {
+    AppendOptions options;
+    TapOutput taps;
+    if (observer_)
+      options.taps = {observer_->WantedLayers(), TapRows::kAll};
+    engine_.Append(ids, options, observer_ ? &taps : nullptr);
+    logits = engine_.AllLogits();
+    if (observer_)
+      observer_->OnRows(history_.size(), taps);
+  } catch (...) {
+    Reset();
+    throw;
+  }
+  for (const auto id : ids)
+    history_.push_back({id, 0});
+  frontier_ = true;
+  return logits;
+}
+
+void Session::TruncateTo(std::size_t n) {
+  if (n > history_.size())
+    throw std::invalid_argument("Muse-Glimmer truncation beyond the history");
+  if (n == history_.size())
+    return;
+  engine_.Truncate(n);
+  history_.resize(n);
+  frontier_ = false;
+  if (observer_)
+    observer_->OnTruncate(n);
 }
 
 std::vector<float> Session::Logits() {

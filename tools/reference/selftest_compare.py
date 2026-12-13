@@ -57,6 +57,7 @@ def main() -> None:
         perturb("lens ids changed", "L1", lambda d: [d.__setitem__(k, d[k] + 1) for k in lens])
     print("negative controls failed as required:", controls)
     synthetic_t2()
+    synthetic_q4()
 
 
 def synthetic_t2() -> None:
@@ -82,3 +83,27 @@ def synthetic_t2() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def synthetic_q4() -> None:
+    """Q-T aliases and the drift report on a hand-made q4v1-like reference and v1-like capture."""
+    g = torch.Generator().manual_seed(21)
+    T, H, V = 40, 16, 1000
+
+    def make(top1, greedy):
+        return {"ids.a": torch.arange(T), "top1.a": top1, "margin.a": torch.full((T,), 2.0),
+                "logits_last.a": torch.randn(V, generator=g), "greedy.a": greedy, "greedy_margin.a": torch.full((8,), 3.0),
+                "taps.a": torch.randn(6, H, generator=g)}
+
+    ref = make(torch.arange(T), torch.arange(8))
+    assert compare.normalize_gates("Q-T2,Q-T3,Q-T5") == ["T2", "T3", "T5"]
+    rep = compare.score(ref, ref, compare.normalize_gates("Q-T2,Q-T3,Q-T5"))
+    assert rep["T5"]["status"] == "pass", rep["T5"]
+    shorter = {k: v for k, v in ref.items() if k != "taps.a"}
+    assert compare.score(shorter, ref, ["T5"])["T5"]["status"] == "not run"
+    v1 = make(ref["top1.a"].clone(), ref["greedy.a"].clone())
+    v1["top1.a"][:4] += 1
+    v1["greedy.a"][5] += 1
+    d = compare.drift(ref, v1, "x")
+    assert abs(d["top1_agreement_all"] - 36 / 40) < 1e-9 and d["cases"]["a"]["greedy_first_difference"] == 5, d
+    print("synthetic Q-T aliases and drift ok")

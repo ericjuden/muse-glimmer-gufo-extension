@@ -1,0 +1,10 @@
+clang-format version 21.1.8
+clean src/muse_glimmer/draft/hip/drafter_plan.cpp
+clean src/muse_glimmer/draft/hip/drafter_plan.hpp
+clean src/muse_glimmer/draft/hip/draft_ops.hip
+clean src/muse_glimmer/draft/hip/draft_ops.hpp
+clean src/muse_glimmer/draft/hip/hip_drafter.hip
+clean src/muse_glimmer/draft/hip/hip_drafter.hpp
+clean tests/gpu_dflash_test.cpp
+clean tests/gpu_dflash_tiny_test.cpp
+clean tests/dflash_plan_test.cpp

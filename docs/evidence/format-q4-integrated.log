@@ -1,0 +1,1 @@
+clang-format 21.1.8 --dry-run --Werror over 155 C++ files outside third_party/ (src, tests, tools): clean

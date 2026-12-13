@@ -8,13 +8,48 @@ the README, QUALITY and the registry pull request traces to a file under
 `docs/artifacts/` (JSON with a schema id, host paths scrubbed) or to a kit
 output directory recorded in `docs/STATUS.md`.
 
-Two releases, one extension, one registry pull request: **0.1.0** (text, and
-image input only if V1 to V3 pass on the device) and **0.2.0** (adds the
+Three releases, one extension, one registry pull request: **0.1.0** (text, and
+image input only if V1 to V3 pass on the device), **0.2.0** (adds the
 Jacobian lens; developed on a `lens` branch and merged with the 0.1.0 tree
-after 0.1.0 was filed). The public history is one commit per release: 0.1.0 is
-a single commit, and 0.2.0 is one commit whose parent is the 0.1.0 commit. The
-0.2.0 release is added to the branch of the 0.1.0 pull request, not filed as a
-second pull request.
+after 0.1.0 was filed) and **0.3.0** (adds the quantized model with the DFlash
+drafter and the K-quant projector; developed on the branch `q4-int`). The
+public history is one commit per release: 0.1.0 is a single commit, 0.2.0 one
+commit whose parent is the 0.1.0 commit, 0.3.0 one commit whose parent is the
+public `v0.2.0` commit. Later releases are added to the branch of the 0.1.0
+pull request, not filed as a new pull request.
+
+### Release 0.3.0 as one commit on public v0.2.0
+
+The tree of `q4-int` was built on the development commit whose tree equals the
+public `v0.2.0` tree (`git rev-parse v0.2.0^{tree}` equals that commit's
+tree), so the 0.3.0 tree is that tree plus the quantized model. After the
+hardware unit has filled README, QUALITY and STATUS and the device gates are
+read:
+
+1. Rebase `q4-int` on the dev `main` if main moved; fast-forward dev `main`
+   (never the public repository first).
+2. `git fetch public --tags`; check `git rev-parse public/v0.2.0^{commit}` is
+   the parent you expect.
+3. Publish one commit: `git commit-tree <q4-int tree> -p <v0.2.0 commit> -F
+   <message>`, author and committer the owner's noreply identity, the message
+   plain and ending with the attribution trailer; push it to the public `main`
+   (a fast-forward from `v0.2.0`), tag `v0.3.0` (annotated, with the notes), and
+   verify with an unauthenticated `git ls-remote`.
+4. `muse-q4-url-smoke` (kit, `max_s` 900): install by URL from the tagged
+   commit into an empty store and HOME, then one drafted request.
+5. Digest from a clean clone (`tools/registry.py digest`), add the 0.3.0
+   release to `extensions/muse_glimmer.json` on the registry pull request's
+   branch (update `description`, `quantization` to `["BF16", "UD-Q4_K_XL"]`,
+   `drafting` to `["dflash2"]` only if D1 and D2 passed, `image_input` as
+   measured), then `index`, `check`, `verify muse_glimmer`, push, and edit the
+   pull request's title and body: the quantized model first, the measured
+   undrafted and drafted tokens/s with acceptance, memory, the gates with
+   numbers, and what was not run.
+
+If the drafter fails D1 after one fix round, release without it (`drafting`
+stays empty and the manifest's `speculative` entry and `--muse-dflash` stay as
+a documented option that is off by default). If the lens filing is not yet
+public when this is read, 0.3.0 carries the lens too (it is in the tree).
 
 ## Checks before tagging
 
@@ -43,11 +78,16 @@ second pull request.
    discovery (`gufo diagnose --section extensions`) and that the licences are in
    the installed tree. An in-tree build is not this check.
 6. Catalogue fields: `base_model` `Muse-Glimmer 30B` (a model name, as the
-   registry's other entries use), `quantization` `["BF16"]` (the schema needs
-   at least one entry; BF16 as published), `drafting` `[]`, `image_input` true
+   registry's other entries use), `quantization` `["BF16"]` for 0.1.0 and 0.2.0
+   and `["BF16", "UD-Q4_K_XL"]` for 0.3.0, `drafting` `[]` before 0.3.0 and
+   `["dflash2"]` for 0.3.0 only if D1 and D2 passed (`tools/registry.py
+   verify` requires every `speculative` id of the manifest in `drafting`, and
+   the provider declares the host's id `dflash2`, docs/RUNNER.md; the method
+   is DFlash), `image_input` true
    only if V1 to V3 passed on the device (as written, or restated with the
    numbers disclosed), otherwise false with the build text-only
-   ([RECIPES.md](RECIPES.md), "Text-only build").
+   ([RECIPES.md](RECIPES.md), "Text-only build"); for the quantized model only
+   if V-Q passed, else the notes say it is text-only.
 
 ## Filing
 

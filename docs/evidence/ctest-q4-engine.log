@@ -1,0 +1,494 @@
+Start testing: Dec 13 08:05 CET
+----------------------------------------------------------
+216/409 Testing: muse_glimmer.config
+216/409 Test: muse_glimmer.config
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_config_test" "<work>/muse-q4-engine/tests/fixtures/config.json" "<work>/muse-q4-engine/tests/fixtures/generation_config.json"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.config" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+muse_glimmer.config ok: 40 config and 5 generation mutations refused
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.config" end time: Dec 13 08:05 CET
+"muse_glimmer.config" time elapsed: 00:00:00
+----------------------------------------------------------
+
+217/409 Testing: muse_glimmer.weight_map
+217/409 Test: muse_glimmer.weight_map
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_weight_map_test" "<work>/muse-q4-engine/tests/fixtures"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.weight_map" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+muse_glimmer.weight_map ok: 1,436 tensors map completely
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.weight_map" end time: Dec 13 08:05 CET
+"muse_glimmer.weight_map" time elapsed: 00:00:00
+----------------------------------------------------------
+
+218/409 Testing: muse_glimmer.weight_map_real
+218/409 Test: muse_glimmer.weight_map_real
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_weight_map_test" "--real"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.weight_map_real" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+GUFO_MUSE_GLIMMER_MODEL not set; skipping the real-shard check
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.weight_map_real" end time: Dec 13 08:05 CET
+"muse_glimmer.weight_map_real" time elapsed: 00:00:00
+----------------------------------------------------------
+
+219/409 Testing: muse_glimmer.tokenizer
+219/409 Test: muse_glimmer.tokenizer
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_tokenizer_test" "tokenizer" "<work>/muse-q4-engine/tests/fixtures/tokenizer_goldens.json"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.tokenizer" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Set GUFO_MUSE_GLIMMER_TOKENIZER (or GUFO_MUSE_GLIMMER_MODEL) to a directory with the model's tokenizer files
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.tokenizer" end time: Dec 13 08:05 CET
+"muse_glimmer.tokenizer" time elapsed: 00:00:00
+----------------------------------------------------------
+
+220/409 Testing: muse_glimmer.chat_template
+220/409 Test: muse_glimmer.chat_template
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_tokenizer_test" "chat" "<work>/muse-q4-engine/tests/fixtures/chat_goldens.json"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.chat_template" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Set GUFO_MUSE_GLIMMER_TOKENIZER (or GUFO_MUSE_GLIMMER_MODEL) to a directory with the model's tokenizer files
+<end of output>
+Test time =   0.05 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.chat_template" end time: Dec 13 08:05 CET
+"muse_glimmer.chat_template" time elapsed: 00:00:00
+----------------------------------------------------------
+
+221/409 Testing: muse_glimmer.reference_tiny
+221/409 Test: muse_glimmer.reference_tiny
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_reference_tiny_test" "<work>/muse-q4-engine/tests/fixtures/tiny"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.reference_tiny" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+short: worst tap rel L2 1.59171e-06 (short tap 7), logits rel L2 1.62641e-06, greedy 8/8
+window: worst tap rel L2 2.08683e-06 (window tap 7), logits rel L2 2.06418e-06, greedy 8/8
+vs bf16 capture: worst tap rel L2 0.067672, logits 0.0683404
+short: chunk 1 vs full: 0
+short: chunk 5 vs full: 0
+window: chunk 1 vs full: 0
+window: chunk 5 vs full: 0
+negative control 'post-norm eps 1e-5': worst tap 0.121087 logits 0.126932 greedy 13/16
+negative control 'QK scale dropped': worst tap 0.88103 logits 0.83591 greedy 0/16
+negative control 'attention gate dropped': worst tap 0.967849 logits 0.990133 greedy 1/16
+negative control 'RoPE on a no-position layer': worst tap 0.372792 logits 0.371756 greedy 2/16
+negative control 'window off by one (+1)': worst tap 0.589831 logits 0.572932 greedy 3/16
+negative control 'softcap dropped': worst tap 2.08683e-06 logits 0.344897 greedy 16/16
+negative control 'embedding norm dropped': worst tap 1.23377 logits 1.04068 greedy 0/16
+negative control 'window off by one (-1), extra': worst tap 0.686457 logits 0.64408 greedy 1/16
+reference_tiny: ok
+<end of output>
+Test time =   0.10 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.reference_tiny" end time: Dec 13 08:05 CET
+"muse_glimmer.reference_tiny" time elapsed: 00:00:00
+----------------------------------------------------------
+
+222/409 Testing: muse_glimmer.engine_plan
+222/409 Test: muse_glimmer.engine_plan
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_engine_cpu_test" "plan" "<work>/muse-q4-engine/tests/fixtures"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.engine_plan" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Muse-Glimmer device memory claim (context 8192, prefill chunk 512 rows):
+  weights              55709561856 bytes   55.710 GB
+  kv cache               436207616 bytes    0.436 GB
+  rope tables              2097152 bytes    0.002 GB
+  activations             88082432 bytes    0.088 GB
+  scores                 268435456 bytes    0.268 GB
+  repeated values         67108864 bytes    0.067 GB
+  blas workspace          83886080 bytes    0.084 GB
+  logits                  39645184 bytes    0.040 GB
+  kept rows                  13312 bytes    0.000 GB
+  total                56695037952 bytes   56.695 GB
+Muse-Glimmer device memory claim (context 32768, prefill chunk 128 rows):
+  weights              55709561856 bytes   55.710 GB
+  kv cache              1744830464 bytes    1.745 GB
+  rope tables              8388608 bytes    0.008 GB
+  activations             22020608 bytes    0.022 GB
+  scores                 268435456 bytes    0.268 GB
+  repeated values        268435456 bytes    0.268 GB
+  blas workspace          83886080 bytes    0.084 GB
+  logits                  39645184 bytes    0.040 GB
+  kept rows              436207616 bytes    0.436 GB
+  total                58581411328 bytes   58.581 GB
+muse_glimmer.engine_plan ok
+<end of output>
+Test time =   0.11 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.engine_plan" end time: Dec 13 08:05 CET
+"muse_glimmer.engine_plan" time elapsed: 00:00:00
+----------------------------------------------------------
+
+223/409 Testing: muse_glimmer.engine_numerics
+223/409 Test: muse_glimmer.engine_numerics
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_engine_cpu_test" "numerics" "<work>/muse-q4-engine/tests/fixtures"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.engine_numerics" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+softcap: 65282 exact, 0 explained by a one-ulp libm difference, 0 unexplained
+silu: 65282 exact, 0 explained by a one-ulp libm difference, 0 unexplained
+sigmoid: 65282 exact, 0 explained by a one-ulp libm difference, 0 unexplained
+rope.inv_freq.128: 0 of 64 differ
+rope.cos/sin.128: 2304 exact, 0 explained, 0 unexplained; table rows differing 0
+rope.inv_freq.8: 0 of 4 differ
+rope.cos/sin.8: 144 exact, 0 explained, 0 unexplained; table rows differing 0
+round: 0 of 9225 differ
+rsqrt: 0, pow(-0.5): 0 of 4096 differ from 1/sqrt
+tiny bf16 capture: 9216 logits, 0 outside the softcap's BF16 image
+muse_glimmer.engine_numerics ok
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.engine_numerics" end time: Dec 13 08:05 CET
+"muse_glimmer.engine_numerics" time elapsed: 00:00:00
+----------------------------------------------------------
+
+226/409 Testing: muse_glimmer.session
+226/409 Test: muse_glimmer.session
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_session_test"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.session" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+muse_glimmer.session passed
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.session" end time: Dec 13 08:05 CET
+"muse_glimmer.session" time elapsed: 00:00:00
+----------------------------------------------------------
+
+227/409 Testing: muse_glimmer.image
+227/409 Test: muse_glimmer.image
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_image_test" "<work>/muse-q4-engine/tests/fixtures"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.image" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+smart_resize: 6603/6603 rows equal
+resize sweep: 60/60 bit-identical
+case odd_211x333 211x333 -> 196x308 grid 14x22 tokens 77: resized exact, pixel_values exact, max abs 0, mean abs 0
+case noise_37x50 37x50 -> 28x56 grid 2x4 tokens 2: resized exact, pixel_values exact, max abs 0, mean abs 0
+case gray_45x45 45x45 -> 28x28 grid 2x2 tokens 1: resized exact, pixel_values exact, max abs 0, mean abs 0
+case rgba_64x96 64x96 -> 56x84 grid 4x6 tokens 6: resized exact, pixel_values exact, max abs 0, mean abs 0
+case square_448 448x448 -> 448x448 grid 32x32 tokens 256: resized exact, pixel_values exact, max abs 0, mean abs 0
+case tall_1000x300 1000x300 -> 1008x308 grid 72x22 tokens 396: resized exact, pixel_values exact, max abs 0, mean abs 0
+case wide_90x700 90x700 -> 84x700 grid 6x50 tokens 75: resized exact, pixel_values exact, max abs 0, mean abs 0
+case cap_2048x2304 2048x2304 -> 1680x1904 grid 120x136 tokens 4080: resized exact, pixel_values exact, max abs 0, mean abs 0
+pixel_values: 8/8 cases bit-identical; V1 measured max abs 0
+full pixel_values gray_45x45: max abs 0
+muse_glimmer.image: 94/94 checks passed
+<end of output>
+Test time =   0.39 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.image" end time: Dec 13 08:05 CET
+"muse_glimmer.image" time elapsed: 00:00:00
+----------------------------------------------------------
+
+228/409 Testing: muse_glimmer.vision_reference_tiny
+228/409 Test: muse_glimmer.vision_reference_tiny
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_vision_reference_tiny_test" "<work>/muse-q4-engine/tests/fixtures/tiny"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.vision_reference_tiny" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+window embeddings: rel L2 8.84026e-08, max abs 2.38419e-07
+window ln_pre: rel L2 1.09874e-07, max abs 5.96046e-07
+window layers: rel L2 2.53485e-07, max abs 2.38419e-06
+window tower: rel L2 2.89235e-07, max abs 1.43051e-06
+window adapter: rel L2 4.53831e-07, max abs 1.07288e-06
+window projection: rel L2 4.64656e-07, max abs 7.45058e-07
+window features: rel L2 4.56037e-07, max abs 1.72853e-06
+window torch bf16 vs fp32 features: rel L2 0.00969912
+small embeddings: rel L2 6.69139e-08, max abs 2.38419e-07
+small ln_pre: rel L2 8.27085e-08, max abs 4.76837e-07
+small layers: rel L2 1.81282e-07, max abs 1.90735e-06
+small tower: rel L2 2.02377e-07, max abs 7.15256e-07
+small adapter: rel L2 3.26745e-07, max abs 8.34465e-07
+small projection: rel L2 4.16476e-07, max abs 4.76837e-07
+small features: rel L2 3.86664e-07, max abs 9.53674e-07
+small torch bf16 vs fp32 features: rel L2 0.00755143
+square embeddings: rel L2 8.64068e-08, max abs 4.76837e-07
+square ln_pre: rel L2 1.14095e-07, max abs 5.96046e-07
+square layers: rel L2 2.34176e-07, max abs 2.5034e-06
+square tower: rel L2 2.6454e-07, max abs 1.41561e-06
+square adapter: rel L2 4.35638e-07, max abs 9.53674e-07
+square projection: rel L2 4.29716e-07, max abs 5.96046e-07
+square features: rel L2 4.28743e-07, max abs 1.96695e-06
+square torch bf16 vs fp32 features: rel L2 0.0116865
+worst stage rel L2 4.64656e-07 (gate 1e-5)
+negative control (window attention off): rel L2 0.518615
+negative control (RoPE axes not flipped): rel L2 0.318907
+RoPE position offset 0 instead of 1: rel L2 4.46852e-07 (relative positions only)
+muse_glimmer.vision_reference_tiny: 32/32 checks passed
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.vision_reference_tiny" end time: Dec 13 08:05 CET
+"muse_glimmer.vision_reference_tiny" time elapsed: 00:00:00
+----------------------------------------------------------
+
+232/409 Testing: muse_glimmer.lens_file
+232/409 Test: muse_glimmer.lens_file
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_lens_file_test" "<work>/muse-q4-engine/tests/fixtures/lens"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.lens_file" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+OK (0 failures)
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.lens_file" end time: Dec 13 08:05 CET
+"muse_glimmer.lens_file" time elapsed: 00:00:00
+----------------------------------------------------------
+
+233/409 Testing: muse_glimmer.lens_file_real
+233/409 Test: muse_glimmer.lens_file_real
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_lens_file_test" "--real"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.lens_file_real" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+SKIP  set GUFO_MUSE_GLIMMER_LENS to the lens directory to run this test
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.lens_file_real" end time: Dec 13 08:05 CET
+"muse_glimmer.lens_file_real" time elapsed: 00:00:00
+----------------------------------------------------------
+
+234/409 Testing: muse_glimmer.lens_contract
+234/409 Test: muse_glimmer.lens_contract
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_lens_contract_test" "<work>/muse-q4-engine/schemas"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.lens_contract" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+OK (0 failures)
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.lens_contract" end time: Dec 13 08:05 CET
+"muse_glimmer.lens_contract" time elapsed: 00:00:00
+----------------------------------------------------------
+
+235/409 Testing: muse_glimmer.lens_reference_tiny
+235/409 Test: muse_glimmer.lens_reference_tiny
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_lens_reference_tiny_test" "<work>/muse-q4-engine/tests/fixtures/tiny" "<work>/muse-q4-engine/tests/fixtures/lens"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.lens_reference_tiny" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+compared 48 top-10 rows against the python readout, worst probability difference 1.33574e-06 (gate 1e-05)
+OK (0 failures)
+<end of output>
+Test time =   0.10 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.lens_reference_tiny" end time: Dec 13 08:05 CET
+"muse_glimmer.lens_reference_tiny" time elapsed: 00:00:00
+----------------------------------------------------------
+
+238/409 Testing: muse_glimmer.gguf_files
+238/409 Test: muse_glimmer.gguf_files
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_files_test"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.gguf_files" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340779392 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+context 4096: K/V 0.218 GB, total 16.121 GB
+context 8192: K/V 0.436 GB, total 16.341 GB
+context 16384: K/V 0.872 GB, total 16.781 GB
+context 32768: K/V 1.745 GB, total 17.662 GB
+Muse-Glimmer-30B-UD-Q4_K_XL.gguf: 731 tensors (F32 313, Q4_K 410, Q5_K 8), 15865108480 weight bytes, file type 15
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340887872 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+gguf_files: ok
+<end of output>
+Test time =   0.09 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.gguf_files" end time: Dec 13 08:05 CET
+"muse_glimmer.gguf_files" time elapsed: 00:00:00
+----------------------------------------------------------
+
+239/409 Testing: muse_glimmer.gguf_files_real
+239/409 Test: muse_glimmer.gguf_files_real
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_files_test" "--real"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.gguf_files_real" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Muse-Glimmer-30B-UD-Q4_K_XL.gguf: 731 tensors (F32 313, Q4_K 410, Q5_K 8), 15865108480 weight bytes, file type 15
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340887872 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+gguf_files: ok
+<end of output>
+Test time =   0.08 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.gguf_files_real" end time: Dec 13 08:05 CET
+"muse_glimmer.gguf_files_real" time elapsed: 00:00:00
+----------------------------------------------------------
+
+240/409 Testing: muse_glimmer.gguf_kquant_cpu
+240/409 Test: muse_glimmer.gguf_kquant_cpu
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_kquant_cpu_test"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.gguf_kquant_cpu" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+Q8_0 random k=256                     8 rows x    256: decode bit-exact yes, mirror error batch 1.66e-08 gemv 1.94e-08 (of sum |w x|)
+Q8_0 random k=768                     8 rows x    768: decode bit-exact yes, mirror error batch 1.34e-08 gemv 2.85e-08 (of sum |w x|)
+Q8_0 random k=6656                    8 rows x   6656: decode bit-exact yes, mirror error batch 5.62e-09 gemv 1.63e-08 (of sum |w x|)
+Q8_0 all-ones k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 1.55e-08 gemv 2.37e-08 (of sum |w x|)
+Q8_0 all-ones k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 1.24e-08 gemv 8.62e-09 (of sum |w x|)
+Q8_0 all-ones k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 9.26e-09 gemv 1.43e-08 (of sum |w x|)
+Q8_0 all-zero k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q8_0 all-zero k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q8_0 all-zero k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q4_K random k=256                     8 rows x    256: decode bit-exact yes, mirror error batch 3.57e-08 gemv 3.57e-08 (of sum |w x|)
+Q4_K random k=768                     8 rows x    768: decode bit-exact yes, mirror error batch 1.20e-08 gemv 1.20e-08 (of sum |w x|)
+Q4_K random k=6656                    8 rows x   6656: decode bit-exact yes, mirror error batch 4.23e-09 gemv 4.23e-09 (of sum |w x|)
+Q4_K all-ones k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 1.02e-08 gemv 1.02e-08 (of sum |w x|)
+Q4_K all-ones k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 8.29e-09 gemv 8.29e-09 (of sum |w x|)
+Q4_K all-ones k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 5.66e-09 gemv 5.66e-09 (of sum |w x|)
+Q4_K all-zero k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q4_K all-zero k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q4_K all-zero k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q5_K random k=256                     8 rows x    256: decode bit-exact yes, mirror error batch 1.79e-08 gemv 1.79e-08 (of sum |w x|)
+Q5_K random k=768                     8 rows x    768: decode bit-exact yes, mirror error batch 1.56e-08 gemv 1.56e-08 (of sum |w x|)
+Q5_K random k=6656                    8 rows x   6656: decode bit-exact yes, mirror error batch 5.44e-09 gemv 5.44e-09 (of sum |w x|)
+Q5_K all-ones k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 7.69e-09 gemv 7.69e-09 (of sum |w x|)
+Q5_K all-ones k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 2.08e-08 gemv 2.08e-08 (of sum |w x|)
+Q5_K all-ones k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 7.12e-09 gemv 7.12e-09 (of sum |w x|)
+Q5_K all-zero k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q5_K all-zero k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q5_K all-zero k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q6_K random k=256                     8 rows x    256: decode bit-exact yes, mirror error batch 1.65e-08 gemv 1.65e-08 (of sum |w x|)
+Q6_K random k=768                     8 rows x    768: decode bit-exact yes, mirror error batch 8.54e-09 gemv 8.54e-09 (of sum |w x|)
+Q6_K random k=6656                    8 rows x   6656: decode bit-exact yes, mirror error batch 4.23e-09 gemv 4.23e-09 (of sum |w x|)
+Q6_K all-ones k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 7.66e-09 gemv 7.66e-09 (of sum |w x|)
+Q6_K all-ones k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 9.99e-09 gemv 9.99e-09 (of sum |w x|)
+Q6_K all-ones k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 6.26e-09 gemv 6.26e-09 (of sum |w x|)
+Q6_K all-zero k=256                   8 rows x    256: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q6_K all-zero k=768                   8 rows x    768: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+Q6_K all-zero k=6656                  8 rows x   6656: decode bit-exact yes, mirror error batch 0.00e+00 gemv 0.00e+00 (of sum |w x|)
+gguf_kquant_cpu: ok
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.gguf_kquant_cpu" end time: Dec 13 08:05 CET
+"muse_glimmer.gguf_kquant_cpu" time elapsed: 00:00:00
+----------------------------------------------------------
+
+241/409 Testing: muse_glimmer.gguf_kquant_cpu_real
+241/409 Test: muse_glimmer.gguf_kquant_cpu_real
+Command: "<work>/muse-q4-engine.build/extensions/build/muse_glimmer/build/muse_glimmer_gguf_kquant_cpu_test" "--real"
+Directory: <work>/muse-q4-engine.build/extensions/build/muse_glimmer/build
+"muse_glimmer.gguf_kquant_cpu_real" start time: Dec 13 08:05 CET
+Output:
+----------------------------------------------------------
+blk.0.ffn_down.weight rows 0         16 rows x  19968: decode bit-exact yes, mirror error batch 7.44e-09 gemv 7.44e-09 (of sum |w x|)
+blk.0.ffn_down.weight rows 3328      16 rows x  19968: decode bit-exact yes, mirror error batch 4.14e-09 gemv 4.14e-09 (of sum |w x|)
+blk.0.ffn_down.weight rows 6640      16 rows x  19968: decode bit-exact yes, mirror error batch 4.38e-09 gemv 4.38e-09 (of sum |w x|)
+blk.0.attn_output.weight rows 0      16 rows x   4096: decode bit-exact yes, mirror error batch 1.25e-08 gemv 1.25e-08 (of sum |w x|)
+blk.0.attn_output.weight rows 3328   16 rows x   4096: decode bit-exact yes, mirror error batch 1.31e-08 gemv 1.31e-08 (of sum |w x|)
+blk.0.attn_output.weight rows 6640   16 rows x   4096: decode bit-exact yes, mirror error batch 1.12e-08 gemv 1.12e-08 (of sum |w x|)
+blk.0.ffn_gate.weight rows 0         16 rows x   6656: decode bit-exact yes, mirror error batch 1.46e-08 gemv 1.46e-08 (of sum |w x|)
+blk.0.ffn_gate.weight rows 9984      16 rows x   6656: decode bit-exact yes, mirror error batch 9.96e-09 gemv 9.96e-09 (of sum |w x|)
+blk.0.ffn_gate.weight rows 19952     16 rows x   6656: decode bit-exact yes, mirror error batch 9.92e-09 gemv 9.92e-09 (of sum |w x|)
+token_embd.weight rows 0             16 rows x   6656: decode bit-exact yes, mirror error batch 2.08e-08 gemv 2.08e-08 (of sum |w x|)
+token_embd.weight rows 101024        16 rows x   6656: decode bit-exact yes, mirror error batch 1.15e-08 gemv 1.15e-08 (of sum |w x|)
+token_embd.weight rows 202032        16 rows x   6656: decode bit-exact yes, mirror error batch 8.63e-09 gemv 8.63e-09 (of sum |w x|)
+blk.0.attn_k.weight rows 0           16 rows x   6656: decode bit-exact yes, mirror error batch 8.21e-09 gemv 8.21e-09 (of sum |w x|)
+blk.0.attn_k.weight rows 128         16 rows x   6656: decode bit-exact yes, mirror error batch 1.15e-08 gemv 1.15e-08 (of sum |w x|)
+blk.0.attn_k.weight rows 240         16 rows x   6656: decode bit-exact yes, mirror error batch 9.61e-09 gemv 9.61e-09 (of sum |w x|)
+blk.0.attn_q.weight rows 0           16 rows x   6656: decode bit-exact yes, mirror error batch 7.92e-09 gemv 7.92e-09 (of sum |w x|)
+blk.0.attn_q.weight rows 2048        16 rows x   6656: decode bit-exact yes, mirror error batch 9.04e-09 gemv 9.04e-09 (of sum |w x|)
+blk.0.attn_q.weight rows 4080        16 rows x   6656: decode bit-exact yes, mirror error batch 1.29e-08 gemv 1.29e-08 (of sum |w x|)
+blk.45.attn_output.weight rows 0     16 rows x   4096: decode bit-exact yes, mirror error batch 1.22e-08 gemv 1.22e-08 (of sum |w x|)
+blk.45.attn_output.weight rows 3328   16 rows x   4096: decode bit-exact yes, mirror error batch 8.79e-09 gemv 8.79e-09 (of sum |w x|)
+blk.45.attn_output.weight rows 6640   16 rows x   4096: decode bit-exact yes, mirror error batch 1.34e-08 gemv 1.34e-08 (of sum |w x|)
+output.weight rows 0                 16 rows x   6656: decode bit-exact yes, mirror error batch 1.70e-08 gemv 1.70e-08 (of sum |w x|)
+output.weight rows 101024            16 rows x   6656: decode bit-exact yes, mirror error batch 1.28e-08 gemv 1.28e-08 (of sum |w x|)
+output.weight rows 202032            16 rows x   6656: decode bit-exact yes, mirror error batch 1.05e-08 gemv 1.05e-08 (of sum |w x|)
+token_embd.weight 64 rows            64 rows x   6656: decode bit-exact yes, mirror error batch 1.51e-08 gemv 1.51e-08 (of sum |w x|)
+output.weight 64 rows                64 rows x   6656: decode bit-exact yes, mirror error batch 1.44e-08 gemv 1.44e-08 (of sum |w x|)
+8 (type, shape) classes checked
+gguf_kquant_cpu: ok
+<end of output>
+Test time =   0.12 sec
+----------------------------------------------------------
+Test Passed.
+"muse_glimmer.gguf_kquant_cpu_real" end time: Dec 13 08:05 CET
+"muse_glimmer.gguf_kquant_cpu_real" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 13 08:05 CET
+
+cpu =   1.73 sec*proc
+
+engine-plan =   0.11 sec*proc
+
+gguf =   0.35 sec*proc
+
+kernels =   0.19 sec*proc
+
+lens =   0.27 sec*proc
+
+metadata =   0.19 sec*proc
+
+muse_glimmer =   1.73 sec*proc
+
+numerics =   0.07 sec*proc
+
+real =   0.32 sec*proc
+
+reference =   0.20 sec*proc
+
+session =   0.07 sec*proc
+
+tokenizer =   0.11 sec*proc
+
+vision =   0.46 sec*proc
+

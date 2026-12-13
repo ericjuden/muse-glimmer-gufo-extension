@@ -1,0 +1,46 @@
+UpdateCTestConfiguration  from :<work>/muse-q4.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q4.build/DartConfiguration.tcl
+Test project <work>/muse-q4.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 235
+    Start 235: muse_glimmer.gpu.q4_vision
+
+235: Test command: <work>/muse-q4.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_vision_test
+235: Working Directory: <work>/muse-q4.build/extensions/build/muse_glimmer/build
+235: Test timeout computed to be: 1500
+235: mmproj tower: 3843691520 bytes resident after 6.39227 s; host working set peak 33590272 bytes
+235: encode: 256 tokens in 0.354784 s
+235: V-Q features vs the official BF16 tower: rel L2 0.13823 (gate 0.1)
+235: FAIL: V-Q features close to the official tower
+235: llama.cpp's image features are not in the capture
+235: stage B not run: the capture holds no ids.image and greedy.image
+235: muse_glimmer.gpu.q4_vision (stage A): 1/2 checks passed
+1/1 Test #235: muse_glimmer.gpu.q4_vision .......***Failed   45.30 sec
+mmproj tower: 3843691520 bytes resident after 6.39227 s; host working set peak 33590272 bytes
+encode: 256 tokens in 0.354784 s
+V-Q features vs the official BF16 tower: rel L2 0.13823 (gate 0.1)
+FAIL: V-Q features close to the official tower
+llama.cpp's image features are not in the capture
+stage B not run: the capture holds no ids.image and greedy.image
+muse_glimmer.gpu.q4_vision (stage A): 1/2 checks passed
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+gfx1151         =  45.30 sec*proc (1 test)
+gpu             =  45.30 sec*proc (1 test)
+muse_glimmer    =  45.30 sec*proc (1 test)
+vision          =  45.30 sec*proc (1 test)
+
+Total Test time (real) =  45.31 sec
+
+The following tests FAILED:
+	235 - muse_glimmer.gpu.q4_vision (Failed)               gfx1151 gpu muse_glimmer vision
+Errors while running CTest
+ctest rc=8

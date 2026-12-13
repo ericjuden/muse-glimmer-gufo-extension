@@ -1,0 +1,84 @@
+// Own work (MIT); see gguf_plan.hpp.
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+namespace muse_glimmer::gguf_plan {
+
+std::vector<Chunk> SplitAppend(std::size_t length, std::size_t count,
+                               std::size_t context) {
+  if (length > context || count > context - length)
+    throw std::length_error(
+        "Muse-Glimmer GGUF engine: " + std::to_string(length) + " + " +
+        std::to_string(count) + " positions exceed the context of " +
+        std::to_string(context));
+  std::vector<Chunk> chunks;
+  for (std::size_t begin = 0; begin < count; begin += kChunkRows) {
+    const auto rows = std::min(kChunkRows, count - begin);
+    chunks.push_back({begin, rows, length + begin});
+  }
+  return chunks;
+}
+
+MemoryPlan PlanMemory(const GgufTextConfig& c, std::uint64_t weight_bytes,
+                      std::size_t context, bool kv_fp32, bool keep_all_rows) {
+  MemoryPlan plan;
+  const std::uint64_t f = 4;
+  const std::uint64_t kv_element = kv_fp32 ? 4 : 2;
+  plan.weights = weight_bytes;
+  plan.kv_cache = 2ULL * c.layers * context * c.kv_width() * kv_element;
+  plan.rope_tables = 2ULL * context * (c.head_dim / 2) * f;
+  const std::uint64_t r = kChunkRows;
+  // x, norm, branch (hidden); q, gate, attention (q width); k, v (kv
+  // width); mlp gate and up; ids and override rows.
+  plan.activations = r * f *
+                         (3ULL * c.hidden + 3ULL * c.q_width() +
+                          2ULL * c.kv_width() + 2ULL * c.mlp) +
+                     r * 4 + r * c.hidden * f;
+  plan.head = kHeadRows * f * (c.hidden + c.vocab) + kHeadRows * 4;
+  plan.kept_rows =
+      static_cast<std::uint64_t>(keep_all_rows ? std::max(context, kKeepRows)
+                                               : kKeepRows) *
+      c.hidden * f;
+  return plan;
+}
+
+std::string DescribeMemory(const MemoryPlan& p, std::size_t context,
+                           bool kv_fp32) {
+  const auto gb = [](std::uint64_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.3f GB",
+                  static_cast<double>(bytes) / 1e9);
+    return std::string(text);
+  };
+  return "Muse-Glimmer GGUF engine: device memory claim " + gb(p.Total()) +
+         " (" + std::to_string(p.Total()) + " bytes): weights " +
+         gb(p.weights) + ", K/V cache " + gb(p.kv_cache) + " (" +
+         std::to_string(context) + " positions, " +
+         (kv_fp32 ? "FP32" : "binary16") + "), RoPE tables " +
+         gb(p.rope_tables) + ", activations " + gb(p.activations) + ", head " +
+         gb(p.head) + ", kept rows " + gb(p.kept_rows);
+}
+
+void RopeTables(float base, std::size_t dim, std::size_t positions,
+                std::vector<float>& cosines, std::vector<float>& sines) {
+  if (dim % 2 || !dim)
+    throw std::invalid_argument("RoPE dimension must be even");
+  const auto half = dim / 2;
+  cosines.assign(positions * half, 0.0F);
+  sines.assign(positions * half, 0.0F);
+  const float theta_scale = std::pow(base, -2.0F / static_cast<float>(dim));
+  for (std::size_t p = 0; p < positions; ++p) {
+    float theta = static_cast<float>(p);
+    for (std::size_t i = 0; i < half; ++i) {
+      cosines[p * half + i] = std::cos(theta);
+      sines[p * half + i] = std::sin(theta);
+      theta *= theta_scale;
+    }
+  }
+}
+
+}  // namespace muse_glimmer::gguf_plan

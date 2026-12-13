@@ -42,6 +42,21 @@ struct Prompt {
 
 using CancelCheck = std::function<bool()>;
 
+// Watches the rows the session feeds the engine (release 0.3.0: the DFlash
+// drafter needs the target's tap rows of every position it will see). Unset
+// by default, so the released provider's calls are unchanged.
+class RowObserver {
+public:
+  virtual ~RowObserver() = default;
+  // The taps to request on every append; TapRows::kAll is forced.
+  virtual std::uint64_t WantedLayers() const = 0;
+  // `rows` were appended at positions first_position... with the taps asked
+  // for. Called only after the engine call succeeded.
+  virtual void OnRows(std::size_t first_position, const TapOutput& taps) = 0;
+  // Positions >= n are gone (truncation, reuse, reset).
+  virtual void OnTruncate(std::size_t n) = 0;
+};
+
 struct PrefillStats {
   std::size_t reused = 0;    // positions kept from the earlier history
   std::size_t appended = 0;  // positions the engine computed
@@ -73,6 +88,19 @@ public:
   // Logits of the last position (FP32, full engine vocabulary).
   std::vector<float> Logits();
 
+  // Speculative decoding (release 0.3.0). Appends `ids` after the history in
+  // one engine call and returns the logits of every appended row (rows x the
+  // engine's vocabulary, row-major). Needs a prefilled history; the frontier
+  // flag after the call belongs to the last row. Throws ContextLimitError when
+  // the block does not fit and CancelledError when cancelled; any other
+  // engine failure resets the session.
+  std::vector<float> AppendBlock(std::span<const std::int32_t> ids,
+                                 const CancelCheck& cancelled);
+  // Keeps the first n history positions (n <= Length()). The frontier is lost:
+  // the next AppendBlock or Prefill rebuilds it.
+  void TruncateTo(std::size_t n);
+  void SetObserver(RowObserver* observer) { observer_ = observer; }
+
   bool IsStop(std::int32_t id) const;
   bool HasFrontier() const { return frontier_; }
   std::size_t Length() const { return history_.size(); }
@@ -90,6 +118,7 @@ private:
   std::size_t chunk_;
   std::vector<Entry> history_;
   bool frontier_ = false;  // engine logits belong to history_.back()
+  RowObserver* observer_ = nullptr;
 };
 
 }  // namespace muse_glimmer

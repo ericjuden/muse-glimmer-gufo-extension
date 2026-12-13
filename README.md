@@ -1,34 +1,68 @@
 # muse_glimmer
 
-Gufo extension for Meta's Muse-Glimmer-30B: the original BF16 safetensors,
-text generation on the GPU (HIP, gfx1151), with image input behind a build
-switch. There is no CPU provider and no quantisation: the model is served as
-published.
+Gufo extension for Meta's Muse-Glimmer-30B on the GPU (HIP, gfx1151). Release
+0.3.0 leads with the **quantized model**: unsloth's UD-Q4_K_XL GGUF (15.9 GB)
+with the **DFlash drafter** (1.6 GB) for speculative decoding and the K-quant
+vision projector. The original BF16 safetensors model (0.1.0) and the Jacobian
+lens (0.2.0) are still in the extension, unchanged. There is no CPU provider:
+the CPU code in this repository is for tests and references only.
 
-**Status: measured on the device** (gfx1151, Gufo 0.41.0, 2026-12-13). Text
-generation passes its decision gates against transformers. Two closeness gates
-(T5 residuals, V2 image features) fail as written by BF16 drift with depth and
-pass when restated against an FP32 run ([docs/QUALITY.md](docs/QUALITY.md)).
-[docs/STATUS.md](docs/STATUS.md) names the kit run behind every claim.
-
-**Release 0.2.0** adds `muse_glimmer_jlens`, a decision provider that reads
-the Jacobian lens of `eyes-ml/Muse-Glimmer-30B_jacobian-lens` (Apache-2.0) on
-the same GPU engine (`gufo serve decision`, `POST /v1/systemone`); see
-[docs/LENS.md](docs/LENS.md). Measured on gfx1151: gate L1 passes (top-1
-agreement 0.973, mean top-1 probability difference 0.0012, after one fix
-round), and `gufo serve decision` answers a 51-layer request in 0.65 s with
-about 61.5 GB of device memory (docs/LENS.md section 9).
+**Status of 0.3.0: measured on the device (gfx1151, Gufo 0.41.0).** Decode
+12.3 tokens/s undrafted and up to 24.6 tokens/s served with the drafter on a
+tool-calling turn (20.9 on prose); 17.0 GB of device memory for the model, 1.9
+GB more for the drafter. Drafted and undrafted greedy ids are identical. Two
+parity gates against llama.cpp fail as written (Q-T3 5 of 8, Q-T5 from layer
+25) and are reported with their numbers; prefill is slow (about 108 tokens/s at
+512 tokens). Details: [docs/QUALITY.md](docs/QUALITY.md),
+[docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
+- **0.3.0** (this tree): provider `muse_glimmer_gguf` (capability
+  `text_generation`, model id `muse-glimmer-30b-ud-q4-k-xl`). Four components:
+  the main GGUF, the DFlash drafter (`--muse-dflash`), the vision projector
+  (`--muse-mmproj`) and the tokenizer (`--muse-tokenizer`). The engine runs the
+  packed K-quant blocks as stored (no dequantization at load), with FP32
+  activations and a binary16 K/V cache; one arithmetic at every row count, so
+  drafted and undrafted decoding give the same ids. The graph follows llama.cpp
+  b11719 as a specification.
 - **0.2.0**: the Jacobian lens as a second provider, `muse_glimmer_jlens`
   (capability `decision`, model id `muse-glimmer-30b-jlens`, option
-  `--muse-lens`). The text path is the same as in 0.1.0; the shared engine
-  gains an FP32 soft-cap read-out that only the lens uses.
-- **0.1.0**: Muse-Glimmer-30B text generation with image input on the GPU
+  `--muse-lens`).
+- **0.1.0**: Muse-Glimmer-30B BF16 text generation with image input on the GPU
   (`muse_glimmer`, model id `muse-glimmer-30b`).
 
 ## Results
+
+### Quantized model with the drafter (0.3.0), measured
+
+The gates were written before any result ([docs/QUALITY.md](docs/QUALITY.md),
+"Quantized model (release 0.3.0)"). The oracle is llama.cpp b11719 on the CPU
+with the same GGUF; the tight gates are against exact CPU dequantization.
+
+| Check | Gate | Result |
+| --- | --- | --- |
+| K1 tiny K-quant model against its FP32 reference | rel L2 <= 1e-4, greedy equal | pass with an FP32 cache (1.45e-6); **4.97e-4 with the shipped binary16 cache**, greedy equal |
+| G-inv appends of 1, 5, 16 rows equal single-token appends; truncate then re-append | bit-identical | pass |
+| K2 each (type, shape) class of the real file against exact dequantization | rel L2 <= 1e-5 | pass, worst 2.95e-7 |
+| Q-T1 token ids against llama.cpp | 8 of 8 | pass, 8 of 8 (reference side) |
+| Q-T2 top-1 on confident positions; last-position logits | >= 99%; rel L2 <= 5e-2 | pass: 415 of 415; worst 3.21e-2 |
+| Q-T3 32 greedy ids against llama.cpp | >= 6 of 8 identical | **fails as written: 5 of 8**; each difference at llama.cpp margin < 0.5 (0.18, 0.41, 0.19) |
+| Q-T4 two device runs | identical | pass, bit-identical |
+| Q-T5 residuals at layers 1, 13, 25, 37, 49, 51 | rel L2 <= 5e-2 | **fails as written** from layer 25: worst 0.247 (layer 51); layers 1 and 13 at most 2.3e-2 |
+| Q-T5 restated: distance to BF16 transformers, device against llama.cpp | device <= llama.cpp | pass: ratio 0.95 to 0.99 at layers 13, 25, 37, 51 |
+| D1 drafted greedy ids equal undrafted, maxima 4 and 15 | identical | pass, 8 of 8 at both |
+| D2 accepted draft tokens per round, tool-calling prompt, maximum 15 | >= 4 | pass, 6.97 |
+| V-Q 16 greedy ids on an image prompt (the quantized projector) | identical or first difference at margin < 0.5 | pass, compared as text (the capture holds no margins); projector features 0.138 from the official BF16 tower |
+
+| Measure | Value |
+| --- | --- |
+| Load time; device memory | 3.1 s from a warm page cache (15.9 GB uploaded in 2.8 s); claim 16.34 GB at context 8192, measured 16.96 GB; drafter 1.87 GB more; image tower 3.84 GB more on the first image; peak GTT 18.9 GB serving with the drafter, 23.5 GB with an image |
+| Decode tokens/s without the drafter (llama.cpp reports 11.4 to 13.8 for this file) | 12.28 (probe, 128 tokens); 11.07 served (256 tokens) |
+| Decode tokens/s served with the drafter, maxima 0, 3, 4, 8, 15 (256 tokens) | prose 11.07, 15.55, 16.79, 18.12, 20.88 (acceptance 0.63 to 0.23); tool-calling 10.12, 15.59, 16.08, 18.34, 24.60 (acceptance 0.77 to 0.40) |
+| Prefill tokens/s | 107.6 at 512 tokens (probe); a 1925-token prompt takes 32.2 s to its first token |
+
+### BF16 model (0.1.0), measured
 
 Gates were fixed before any result ([docs/QUALITY.md](docs/QUALITY.md)). The
 oracle is transformers 5.17.0 on the same BF16 weights on the CPU.
@@ -60,9 +94,10 @@ not idle-host figures.
 
 ## Install
 
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.2.0
-    gufo model install muse-glimmer-30b         # 59.6 GB, pinned revision 1297fd7d
-    gufo model install muse-glimmer-30b-jlens   # the same model files plus the 4.5 GB lens, revision 71d8434f
+    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.3.0
+    gufo model install muse-glimmer-30b-ud-q4-k-xl   # 18.9 GB: main GGUF, drafter, projector and tokenizer files
+    gufo model install muse-glimmer-30b              # BF16, 59.6 GB, pinned revision 1297fd7d
+    gufo model install muse-glimmer-30b-jlens        # the BF16 files plus the 4.5 GB lens, revision 71d8434f
 
 Install runs the explicit Cargo fetch first (see Build requirements); the
 build itself then needs no network.
@@ -78,10 +113,33 @@ build itself then needs no network.
   src/muse_glimmer/tokenizer-rs/Cargo.toml` (into `CARGO_HOME`); the build uses
   `cargo --frozen`, so it never touches the network. Configure prints the command
   when the crates are missing.
-- A GPU with about 57 GB free for text (61 GB with image input, computed) and
-  about 62 GB for the lens (61.5 GB measured).
+- A GPU with about 19 GB free for the quantized model with the drafter
+  (measured at context 8192: 17.0 GB for the model, 1.9 GB more for the
+  drafter, 3.8 GB more for the image tower on the first image; peak GTT 23.5
+  GB with all three);
+  about 57 GB for BF16 text (61 GB with image input, computed) and about 62 GB
+  for the lens (61.5 GB measured).
 
 ## Use
+
+The quantized model with the drafter (a directory holding the three GGUF files;
+the tokenizer files come from the model's own install or `--muse-tokenizer`):
+
+    gufo serve llm --model <gguf dir> --sessions 1 --muse-tokenizer <tokenizer dir> \
+        [--muse-ctx 8192] [--muse-draft-max 4] [--muse-dflash <file>] [--muse-mmproj <file>]
+    gufo prompt --model <gguf dir> --muse-tokenizer <tokenizer dir> -p "Hello"
+
+`--muse-draft-max N` (0 to 15) sets the draft length: **15 for tool-calling
+turns, 3 to 4 for prose**; 0 turns drafting off and the drafter is not loaded.
+Unset, it is 4 when the drafter is present. The drafter never changes the
+output: every published token is one draw of the host sampler on the same
+logits an undrafted run would use. The tokenizer component is
+`tokenizer.json` and `tokenizer_config.json` of the official model repository
+(`--muse-tokenizer`); the chat template is the one embedded in the GGUF (an
+older revision than the official one: [docs/RUNNER.md](docs/RUNNER.md)).
+Details, host contract and limits: [docs/RUNNER.md](docs/RUNNER.md).
+
+The BF16 model:
 
     gufo serve llm --model <model dir> --sessions 1 --cache-ram-bytes off [--muse-ctx 8192]
     gufo prompt --model <model dir> -p "Hello"
@@ -110,7 +168,17 @@ become, and the model's own top-k (`model_top`). Request and response:
 
 ## How it works
 
-A native HIP engine runs the BF16 weights unchanged: 52 decoder layers (three
+The quantized engine (`GgufEngine`, `src/muse_glimmer/gguf/`) uploads the GGUF's
+Q4_K, Q5_K, Q6_K and Q8_0 blocks as stored and multiplies them with Gufo's exact
+sixteen-row K-quant kernels (vendored, MIT: `third_party/gufo-qwen-kernels/`),
+so a row's result does not depend on how many rows share the launch; attention
+and norms are written per row in a fixed order. The drafter (`draft/hip/`) is
+plain DFlash: five blocks reading the target's layer outputs 1, 13, 25, 37 and
+49, one pass over the anchor and up to 15 mask rows, the target's own head for
+the argmax. The graph of both is written down, with llama.cpp b11719 file and
+line, in [docs/MODEL-CONTRACTS.md](docs/MODEL-CONTRACTS.md).
+
+The BF16 path: a native HIP engine runs the BF16 weights unchanged: 52 decoder layers (three
 sliding-window layers of 2048, then one full-attention layer without position
 embedding), gated attention (a sigmoid gate on the attention output before
 `o_proj`), centred RMS norms, SwiGLU MLP, a soft-capped head. Activations
@@ -128,16 +196,28 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Limits
 
-- **BF16 only.** 55.7 GB of weights; no quantised path.
-- **Slow dense decode.** All 30 billion parameters are read for every token:
-  3.4 to 3.5 tokens/s measured.
+- **Quantized model (0.3.0).** Measured on gfx1151 only. Q-T3 and Q-T5 fail
+  as written against llama.cpp (docs/QUALITY.md); prefill is slow (about 108
+  tokens/s at 512 tokens, 32 s for a 1925-token prompt). Context default 8192,
+  maximum 32768 (only 8192 measured); one session; greedy decoding is what was
+  measured; no native `tools` field (tool definitions go in the system text);
+  the reasoning channel is not split; the GGUF's embedded chat template lacks
+  two later changes of the official one (docs/RUNNER.md). Image input for the
+  quantized model is on by default (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`): its
+  answer on the test image matches llama.cpp's 16 tokens as text, and the
+  K-quant projector's features are 0.138 from the official BF16 tower.
+  UD-Q5_K_XL and UD-Q6_K_XL files open and decode correctly on the CPU, but this
+  release names no model id for them.
+- **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
+- **Slow dense decode (BF16).** All 30 billion parameters are read for every
+  token: 3.4 to 3.5 tokens/s measured.
 - **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`); 131072 is not
   offered. The cache costs 52 KiB per token.
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
 - **No tools.** Requests with tools, tool messages or tool calls are refused.
 - **Reasoning text is not split.** The model's channel markup is returned
   inside the reply.
-- **No speculative decoding.** The drafter is not part of this release.
+- **No speculative decoding for the BF16 model.** The drafter belongs to the quantized model.
 - **Image input.** On by default (`MUSE_GLIMMER_IMAGE_INPUT`). V1 and V3 pass;
   V2 fails as written (0.0557 against 5e-2) and passes restated against FP32
   (docs/QUALITY.md). The 3.84 GB tower is uploaded on the first image request.
@@ -161,7 +241,7 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
-| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
+| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
 
 ## Tests
 
