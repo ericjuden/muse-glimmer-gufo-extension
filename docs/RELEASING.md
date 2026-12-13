@@ -56,7 +56,7 @@ public when this is read, 0.3.0 carries the lens too (it is in the tree).
 Both go into the one registry pull request (PR 92, fork branch `add-muse_glimmer-0.1.0`), each as one public commit on
 the newest public tag. **0.3.1** is the Q5 and Q6 model ids alone (dev branch `q2/ladder`); it is filed only if the
 integrated branch is not ready when the ladder unit reaches its filing step. **0.4.0** is everything that passed
-(dev branch `q2-int`); if `/tmp`-side result `muse-quant-2-integrate.md` says done, only 0.4.0 is filed.
+(dev branch `q2-int`); if the integration result says done, only 0.4.0 is filed.
 
 Steps, for either:
 
@@ -78,8 +78,8 @@ Steps, for either:
    `["dflash2"]`, `image_input` true), `index`, `check`, `verify muse_glimmer`.
 6. **Registry worktree rule.** Make a fresh worktree from the fork head (`git fetch` the fork, then `git worktree add
    <dir> origin/add-muse_glimmer-0.1.0` under `${TMPDIR:-/tmp}`), never reuse an old one. Before pushing,
-   `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address. **Never push from
-   `/tmp/extension-work/wt/registry-muse`**: its local history still has the 0.2.0 commit with a personal-domain
+   `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address. **Never push from the
+   registry worktree of the earlier rounds** (the `registry-muse` one): its local history still has the 0.2.0 commit with a personal-domain
    author. Use `gh api user --jq .login` (must print the owner) before every write and verify the author after.
 7. Edit the pull request title and body: the ladder table (measured cells filled), the new speeds beside the 0.3.0
    ones, both prefill routes with their parity numbers, and what was not run.

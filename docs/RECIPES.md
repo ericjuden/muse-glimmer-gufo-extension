@@ -497,8 +497,7 @@ residual with the fixture capture at 1e-5.
 
 Everything the hardware unit needs, from a checkout of branch `q2-int`. Written and compiled; nothing has run on a
 device. Placeholders as above; `LIB` holds `gufoext-muse-glimmer-30b` (official files, tokenizer),
-`gufoext-muse-glimmer-30b-unsloth-q4`, `-q5`, `-q6` (on the compute host's local disk:
-`/var/tmp/extension-tests/weights-local`; the library on the storage host holds the same files). Captures:
+`gufoext-muse-glimmer-30b-unsloth-q4`, `-q5`, `-q6` (staged on the compute host's local disk; read in place, never copied into a weights directory). Captures:
 `$W/muse-q4.ref/{q4v1,q5v1,q6v1,q4layers,img}`.
 
 ### Staging paths
