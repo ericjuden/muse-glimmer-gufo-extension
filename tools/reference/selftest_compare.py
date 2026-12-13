@@ -56,6 +56,28 @@ def main() -> None:
     if lens:
         perturb("lens ids changed", "L1", lambda d: [d.__setitem__(k, d[k] + 1) for k in lens])
     print("negative controls failed as required:", controls)
+    synthetic_t2()
+
+
+def synthetic_t2() -> None:
+    """T2 on a hand-made reference (the random dry-run model has no confident positions)."""
+    g = torch.Generator().manual_seed(11)
+    ref = {"greedy.a": torch.arange(4), "margin.a": torch.full((100,), 2.0), "top1.a": torch.arange(100),
+           "logits_last.a": torch.randn(1000, generator=g)}
+    same = compare.score(ref, ref, ["T2"])["T2"]
+    assert same["status"] == "pass", same
+    flipped = dict(ref)
+    flipped["top1.a"] = ref["top1.a"].clone()
+    flipped["top1.a"][:5] += 1  # 95% agreement < 99%
+    assert compare.score(ref, flipped, ["T2"])["T2"]["status"] == "fail"
+    noisy = dict(ref)
+    noisy["logits_last.a"] = ref["logits_last.a"] + 0.5 * torch.randn(1000, generator=g)
+    assert compare.score(ref, noisy, ["T2"])["T2"]["status"] == "fail"
+    one_miss = dict(ref)
+    one_miss["top1.a"] = ref["top1.a"].clone()
+    one_miss["top1.a"][0] += 1  # 99% agreement passes
+    assert compare.score(ref, one_miss, ["T2"])["T2"]["status"] == "pass"
+    print("synthetic T2 controls ok")
 
 
 if __name__ == "__main__":
