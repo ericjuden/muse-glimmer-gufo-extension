@@ -1,0 +1,4 @@
+       0 prose                       11.278 tok/s  drafted     0 accepted     0  acceptance None
+       0 toolcall                    10.087 tok/s  drafted     0 accepted     0  acceptance None
+{"status": "failed", "receipt": "<work>/gpu-kit/out/muse-q4-serve-20261213T081959Z/bench/receipt.json"}
+bench_decode rc=1

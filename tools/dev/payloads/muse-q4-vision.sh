@@ -23,7 +23,7 @@ if [ -n "$M" ] && [ -d "$M/store" ]; then
   PORT=$("$PY" -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
   HOME=$M/home "$PY" -I "$EXT/tools/serving_check.py" --gufo-bin "$GUFO" --extensions-dir "$M/store" \
     --model-dir "$GGUF" --tokenizer-dir "$MODEL" --draft-model "$GGUF/dflash-kquant.gguf" --draft-max 4 --model muse-glimmer-30b-ud-q4-k-xl \
-    --context "${MUSE_CTX:-8192}" --max-tokens 32 --port "$PORT" --image "$EXT/tests/fixtures/reference/synthetic-448.png" \
+    --context "${MUSE_CTX:-8192}" --max-tokens 32 --port "$PORT" --image "$EXT/tests/fixtures/reference/synthetic-448.png" --image-text-first \
     --out "$OUT/serving-image" > "$OUT/serving-image.log" 2>&1
   r=$?; echo "serving_check image rc=$r" >> "$OUT/serving-image.log"; [ $r -eq 0 ] || rc=$r
   # V-Q by text: the served greedy answer against llama.cpp's 16 ids on the same image and question

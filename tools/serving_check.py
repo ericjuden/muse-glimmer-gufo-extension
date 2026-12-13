@@ -150,6 +150,8 @@ def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--image", type=Path,
                         help="PNG or JPEG file: adds one image chat request (needs an image-enabled build)")
+    parser.add_argument("--image-text-first", action="store_true",
+                        help="put the question before the image, as the llama.cpp image capture does")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--load-timeout", type=float, default=1800)
     parser.add_argument("--timeout", type=float, default=900)
@@ -322,17 +324,20 @@ def main() -> int:
             import base64
             mime = "image/jpeg" if args.image.suffix.lower() in (".jpg", ".jpeg") else "image/png"
             data_url = f"data:{mime};base64," + base64.b64encode(args.image.read_bytes()).decode()
+            parts = [{"type": "image_url", "image_url": {"url": data_url}},
+                     {"type": "text", "text": "Describe this image in one sentence."}]
+            if args.image_text_first:  # the order of tools/reference/llama_extras.py image
+                parts.reverse()
             status, text, took, _ = post(base, {"model": args.model, "stream": False,
                 "temperature": 0, "max_tokens": args.max_tokens,
-                "messages": [{"role": "user", "content": [
-                    {"type": "image_url", "image_url": {"url": data_url}},
-                    {"type": "text", "text": "Describe this image in one sentence."}]}]},
+                "messages": [{"role": "user", "content": parts}]},
                 args.timeout)
             require(status == 200, "image_status_200", text[:300] if status != 200 else None)
             body = json.loads(text)
             require(bool(body["choices"][0]["message"]["content"]), "image_has_text")
             receipt["timings_s"]["image_request"] = round(took, 3)
-            receipt["image"] = {"usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
+            receipt["image"] = {"text_first": args.image_text_first,
+                                "usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
                                 "text": body["choices"][0]["message"]["content"][:400]}
         receipt["status"] = "passed"
         return_code = 0
