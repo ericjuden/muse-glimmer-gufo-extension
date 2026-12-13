@@ -8,8 +8,14 @@
 //                                            (raster patch order, each row [temporal 2][channel 3][14][14],
 //                                            the temporal copies equal), the layout `--pixels` of
 //                                            gpu.q4_vision reads
-//   image_features.image F32 [rows, width]  mtmd_get_output_embd: the projector output rows (rows =
-//                                            P / merge^2, in raster order of the merged grid)
+//   image_features.image F32 [rows, width]  the rows as the text model sees them: mtmd_get_output_embd
+//                                            followed by the parameterless RMS norm that llama.cpp's
+//                                            muse-glimmer graph applies to every input embedding
+//                                            ("embd_norm"; eps = the file's rms epsilon). The official tower
+//                                            ends in the same norm (RmsNormToF32), so these are comparable
+//                                            with its features. rows = P / merge^2, raster order of the
+//                                            merged grid.
+//   image_features_raw.image F32 [rows, width]  mtmd_get_output_embd as returned (before that norm)
 //   grid.image          I64 [1, 3]           [1, grid_h, grid_w] in patches
 // Adapted from the medgemma extension's tools/llama_vision.cpp (own work, MIT): the same mtmd calls, the
 // Gemma-specific token budget and logits mode removed, the pixel tensor captured through the scheduler's
@@ -23,6 +29,7 @@
 #include <mtmd-helper.h>
 #include <mtmd.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -159,7 +166,26 @@ int main(int argc, char** argv) {
     Die("encode failed");
   const std::size_t width = llama_model_n_embd_inp(model);
   const float* out = mtmd_get_output_embd(mtmd);
-  const std::vector<float> features(out, out + rows * width);
+  const std::vector<float> raw(out, out + rows * width);
+  // llama.cpp's text graph: inpL = build_norm(inpL, nullptr, nullptr, LLM_NORM_RMS) on every input embedding.
+  double eps = 1e-5;
+  {
+    char buffer[64] = {0};
+    if (llama_model_meta_val_str(model, "muse-glimmer.attention.layer_norm_rms_epsilon", buffer, sizeof(buffer)) > 0)
+      eps = std::atof(buffer);
+    else
+      std::fprintf(stderr, "llama_vision: rms epsilon not in the metadata, using %g\n", eps);
+  }
+  std::vector<float> features(raw.size());
+  for (std::size_t r = 0; r < rows; ++r) {
+    double sum = 0;
+    for (std::size_t c = 0; c < width; ++c)
+      sum += static_cast<double>(raw[r * width + c]) * raw[r * width + c];
+    const double scale = 1.0 / std::sqrt(sum / static_cast<double>(width) + eps);
+    for (std::size_t c = 0; c < width; ++c)
+      features[r * width + c] = static_cast<float>(raw[r * width + c] * scale);
+  }
+  std::fprintf(stderr, "llama_vision: rms epsilon %g\n", eps);
   if (!capture.done)
     Die("the eval callback never saw inp_raw");
   if (capture.channels != 3 || capture.batch != 1)
@@ -190,6 +216,8 @@ int main(int argc, char** argv) {
                    {{"grid.image", "I64", {1, 3}, grid, sizeof(grid)},
                     {"image_features.image", "F32", {static_cast<std::int64_t>(rows), static_cast<std::int64_t>(width)},
                      features.data(), features.size() * 4},
+                    {"image_features_raw.image", "F32", {static_cast<std::int64_t>(rows), static_cast<std::int64_t>(width)},
+                     raw.data(), raw.size() * 4},
                     {"pixel_values.image", "F32", {gw * gh, dim}, patches.data(), patches.size() * 4},
                     {"pixels_chw.image", "F32", {3, H, W}, capture.pixels.data(), capture.pixels.size() * 4}});
   std::fprintf(stderr, "llama_vision: %lld x %lld pixels, %lld patches, %zu rows x %zu -> %s\n",

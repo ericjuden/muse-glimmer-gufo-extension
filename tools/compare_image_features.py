@@ -7,7 +7,12 @@ Reads safetensors files with numpy only and prints the relative L2 distances
 feature sets of one image:
 
     llama   llama.cpp b11719 CPU, the projector file mmproj-kquant.gguf
-            (tools/reference/llama_vision.cpp: image_features.image, pixel_values.image)
+            (tools/reference/llama_vision.cpp: image_features.image, pixel_values.image).
+            image_features.image is mtmd's output after the parameterless RMS norm
+            that llama.cpp's text graph applies to every input embedding; the
+            official tower ends in the same norm. image_features_raw.image is
+            the output before it (printed for information: its distance to BF16
+            is about 0.31 only because the row norms differ)
     bf16    the official BF16 tower of the transformers capture v1
             (image_features.image, pixel_values.image)
     device  the device tower fed from the same GGUF, run on llama.cpp's own
@@ -32,6 +37,7 @@ import sys
 import numpy as np
 
 KEY_FEATURES = "image_features.image"
+KEY_RAW = "image_features_raw.image"
 KEY_PIXELS = "pixel_values.image"
 V_L_GATE = 5e-2
 BASELINE = 0.138
@@ -111,6 +117,8 @@ def main(argv=None):
             result["pixels_llama_to_processor"] = rel_l2(llama[KEY_PIXELS], bf16[KEY_PIXELS])
             result["pixels_max_abs"] = float(np.abs(llama[KEY_PIXELS].astype(np.float64) - bf16[KEY_PIXELS]).max())
         result["llama_to_bf16"] = rel_l2(llama[KEY_FEATURES], bf16[KEY_FEATURES])
+        if KEY_RAW in llama:
+            result["llama_raw_to_bf16"] = rel_l2(llama[KEY_RAW], bf16[KEY_FEATURES])
         result["llama_to_bf16_cosine"] = cosine(llama[KEY_FEATURES], bf16[KEY_FEATURES])
         result["device_to_llama"] = result["device_to_bf16"] = None
         if device is not None:
@@ -125,6 +133,8 @@ def main(argv=None):
         print(f"pixels, llama.cpp against the processor: rel L2 {result['pixels_llama_to_processor']:.3e}, "
               f"max abs {result['pixels_max_abs']:.3e}")
     print(f"llama-to-BF16   : rel L2 {result['llama_to_bf16']:.4f} (cosine {result['llama_to_bf16_cosine']:.5f})")
+    if "llama_raw_to_bf16" in result:
+        print(f"llama-raw-to-BF16: rel L2 {result['llama_raw_to_bf16']:.4f} (mtmd output before the text graph's RMS norm; information)")
     if device is not None:
         print(f"device-to-llama : rel L2 {result['device_to_llama']:.4f} (gate V-L {V_L_GATE})")
         print(f"device-to-BF16  : rel L2 {result['device_to_bf16']:.4f} (reported, not gated)")
