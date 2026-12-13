@@ -943,6 +943,60 @@ if(TARGET muse_glimmer_gpu_dflash_test)
 endif()
 # ---- end Q7 (muse-q4-draft-hip) ---------------------------------------------
 
+# ---- M5 (muse-quant-2 reuse) ------------------------------------------------
+# Prefix reuse by content (Session::Prefill), its evidence. CPU: turn 2 after
+# turn 1 against a fresh session on the tiny K-quant GGUF with the FP32
+# reference engine and the reference drafter (TEST-ONLY sources: reference.cpp,
+# reference_gguf.cpp, dflash_reference.cpp are never provider sources). GPU
+# (gfx1151): the same comparison on the device engine; written and compiled,
+# run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_session_reuse_test
+  SOURCES
+    tests/session_reuse_test.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/reference_gguf.cpp
+    src/muse_glimmer/draft/dflash_reference.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft/dflash_files.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/spec_decoder.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_session_reuse_test)
+  target_include_directories(muse_glimmer_session_reuse_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties("${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/ggml_dequant.cpp"
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.session_reuse COMMAND muse_glimmer_session_reuse_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny_dflash")
+  set_tests_properties(muse_glimmer.session_reuse PROPERTIES
+    LABELS "muse_glimmer;cpu;session;reuse")
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_reuse_test
+  SOURCES tests/gpu_q4_reuse_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_reuse_test)
+  target_include_directories(muse_glimmer_gpu_q4_reuse_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Tiny file from the fixture; the real file from GUFO_MUSE_GLIMMER_GGUF_FILE
+  # (skipped, not failed, when it is unset). Exit 77 when nothing can run.
+  add_test(NAME muse_glimmer.gpu.q4_reuse COMMAND muse_glimmer_gpu_q4_reuse_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.gpu.q4_reuse PROPERTIES
+    LABELS "muse_glimmer;gpu;engine;reuse;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end M5 ------------------------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

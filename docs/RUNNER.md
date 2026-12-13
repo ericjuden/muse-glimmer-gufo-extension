@@ -40,6 +40,68 @@ last token. The host's checkpoint cache is not used (the runner declares no
 prefix reuse and no restorable state; the host's reconcile after a cold start,
 at position 0, is accepted, and any other position is refused).
 
+## Prefix reuse
+
+**What is reused.** `Session::Prefill` (src/muse_glimmer/session.cpp) keeps the
+longest prefix the new prompt shares with the session's history, compared by
+content: equal token ids and, for image rows, equal embedding rows (a hash of
+the row). The engine is truncated to that prefix (`Engine::Truncate`) and only
+the suffix is appended, in chunks of 1,024 rows. The last token is always
+recomputed, so the logits exist. The history holds the prompt and every token
+the engine computed for the answer, so the next turn of an agent (the same
+system text, tool schemas and earlier turns, then the model's own answer, a tool
+result and the next question) keeps all of it up to the first token that
+differs. A turn 2 that replaces the model's answer by other text keeps the
+prompt only. The key and value cache and, with the drafter, the drafter's
+context rows stay on the device; nothing is copied.
+
+**One session.** The cache is the engine's single history: one conversation
+keeps its prefix, and a request from another conversation (a different prefix)
+truncates it, so the first conversation pays a full prefill when it returns.
+`--sessions 1` is therefore also what makes reuse work. The host does not know:
+the runner declares `prefix_reuse = false`, reports every slot as empty
+(position 0), accepts no snapshot and refuses all transfers, so the host's own
+prompt cache never holds a Muse-Glimmer prefix. Several conversations sharing
+prefixes would need the host to hold snapshots (see the issue text in the
+muse-quant-2 reuse result).
+
+**What the host sees.** The public runner interface has no field for rows
+kept by the runner (`TextPrefillStep` holds `consumed_tokens`,
+`decode_ready`, `checkpoint_ms`, `interrupted`; the usage block's
+`cached_tokens` is filled from the host's own prompt cache). The runner
+returns the whole prompt as consumed and logs one line per request on the
+server's stderr:
+
+    muse_glimmer: prefill prompt_tokens=6115 reused=5919 appended=196
+
+`tools/agent_turn.py` reads these lines (from the server log it started, or
+`--server-log`) and reports prompt tokens read, reused and appended next to
+the host's `usage.prompt_tokens_details.cached_tokens` (0).
+
+**Why exact mode gives identical results.** The exact route's arithmetic does
+not depend on how rows are grouped: a row computed in a one-row decode append,
+in a sixteen-row group or in a 64-row grouped launch has the same bits (gate
+G-inv, `gpu.q4_tiny`; "GEMV bits same" and "grouped bits same",
+`gpu.q4_kernels`), and the chunking of a prefill does not change them either.
+Positions kept from an earlier turn, which were computed partly as decoded
+single rows, are therefore bit-identical to the rows a fresh prefill of the
+same prompt computes, and the first new token has the same logits. Tests of
+the claim: `muse_glimmer.session_reuse` (CPU, tiny file, reference engine:
+turn 2 after turn 1 against a fresh session, equal ids and bitwise equal
+first-token logits, and equal ids with the reference drafter),
+`muse_glimmer.gpu.q4_reuse` (device engine, tiny and real file, same
+comparison; gate R-1) and `tools/agent_turn.py --fresh-compare` (served: a
+restarted server given turn 2 directly must answer with the same text).
+
+**Why fast mode is only reported.** The optional `--muse-prefill fast` route
+(package M3) multiplies large prefill chunks through BF16 matrix units, which
+changes the arithmetic of prefilled rows against decoded ones. A kept prefix
+then holds rows computed in the other way than a fresh prefill would compute
+them, so the reused and the fresh answer may differ in later digits and, rarely,
+in a token. The comparison is still made and printed (`--fresh-compare`,
+`gpu.q4_reuse` on a fast engine when M3 is present), but it is not a gate.
+Exact stays the default for that reason.
+
 ## Limits
 
 1. **Image input needs the vision package.** Image parts are routed to an

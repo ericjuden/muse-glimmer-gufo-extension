@@ -478,8 +478,15 @@ public:
     };
     if (state.slot.spec)
       state.slot.spec->Reset();  // a new prompt: no pending token survives
-    state.slot.session.Prefill(request, cancelled);
+    const auto stats = state.slot.session.Prefill(request, cancelled);
     state.slot.prompt_tokens = prompt.size();
+    // The public runner interface (TextPrefillStep, the usage block) has no
+    // field for rows kept from an earlier request, so the host reports none
+    // as cached: one log line per request says what the session did.
+    std::fprintf(stderr,
+                 "muse_glimmer: prefill prompt_tokens=%zu reused=%zu "
+                 "appended=%zu\n",
+                 prompt.size(), stats.reused, stats.appended);
     return {prompt.size(), true};
   }
   e::TextDecodeSelection SelectNext(e::TextRunnerState& value,
