@@ -20,6 +20,16 @@ if [ "${MUSE_Q2_D1_ONLY:-}" = 1 ]; then
   GUFO_MUSE_GLIMMER_GGUF_FILE="$GGUF" GUFO_MUSE_GLIMMER_DFLASH="$DFLASH" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
     "$TEST" --ref-dir "$REF" --d2 "$d2" --narrow "${MUSE_Q2_NARROW:-off}" > "$OUT/d1.log" 2>&1
   r=$?; echo "gpu.dflash rc=$r" >> "$OUT/d1.log"; [ $r -eq 77 ] && r=4
+  # MUSE_Q2_ADAPTIVE=1: D1 with adaptive drafting, then its drafted table (the adaptive flip rule's inputs)
+  if [ "${MUSE_Q2_ADAPTIVE:-}" = 1 ]; then
+    for mode in d1 bench; do
+      extra=(); [ $mode = bench ] && extra=(--bench)
+      GUFO_MUSE_GLIMMER_GGUF_FILE="$GGUF" GUFO_MUSE_GLIMMER_DFLASH="$DFLASH" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
+        "$TEST" --ref-dir "$REF" --d2 report --adaptive --narrow "${MUSE_Q2_NARROW:-off}" "${extra[@]}" \
+        > "$OUT/$mode-adaptive.log" 2>&1
+      a=$?; echo "gpu.dflash rc=$a" >> "$OUT/$mode-adaptive.log"; [ $a -eq 77 ] && a=4; [ $r -eq 0 ] && r=$a
+    done
+  fi
   exit $r
 fi
 # 1. load smoke: the claim is printed before any allocation; load time, memory before and after.
