@@ -27,7 +27,7 @@ with one exception since 0.3.1: `LaunchQ8KBlockGEMV` sends Q8_0 to a new
 (`QuantWarpSub16Dot`) with the Q8_0 decode. The donor's Q8_0 GEMV reduces each
 32-value block across the warp first; on the device its results differed in
 the last bits from the sixteen-row kernel on every Q8_0 class of the
-UD-Q5_K_XL and UD-Q6_K_XL files, while every K-quant class gave equal bits
+UD-Q6_K_XL file, while every K-quant class gave equal bits
 (`muse_glimmer.gpu.q4_kernels`). With the change, a decoded row has the bits
 of a prefilled or verified row for every format, which is what drafted and
 undrafted decoding and prefix reuse rely on.

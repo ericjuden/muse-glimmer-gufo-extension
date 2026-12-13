@@ -12,7 +12,7 @@
 // kernel's Q8_0 branch and QuantWarpBlockDot's Q8_0 case) reduce each
 // 32-value block across the warp first, a different order: on the device
 // they differed in the last bits from the batch kernel on every Q8_0 class
-// of the UD-Q5_K_XL and UD-Q6_K_XL files (gpu.q4_kernels). They stay in the
+// of the UD-Q6_K_XL file (gpu.q4_kernels). They stay in the
 // file, unused for Q8_0. Compiled with the donor's options for this file
 // (none beyond the target's; wave32).
 #include <hip/hip_fp16.h>

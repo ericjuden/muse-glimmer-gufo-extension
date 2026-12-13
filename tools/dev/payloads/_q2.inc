@@ -1,5 +1,5 @@
 # Sourced by the muse-q2-*.sh payloads (stage this file next to them in <kit>/payloads).
-# QUANT=q4|q5|q6 picks the file; nothing here assumes Q4. Paths come only from W (the work root: the
+# QUANT=q4|q6 picks the file; nothing here assumes Q4. Paths come only from W (the work root: the
 # parent of the kit) and MUSE_LIBRARY (the directory that holds the model folders). Nothing is written
 # or linked under a weights directory. Overrides: MUSE_EXT (staged source, default $W/muse-q2-ladder),
 # MUSE_BUILD (default $W/muse-q2-ladder.build).
@@ -8,14 +8,13 @@ W=$(dirname "$KIT")
 EXT=${MUSE_EXT:-$W/muse-q2-ladder}
 B=${MUSE_BUILD:-$W/muse-q2-ladder.build}
 LIB=${MUSE_LIBRARY:?set MUSE_LIBRARY to the directory that holds the model folders}
-QUANT=${QUANT:?set QUANT to q4, q5 or q6}
+QUANT=${QUANT:?set QUANT to q4 or q6}
 case $QUANT in
   q4) FILE_NAME=Muse-Glimmer-30B-UD-Q4_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q4-k-xl; NEED_GIB=22 ;;
-  q5) FILE_NAME=Muse-Glimmer-30B-UD-Q5_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q5-k-xl; NEED_GIB=28 ;;
   q6) FILE_NAME=Muse-Glimmer-30B-UD-Q6_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q6-k-xl; NEED_GIB=32 ;;
-  *) echo "QUANT must be q4, q5 or q6 (got '$QUANT')" >&2; exit 3 ;;
+  *) echo "QUANT must be q4 or q6 (got '$QUANT')" >&2; exit 3 ;;
 esac
-GGUF_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-$QUANT   # the main file (q5 and q6: that file only)
+GGUF_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-$QUANT   # the main file (q6: that file only)
 GGUF=$GGUF_DIR/$FILE_NAME                               # GUFO_MUSE_GLIMMER_GGUF_FILE
 Q4_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-q4         # drafter and projector, the same for all three
 DFLASH=$Q4_DIR/dflash-kquant.gguf                       # GUFO_MUSE_GLIMMER_DFLASH

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# muse-q2 step 2: load smoke, then for the file QUANT=q4|q5|q6: the parity dump and Q-T4 (gpu.q4_parity
+# muse-q2 step 2: load smoke, then for the file QUANT=q4|q6: the parity dump and Q-T4 (gpu.q4_parity
 # --ref-dir the llama.cpp capture of the same file), compare_reference.py --gates L-T2,L-T3 (the gates),
 # T5 reported beside them (L-T5, not gated), and D1 (gpu.dflash: drafted ids equal undrafted ids, 8 prompts
-# x 64 tokens at maxima 4 and 15; D2 is printed, not gated, for q5 and q6).
-# Needs $REF/DONE (q4v1, q5v1, q6v1; package M2 makes q5v1 and q6v1) and the official tokenizer directory.
-# kit: max_s 2400, need_GiB 22 (q4), 28 (q5), 32 (q6): engine plus drafter claim plus margin.
-#   QUANT=q5 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-parity $KIT/payloads/muse-q2-parity.sh 2400 28
+# x 64 tokens at maxima 4 and 15; D2 is printed, not gated, for q6).
+# Needs $REF/DONE (q4v1, q6v1; package M2 makes q6v1) and the official tokenizer directory.
+# kit: max_s 2400, need_GiB 22 (q4), 32 (q6): engine plus drafter claim plus margin.
+#   QUANT=q6 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-parity $KIT/payloads/muse-q2-parity.sh 2400 32
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_q2.inc"

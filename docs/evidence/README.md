@@ -53,3 +53,13 @@ and V2-fp32), `fp32-taps-meta.json`, `fp32-image-meta.json`,
 `q4-taps-three-way.json` (the restated Q-T5), `draft_llama-q4.json` and
 `image_llama-q4.json`.
 
+## Release 0.3.1 (`device/q2-*`)
+
+| File | What |
+| --- | --- |
+| `device/q2-kernels-q6-run1-*` | release 0.3.1: `gpu.q4_kernels` on UD-Q6_K_XL before the Q8_0 GEMV fix. The 5 Q8_0 classes had GEMV bits different from the sixteen-row kernel (kit `out/muse-q2-kernels-20261213T104708Z`) |
+| `device/q2-kernels-q6-*`, `device/q2-kernels-q4-*` | after the fix, the Q6 and Q4 files: K2 passes and the bits are the same for every class (kits `out/muse-q2-kernels-20261213T105027Z` and `out/muse-q2-kernels-20261213T105058Z`) |
+| `device/q2-parity-q6-*` | load smoke, `gpu.q4_parity`, `compare_reference.py` (L-T2, L-T3; L-T5 and drift reported), `gpu.dflash` (D1, D2), peak GTT (kit `out/muse-q2-parity-20261213T105606Z`, overlap) |
+| `device/q2-parity-lt2-positions.txt` | the positions behind the L-T2 figures, for Q6 and for the 0.3.0 Q4 dump |
+| `device/q2-ladder-q6-*` | load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kit `out/muse-q2-ladder-20261213T110234Z`) |
+| `device/q2-serve-q6-*` | `gufo serve llm` from the SDK-route install: `serving_check.py` with the drafter off and at 4 (receipts), `gufo prompt`, peak GTT (kit `out/muse-q2-serve-20261213T112122Z`) |

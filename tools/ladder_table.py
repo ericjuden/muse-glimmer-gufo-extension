@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Markdown ladder table of the quantized Muse-Glimmer-30B files from the outputs of muse-q2-ladder.
 
-  python3 -I tools/ladder_table.py [--q4 DIR] [--q5 DIR] [--q6 DIR] [--llama 11.65,6.70,7.30]
+  python3 -I tools/ladder_table.py [--q4 DIR] [--q6 DIR] [--llama 11.65,7.30]
 
-DIR is the kit output directory of one `muse-q2-ladder` job (QUANT=q4, q5 or q6). A file without a
+DIR is the kit output directory of one `muse-q2-ladder` job (QUANT=q4 or q6). A file without a
 directory, or a figure the directory does not hold, prints "not run". Nothing is estimated.
 
 Read from each directory:
@@ -14,7 +14,7 @@ Read from each directory:
   bench.log             gpu.dflash --bench rows: prose and toolcall at draft maxima 0, 3, 4, 8, 15
   gtt_peak.txt          "<epoch> <bytes>", the peak GTT of the job
   overlap, speed-note.txt  the other lane was busy: the speeds are marked "(overlap)"
-The llama.cpp decode figures are the article's, in the order q4, q5, q6 (tokens/s; --llama changes them).
+The llama.cpp decode figures are the article's, in the order q4, q6 (tokens/s; --llama changes them).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 MAXIMA = (0, 3, 4, 8, 15)
-FILES = {"q4": ("UD-Q4_K_XL", 15_878_222_368), "q5": ("UD-Q5_K_XL", 21_789_618_976),
+FILES = {"q4": ("UD-Q4_K_XL", 15_878_222_368),
          "q6": ("UD-Q6_K_XL", 26_265_362_976)}
 NOT_RUN = "not run"
 
@@ -115,11 +115,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for q in FILES:
         parser.add_argument(f"--{q}", type=Path, help=f"muse-q2-ladder output directory of the {q} file")
-    parser.add_argument("--llama", default="11.65,6.70,7.30", help="llama.cpp decode tok/s for q4,q5,q6 (the article's)")
+    parser.add_argument("--llama", default="11.65,7.30", help="llama.cpp decode tok/s for q4,q6 (the article's)")
     args = parser.parse_args()
     llama = [float(v) for v in args.llama.split(",")]
-    if len(llama) != 3:
-        sys.exit("--llama takes three numbers: q4,q5,q6")
+    if len(llama) != len(FILES):
+        sys.exit("--llama takes two numbers: q4,q6")
     sys.stdout.write(table({q: getattr(args, q) for q in FILES}, llama))
     return 0
 

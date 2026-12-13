@@ -159,7 +159,7 @@ bool ProbeDirectory(std::string_view directory) {
 
 const char* ModelIdFor(const QuantCensus& census) {
   if (census.q4_k) return kModelIdQ4;
-  if (census.q5_k) return kModelIdQ5;
+  if (census.q5_k) return kModelIdOther;
   if (census.q6_k) return kModelIdQ6;
   return kModelIdOther;
 }

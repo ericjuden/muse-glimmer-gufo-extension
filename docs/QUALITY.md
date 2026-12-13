@@ -1,38 +1,118 @@
 # Quality
 
-## Q5 and Q6 (UD-Q5_K_XL and UD-Q6_K_XL; package M1, branch `q2/ladder`)
+## UD-Q6_K_XL (release 0.3.1; branch `q2/ladder`, device round 2026-12-13)
 
-Nothing in this section is measured on the device: every measured cell is `not run`.
-The gates were written before any run (plan `muse-quant-2`, section 1.1) and are
-copied here.
+Measured on the device (gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0), tree `q2/ladder`: the 0.3.0 engine plus one
+kernel change that this round found. Every device step ran as a job of the shared GPU kit. The "kit" column names
+its output directory under the kit's `out/`. Logs are in `docs/evidence/device/q2-*`, with host paths replaced.
 
-### Gates, per file (Q4, Q5, Q6), on the device
+The gates were written before any run (plan `muse-quant-2`, section 1.1) and are copied here unchanged. No gate was
+moved. No GPU reset, ring timeout or page fault appeared in any job's `kernel.txt`.
 
-| Gate | Statement | Q4 | Q5 | Q6 |
-| --- | --- | --- | --- | --- |
-| K2 | kernel check per (type, shape) class against the CPU oracle, 1e-5; grouped and GEMV bits equal to the single launches (`gpu.q4_kernels`) | not run (Q4 passed in 0.3.0) | not run | not run |
-| L-T2 | teacher-forced top-1 against llama.cpp on the same file: 100% where llama.cpp's margin is at least 1.0, at least 97% over all positions (`compare_reference.py --gates L-T2`) | not run | not run | not run |
-| L-T3 | 32 greedy ids against llama.cpp, at least 2 prompts (`short`, `toolcall`; all 8 if captured): a prompt passes if identical, or if the first difference is at a position where llama.cpp's own margin is below 0.5; every measured prompt must pass (`--gates L-T3`) | not run (0.3.0: 5 of 8, failed as written) | not run | not run |
-| L-T5 | residual distance to llama.cpp at the taps; reported, not gated | not run | not run | not run |
-| D1 | drafted ids equal undrafted ids, 8 prompts x 64 tokens at maxima 4 and 15 (hard) | not run (Q4 passed in 0.3.0) | not run | not run |
-| D2 | accepted draft tokens per round, tool prompt at 15; reported for Q5 and Q6, not a gate there | not run | not run | not run |
+### In short
 
-### What ran (CPU, no device)
+1. **UD-Q6_K_XL passes every gate as written.**
+   - K2: every class passes, and the grouped and GEMV bits are the same.
+   - L-T2: 98.17% over all 600 positions, and 401 of 401 where llama.cpp's margin is at least 1.0.
+   - L-T3: 8 of 8 prompts identical over 32 greedy tokens.
+   - D1: 8 of 8 prompts identical at maxima 4 and 15.
+   - D2: 6.47 accepted per round.
+2. **The first device run of K2 failed on every Q8_0 class: "GEMV bits differ".**
+   - The values were right: K2 was 1.1e-7 to 1.5e-7, against a gate of 1e-5. Only the accumulation order differed.
+   - The cause was the vendored Q8_0 GEMV. It reduced each 32-value block across the warp first, while the
+     sixteen-row kernel sums sixteen-element halves per lane.
+   - The fix: Q8_0 now takes the K-quants' sixteen-element route (`third_party/gufo-qwen-kernels/gemv_quant.hip`,
+     `Q8_0Sub16GEMVKernel`).
+   - After the fix, every class of both files gives the same grouped and GEMV bits. The CPU mirror test
+     (`muse_glimmer.gguf_kquant_cpu`) now holds Q8_0 to the same bit equality.
+   - The Q4 file has no Q8_0 tensor, so its arithmetic is unchanged.
+3. **The 97% half of L-T2 would not pass for the 0.3.0 Q4 dump.** Applied to that dump, the rule gives 94.83%
+   overall and 100% confident. Its misses are three positions of the default system prompt (llama.cpp margins
+   0.06 to 0.17), counted once in each of the seven cases that share it. Q4 keeps its 0.3.0 gates (Q-T2 to Q-T5),
+   which were not rerun.
 
-| Check | Result | Label |
-| --- | --- | --- |
-| Tensor types of the three files read from the header (`tools/gguf_types.py`, `docs/artifacts/gguf-types-q{4,5,6}.md`) | Q4 = F32 313, Q4_K 410, Q5_K 8; Q5 = F32 313, Q8_0 164, Q5_K 104, Q6_K 150; Q6 = F32 313, Q8_0 314, Q6_K 104; no other type in any file, so no file is left out | read from the header |
-| `muse_glimmer.gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_plan_real` with each of the three files (`GUFO_MUSE_GLIMMER_GGUF_FILE`, `GUFO_MUSE_GLIMMER_DFLASH`) | pass with each file (`docs/evidence/ctest-m1-real-q{4,5,6}.log`; the drafter claim is 1.806 GB at 8192 for all three) | cpu-tested |
-| `muse_glimmer.gguf_session` (model id from the tensor types: Q4_K present gives Q4, else Q5_K gives Q5, else Q6_K gives Q6) | pass | cpu-tested |
-| `tools/test_compare_reference.py` (the L-T2 and L-T3 rules on synthetic captures) | ok | cpu-tested |
-| Device tests with the file variables, `--ref-dir`, `--d2` | compiled | compiled |
+### Gates, per file, on the device
+
+| Gate | Statement | Q4 | Q6 |
+| --- | --- | --- | --- |
+| K2 | kernel check per (type, shape) class against the CPU oracle, 1e-5; grouped and GEMV bits equal to the single launches (`gpu.q4_kernels`) | pass: 8 classes plus 64 head and 64 embedding rows, 2.47e-7 to 2.95e-7, bits same (kit `muse-q2-kernels-20261213T105058Z`) | pass after the fix: 7 classes plus head and embedding rows, 1.15e-7 to 1.51e-7, bits same (`muse-q2-kernels-20261213T105027Z`); first run: 5 Q8_0 classes with GEMV bits different (`muse-q2-kernels-20261213T104708Z`) |
+| L-T2 | teacher-forced top-1 against llama.cpp on the same file: 100% where llama.cpp's margin is at least 1.0, at least 97% over all positions (`compare_reference.py --gates L-T2`) | not rerun; the 0.3.0 dump by this rule: 94.83% overall, 100% confident | pass: 98.17% overall, 401 of 401 confident (`muse-q2-parity-20261213T105606Z`, overlap) |
+| L-T3 | 32 greedy ids against llama.cpp on the 8 captured prompts: a prompt passes if identical, or if the first difference is at a position where llama.cpp's margin is below 0.5; every prompt must pass (`--gates L-T3`) | not rerun (0.3.0: 5 of 8 identical, every difference at margin < 0.5) | pass: 8 of 8 identical |
+| L-T5 | residual distance to llama.cpp at layers 1, 13, 25, 37, 49, 51; reported, not gated | 0.3.0: worst 0.247 | worst 0.156 |
+| D1 | drafted ids equal undrafted ids, 8 prompts x 64 tokens at maxima 4 and 15 (hard) | not rerun (passed in 0.3.0) | pass: 8 of 8 at 4 and 15 |
+| D2 | accepted draft tokens per round, tool prompt at 15; reported for Q6, not gated | 0.3.0: 6.97 | 6.47 |
+
+Positions behind the L-T2 figures are in `docs/evidence/device/q2-parity-lt2-positions.txt`. Q6 differs at prefix
+position 1 (llama.cpp margin 0.088) and at three later positions, all with margins below 0.08.
+
+### Memory, load and speed (measured)
+
+| File | Claim at 8192 (GB) | Measured device memory (GB) | Load (s) | Kit |
+| --- | ---: | ---: | ---: | --- |
+| UD-Q6_K_XL | 26.728 | 27.177 | 5.02 to 5.42 (weights 26.25 GB in 4.56 to 4.75 s) | `muse-q2-parity-20261213T105606Z`, `muse-q2-ladder-20261213T110234Z` |
+
+The drafter adds 1.806 GB (claim). Peak GTT was 28.93 GB with the drafter (parity and ladder jobs).
+
+### The ladder (measured, no overlap)
+
+The Q4 row comes from the clean 0.3.0 speed job (`muse-q4-speed-20261213T084832Z`). The Q4 arithmetic is the same
+in 0.3.1, because the Q4 file has no Q8_0 tensor. The Q6 row comes from `muse-q2-ladder-20261213T110234Z`.
+
+- **Probe columns.** Decode is 128 greedy tokens through the one-row route without the drafter. Prefill is 512
+  tokens on the exact route.
+- **Drafted rows.** These are `gpu.dflash --bench` runs of 256 tokens. Every drafted run's ids equal the run with
+  maximum 0.
+- **llama.cpp column.** This is the article's decode figure at depth 0, as quoted in the plan. It is not our
+  measurement. The article extract on file gives only "26 to 43% slower than Q4" for the larger files, so the Q6
+  figure could not be checked against it.
+
+| Quant | File size (GB) | llama.cpp decode (tok/s, article) | Load (s) | Decode, no drafter, GEMV (tok/s) | Prefill 512 (tok/s) | Peak GTT (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 15.88 | 11.65 | 3.1 | 12.28 | 107.6 | 18.7 |
+| UD-Q6_K_XL | 26.27 | 7.30 | 5.4 | 8.11 | 100.4 | 28.9 |
+
+Drafted decode, prose (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 11.38 | 14.93 (1.82) | 15.55 (1.95) | 16.21 (2.22) | 18.12 (2.91) |
+| UD-Q6_K_XL | 7.77 | 12.77 (1.89) | 14.09 (2.22) | 14.92 (2.53) | 16.99 (3.31) |
+
+Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 9.37 | 13.52 (2.22) | 14.68 (2.53) | 17.95 (3.81) | 24.36 (6.97) |
+| UD-Q6_K_XL | 6.71 | 11.45 (2.17) | 12.43 (2.48) | 15.22 (3.70) | 20.37 (6.47) |
+
+UD-Q6_K_XL decodes at 0.66 of Q4's rate undrafted, which is close to the ratio of the files' weight bytes (0.60).
+Drafting narrows the gap: Q6 reaches 0.84 of Q4's rate on the tool-calling turn at maximum 15.
+
+### Served (measured)
+
+`gufo serve llm` ran from an SDK-route install of this tree (`muse-q2-serve-20261213T112122Z`, no overlap, peak GTT
+29.12 GB). `tools/serving_check.py` covered non-streamed, streamed, stop sequence, context-limit refusal, serving
+after the refusal, a 1,925-token prompt, the tool prompt, native `tools` refused, and reasoning effort low and high.
+
+- **Drafter off:** 16 of 16 checks pass.
+  - Ready in 6.1 s.
+  - 64-token answer at 7.48 tokens/s end to end (125 ms between tokens).
+  - The 1,925-token prompt takes 31.8 s to the first token.
+- **Drafter at maximum 4:** 18 of 18 checks pass. The greedy texts of the plain and tool prompts equal those of
+  the run without the drafter.
+  - Ready in 8.0 s.
+  - 13.24 tokens/s end to end (63 ms between tokens).
+  - On the tool prompt: 96 tokens drafted, 48 accepted, 13.5 tokens/s.
+- **`gufo prompt`** ("Name three rivers in Europe.") loads in 6.0 s and answers.
 
 ### Not run
 
-- Every device measurement of Q5 and Q6: kernels (the Q8_0 and Q6_K classes of the main model have never run in the
-  single-row route), parity against llama.cpp (captures `q5v1` and `q6v1` are package M2), D1, speeds, memory, serving.
-- The article's llama.cpp decode figures (11.65 / 6.70 / 7.30 tokens/s) are quoted, in the order Q4, Q5, Q6 as given; their
-  mapping to files was not checked here.
+- Prefix reuse across turns, the fast prompt-reading route, narrow verification widths and adaptive drafting: none
+  is in this release (later work on the dev repository).
+- Image requests with the Q6 model. The projector and the tower are the same files as for Q4.
+- The by-URL install smoke of 0.3.1 is recorded in the registry pull request, not here.
+- Contexts above 8192, prompts above 1,925 tokens, and sampling above temperature 0.
+- The Q4 rows of L-T2, L-T3 and D1 were not rerun on this tree; Q4 keeps its 0.3.0 results.
 
 ## Quantized model (release 0.3.0)
 
@@ -186,7 +266,7 @@ Speed and memory (clean jobs, no overlap, unless marked):
 
 | Check | Result | Label |
 | --- | --- | --- |
-| `muse_glimmer.gguf_files` (+ `_real` on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files) | every key and all tensors checked or refused | cpu-tested |
+| `muse_glimmer.gguf_files` (+ `_real` on the UD-Q4_K_XL and UD-Q6_K_XL files) | every key and all tensors checked or refused | cpu-tested |
 | `muse_glimmer.gguf_kquant_cpu` (+ `_real`) | the vendored block decode equals llama.cpp's and Gufo's dequantizer bit for bit; CPU mirrors of the kernel accumulation within 2.1e-8 of a double product | cpu-tested |
 | `muse_glimmer.gguf_reference_tiny` | the FP32 CPU graph against the capture of an independent torch graph: worst tap 1.28e-6 (gate 1e-5), 8 negative controls fail | cpu-tested |
 | `muse_glimmer.dflash_files`, `dflash_reference_tiny`, `dflash_plan`, `speculation` | the drafter file, its CPU reference (hidden rel L2 under 5e-7) and the round loop on scripted engines equal the undrafted loop | cpu-tested |

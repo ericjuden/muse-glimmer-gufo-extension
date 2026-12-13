@@ -1,0 +1,91 @@
+{
+ "L-T2": {
+  "status": "pass",
+  "agreement_all": 0.9816666666666667,
+  "positions": 600,
+  "confident_positions": 401,
+  "confident_agree": 401,
+  "per_case": {
+   "arithmetic": {
+    "positions": 71,
+    "agree": 70,
+    "confident": 50,
+    "confident_agree": 50
+   },
+   "chinese": {
+    "positions": 66,
+    "agree": 64,
+    "confident": 46,
+    "confident_agree": 46
+   },
+   "code": {
+    "positions": 69,
+    "agree": 68,
+    "confident": 45,
+    "confident_agree": 45
+   },
+   "factual": {
+    "positions": 70,
+    "agree": 68,
+    "confident": 49,
+    "confident_agree": 49
+   },
+   "french": {
+    "positions": 67,
+    "agree": 66,
+    "confident": 44,
+    "confident_agree": 44
+   },
+   "long": {
+    "positions": 110,
+    "agree": 109,
+    "confident": 68,
+    "confident_agree": 68
+   },
+   "multiturn": {
+    "positions": 101,
+    "agree": 100,
+    "confident": 77,
+    "confident_agree": 77
+   },
+   "system": {
+    "positions": 46,
+    "agree": 44,
+    "confident": 22,
+    "confident_agree": 22
+   }
+  }
+ },
+ "L-T3": {
+  "status": "pass",
+  "prompts": 8,
+  "identical": 8,
+  "cases": {
+   "arithmetic": {
+    "identical": true
+   },
+   "chinese": {
+    "identical": true
+   },
+   "code": {
+    "identical": true
+   },
+   "factual": {
+    "identical": true
+   },
+   "french": {
+    "identical": true
+   },
+   "long": {
+    "identical": true
+   },
+   "multiturn": {
+    "identical": true
+   },
+   "system": {
+    "identical": true
+   }
+  }
+ }
+}
+compare rc=0
