@@ -158,3 +158,22 @@ not bitwise equality, because hipBLASLt may choose different kernels per row
 count. Truncate followed by re-append is bitwise. After `Truncate(n <
 Length())`, logits throw until the next `Append`. `HeadReadout` rounds its FP32
 rows to BF16 first.
+
+## Package P5 (provider, runner, session)
+
+| Item | State |
+| --- | --- |
+| `provider.cpp` registers provider `muse_glimmer` (probe by config architecture, runner factory) | written, compiled |
+| `runner.*` (options, `--muse-ctx`, resource claim, cache adapter with no restorable state, image hook seam, refusals) | written, compiled |
+| `session.*`, `generation.*` (prefix reuse by truncation, host sampler, stop ids, cancellation, limit errors) | written, compiled, cpu-tested |
+| `engine_factory.*` (HIP engine only; clear failure otherwise; no CPU engine) | written, compiled; the HIP engine itself is package P4 |
+| `muse_glimmer.session` (scripted fake engine implementing `engine.hpp`) | cpu-tested |
+| `tools/serving_check.py` | written; not run (needs the device) |
+| `gufo serve llm`, `gufo prompt`, `gufo chat` end to end | not run |
+
+See [RUNNER.md](RUNNER.md) for use and limits and [HEADERS.md](HEADERS.md).
+
+P5 acceptance (compute-host, build and ref/build locks, GPU hidden): in-tree build of all five
+targets ok; `muse_glimmer.session` passed (with `config` and `weight_map`; `weight_map_real` skipped);
+SDK-route `gufo extension install` into an empty store and HOME built the module and
+`gufo diagnose --section extensions --json` lists provider `muse_glimmer` as available.

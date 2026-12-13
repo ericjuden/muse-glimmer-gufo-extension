@@ -4,13 +4,19 @@
 
 #if defined(MUSE_GLIMMER_PROVIDER_RUNTIME)
 #include <gufo/ext/generated/muse_glimmer_constants.hpp>
+#include <gufo/ext/text.hpp>
 
-// P1 scaffold: the provider is declared so the manifest and registry see it.
-// Package P5 adds AddTextProvider (probe by config architecture, runner
-// factory); until then no model can be created through this provider.
+#include "config.hpp"
+#include "runner.hpp"
+
 void muse_glimmer_provider_register(gufo::ext::Registry& registry) {
   registry.AddProvider(
       gufo::ext::generated::extension_muse_glimmer::kProvider_muse_glimmer);
+  registry.AddTextProvider({
+      .id = "muse_glimmer",
+      .probe = &muse_glimmer::ProbeModel,
+      .create = &muse_glimmer::CreateRunner,
+  });
 }
 #else
 void muse_glimmer_register(gufo::ext::Registry&) {}

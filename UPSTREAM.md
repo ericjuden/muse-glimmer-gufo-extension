@@ -12,6 +12,16 @@ Adapted files, all by the same author:
   `mecattaf/granite-gufo-extension`. Changes: Muse-Glimmer tensor roles and
   shapes for all 1,436 tensors, header-only reads (shards are never mapped
   whole), index/shard cross-checks.
+- `src/muse_glimmer/runner.*`, `session.*`, `generation.*`, `provider.cpp`,
+  `tokenizer.hpp`, `tools/serving_check.py`, `tests/session_test.cpp`:
+  structure adapted and modified from `mecattaf/hy-memory-gufo-extension` at
+  `8f420caeadf1fde50fc90b9438e0e11a84f7713b` (`runner.*`, `session.*`,
+  `provider.cpp`, `tokenizer.hpp`, `tools/serving_check.py`, Apache-2.0); the
+  image prompt context follows `mecattaf/granite-gufo-extension` at
+  `bbb2157d` (`runner.cpp`, Apache-2.0). Changes: the device calls go through
+  `muse_glimmer::Engine`; prefix reuse by truncation replaces restored cache
+  rows; the host's sampler and the model's own sampling defaults; the serving
+  check no longer needs the Gufo bench harness.
 - `tools/dev/check.sh`, `.clang-format`: from
   `mecattaf/unlimited-svg-gufo-extension` at `8770ca92` (MIT).
 - `src/muse_glimmer/hip/native_ops.*`, `launch_geometry.hpp`: adapted and

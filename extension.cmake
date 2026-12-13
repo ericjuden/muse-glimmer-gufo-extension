@@ -206,6 +206,36 @@ endif()
 # ---- end P4 ----------------------------------------------------------------
 
 # ---- P5: provider, runner and session (added by P5) ------------------------
+# The shipped target gains the runner, session, generation, the engine factory
+# (fails clearly without the HIP engine; there is no CPU engine), the image
+# hook seam and, until packages P2 and P6 land, link stand-ins for the
+# tokenizer and the image hook. P8 drops tokenizer_unavailable.cpp and
+# image_hook_none.cpp and defines MUSE_GLIMMER_HAVE_HIP_ENGINE (P4's block).
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/runner.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/engine_factory.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/image_hook_none.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer_unavailable.cpp"
+  )
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_session_test
+  SOURCES
+    tests/session_test.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    src/muse_glimmer/config.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_session_test)
+  target_include_directories(muse_glimmer_session_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.session COMMAND muse_glimmer_session_test)
+  set_tests_properties(muse_glimmer.session PROPERTIES LABELS "muse_glimmer;cpu;session")
+endif()
 # ---- end P5 ----------------------------------------------------------------
 
 # ---- P6: vision (added by P6) ----------------------------------------------

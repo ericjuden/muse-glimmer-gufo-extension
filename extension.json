@@ -60,7 +60,22 @@
       ]
     }
   ],
-  "options": [],
+  "options": [
+    {
+      "name": "--muse-ctx",
+      "type": "integer",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer"
+      ],
+      "help": "Context tokens for Muse-Glimmer-30B (default: 8192, maximum: 32768). The key and value cache takes 52 KiB per token"
+    }
+  ],
   "targets": {
     "gufo_muse_glimmer": {
       "requires": []
@@ -129,6 +144,13 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_session_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -163,6 +185,10 @@
     {
       "target": "muse_glimmer_gpu_parity_test",
       "ctest": "muse_glimmer\\.gpu\\.parity"
+    },
+    {
+      "target": "muse_glimmer_session_test",
+      "ctest": "muse_glimmer\\.session"
     }
   ],
   "test_labels": [
