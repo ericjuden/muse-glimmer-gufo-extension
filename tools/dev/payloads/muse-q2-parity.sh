@@ -44,5 +44,20 @@ if [ "${MUSE_Q2_SKIP_D1:-}" != 1 ]; then
     "$TEST" --ref-dir "$REF" --d2 "$d2" --narrow "${MUSE_Q2_NARROW:-off}" > "$OUT/d1.log" 2>&1
   r=$?; echo "gpu.dflash rc=$r" >> "$OUT/d1.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
 fi
+# 5. (0.4.0) device against the exact CPU run of this file, every layer (rule G of tools/bisect_layers.py):
+#    when $W/muse-q4.ref/<quant>layers/exact.DONE exists (muse-q2-bisect-exact.sh with MUSE_BISECT_GGUF),
+#    the probe dumps all 52 layers of its cases with an FP32 K/V cache (the exact run keeps K/V unrounded)
+#    and tools/device_exact.py prints the distances. Reported; it never changes rc.
+XL=$W/muse-q4.ref/${QUANT}layers
+if [ -f "$XL/exact.DONE" ]; then
+  PROBE=$(find "$B" -name muse_glimmer_q4_probe -type f | head -1)
+  xc=(); for c in $(sed -n 's/^cases: //p' "$XL/exact.DONE"); do xc+=(--case "$c"); done
+  "$PROBE" --gguf "$GGUF" --ids-file "$REF/capture.safetensors" "${xc[@]}" --taps all --tap-layers all --kv f32 \
+    --context 1024 --out "$OUT/taps-all-kvf32.safetensors" > "$OUT/probe-taps-all.log" 2>&1
+  echo "probe rc=$?" >> "$OUT/probe-taps-all.log"
+  [ -f "$OUT/taps-all-kvf32.safetensors" ] && "$PY" -I "$EXT/tools/device_exact.py" --exact "$XL/exact.safetensors" \
+    --device "$OUT/taps-all-kvf32.safetensors" --report "$OUT/device-exact.json" > "$OUT/device-exact.txt" 2>&1
+  rm -f "$OUT/taps-all-kvf32.safetensors"
+fi
 [ -e "$OUT/overlap" ] && echo "overlap: speed figures in the logs are not clean" >> "$OUT/speed-note.txt"
 exit $rc
