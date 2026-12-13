@@ -63,3 +63,8 @@ targets: ok. `tools/dev/check.sh lint`, `configure`, `syntax`: ok.
 | `gufo serve llm`, `gufo prompt`, `gufo chat` end to end | not run |
 
 See [RUNNER.md](RUNNER.md) for use and limits and [HEADERS.md](HEADERS.md).
+
+P5 acceptance (compute-host, build and ref/build locks, GPU hidden): in-tree build of all five
+targets ok; `muse_glimmer.session` passed (with `config` and `weight_map`; `weight_map_real` skipped);
+SDK-route `gufo extension install` into an empty store and HOME built the module and
+`gufo diagnose --section extensions --json` lists provider `muse_glimmer` as available.

@@ -88,12 +88,12 @@ endif()
 # image_hook_none.cpp and defines MUSE_GLIMMER_HAVE_HIP_ENGINE (P4's block).
 if(TARGET gufo_muse_glimmer_hip)
   target_sources(gufo_muse_glimmer_hip PRIVATE
-    src/muse_glimmer/runner.cpp
-    src/muse_glimmer/session.cpp
-    src/muse_glimmer/generation.cpp
-    src/muse_glimmer/engine_factory.cpp
-    src/muse_glimmer/image_hook_none.cpp
-    src/muse_glimmer/tokenizer_unavailable.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/runner.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/engine_factory.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/image_hook_none.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer_unavailable.cpp"
   )
 endif()
 
@@ -101,8 +101,8 @@ gufo_extension_target(
   NAME muse_glimmer_session_test
   SOURCES
     tests/session_test.cpp
-    src/muse_glimmer/session.cpp
-    src/muse_glimmer/generation.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
     src/muse_glimmer/config.cpp
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
 )

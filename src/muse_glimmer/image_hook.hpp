@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "model_files.hpp"
 #include "session.hpp"
 
 namespace gufo::ext {
