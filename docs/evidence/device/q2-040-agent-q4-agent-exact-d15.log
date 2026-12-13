@@ -1,0 +1,7 @@
+flattened prompt tokens (estimate): {'turn1': 5919, 'turn2': 6115}
+turn 1 (cold)          prompt   5877 reused      6  ttft  158.429 s  decode    3.525 tok/s  drafted   180 accepted    17
+turn 2 (reused)        prompt   6069 reused   5898  ttft    7.508 s  decode    7.231 tok/s  drafted   324 accepted   102
+turn 2 (fresh server)  prompt   6069 reused      0  ttft  165.629 s  decode    7.213 tok/s  drafted   324 accepted   102
+R-1 served: reused turn 2 text EQUAL to the fresh server's
+{"status": "passed", "receipt": "<work>/gpu-kit/out/muse-q2-agent-20261213T114814Z/agent-exact-d15/receipt.json"}
+agent_turn exact:15 rc=0

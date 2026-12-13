@@ -51,20 +51,25 @@ stays empty and the manifest's `speculative` entry and `--muse-dflash` stay as
 a documented option that is off by default). If the lens filing is not yet
 public when this is read, 0.3.0 carries the lens too (it is in the tree).
 
-### Releases 0.3.1 and 0.4.0 (plan `muse-quant-2`)
+### Release 0.3.1 as one commit on public v0.3.0
 
-Both go into the one registry pull request (PR 92, fork branch `add-muse_glimmer-0.1.0`), each as one public commit on
-the newest public tag. **0.3.1** is the Q5 and Q6 model ids alone (dev branch `q2/ladder`); it is filed only if the
-integrated branch is not ready when the ladder unit reaches its filing step. **0.4.0** is everything that passed
-(dev branch `q2-int`); if the integration result says done, only 0.4.0 is filed.
+0.3.1 adds the UD-Q6_K_XL model id and the Q8_0 one-row kernel fix (dev branch `q2/ladder`, which starts from the
+tree of public `v0.3.0`). The steps are those of 0.3.0, with `v0.3.0` as the parent and these settings:
 
-Steps, for either:
+- The URL smoke step is `muse-q2-url-smoke` with `QUANT=q6`.
+- The registry entry gets `quantization` `["BF16", "UD-Q4_K_XL", "UD-Q6_K_XL"]`.
+- Make a fresh registry worktree from the fork head of the pull request branch. Never reuse an old one.
+- Before pushing, `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address.
+
+### Release 0.4.0 as one commit on public v0.3.1
+
+0.4.0 is everything of dev branch `q2-int` that passed on the device. It goes into the same registry pull request
+(PR 92, fork branch `add-muse_glimmer-0.1.0`) as one public commit on the newest public tag, `v0.3.1`. Steps:
 
 1. Fill README, QUALITY and STATUS from the kit output directories (every number traces to one); apply the flip
    rules of QUALITY (`kNarrowRowsDefault`, adaptive drafting) only as the rules say, in a commit on the dev branch;
    leave `--muse-prefill` at `exact`.
-2. `git fetch public --tags`; the parent is the newest public tag (`v0.3.0` for 0.3.1; `v0.3.1` if it was filed,
-   else `v0.3.0`, for 0.4.0). The tree is that branch's tree (`git rev-parse <branch>^{tree}`); check the version in
+2. `git fetch public --tags`; the parent is the newest public tag (`v0.3.1` for 0.4.0). The tree is that branch's tree (`git rev-parse <branch>^{tree}`); check the version in
    `extension.json` is the release's.
 3. Scrub the tree **and** the author identities: the dev history carries a personal-domain author address, so it is
    never published. Publish one commit: `git commit-tree <tree> -p <tag commit> -F <message>`, author and committer

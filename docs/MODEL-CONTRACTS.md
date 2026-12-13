@@ -328,7 +328,14 @@ speculative drafts; the engine's taps are layer outputs, so the drafter's
   normed: no final norm, no logit scale, no soft-cap (both monotonic), lowest
   id on ties.
 
-## Fast prefill (package M3, option `--muse-prefill fast`, off by default)
+## Fast prefill (package M3; not offered in release 0.4.0)
+
+**Measured on the device in 0.4.0 (`muse-q2-prefill-20261213T111645Z`).** F-1 fails as written: 568 of 600 over all
+positions, the exact route 569. F-2 and F-4 pass, and F-3 is 2.47e-2. The route was slower than the exact one. In the gate test it read 512 tokens at 85.1 tokens/s against
+104.4, and in the probe at 84.7 against 105.4. At 1,925 tokens the two were about equal in the gate test (55.7
+fast, 55.3 exact), because attention, which both routes share, is 57% of the exact route's time there. Each FFN product took 24 ms at 512 rows through
+hipBLASLt with FP32 output. So `extension.json` no longer declares `--muse-prefill`; the code below stays in the
+tree, off, and the probe and the tests can still reach it.
 
 Own work (MIT). Implemented by `src/muse_glimmer/gguf/hip/prefill_fast.{hpp,hip}`
 (kernels and the hipBLASLt call), `prefill_fast_decode.hpp` (the per-element
@@ -337,7 +344,7 @@ rounding, shared by the device kernel and the CPU test) and
 Gufo v0.41.0's own prefill (`prefill_gemm.hip` dequantizes to BF16,
 `hipblaslt_gemm.hip` multiplies with an FP32 output layout); nothing of it is
 vendored. Labels: **written**, **compiled**, **cpu-tested** as in
-docs/STATUS.md; nothing here has run on the device.
+docs/STATUS.md, and the device results above.
 
 ### When it is taken
 

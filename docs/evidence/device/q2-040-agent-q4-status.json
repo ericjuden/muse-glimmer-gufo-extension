@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-agent",
+ "rc": 0,
+ "started": "2026-12-13T11:48:14Z",
+ "ended": "2026-12-13T12:03:39Z",
+ "peak_gtt": 18864533504,
+ "min_avail_kib": 108878932,
+ "contention": false,
+ "note": "payload finished"
+}

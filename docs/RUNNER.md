@@ -93,8 +93,10 @@ first-token logits, and equal ids with the reference drafter),
 comparison; gate R-1) and `tools/agent_turn.py --fresh-compare` (served: a
 restarted server given turn 2 directly must answer with the same text).
 
-**Why fast mode is only reported.** The optional `--muse-prefill fast` route
-(package M3) multiplies large prefill chunks through BF16 matrix units, which
+**Why fast mode is only reported.** (Release 0.4.0 does not offer `--muse-prefill`. On the device, F-1 failed as
+written and the fast route was slower than the exact one: [QUALITY.md](QUALITY.md), "Release 0.4.0". The runner
+reads every prompt through the exact route. This paragraph describes the code that stays in the tree.) The
+`--muse-prefill fast` route (package M3) multiplies large prefill chunks through BF16 matrix units, which
 changes the arithmetic of prefilled rows against decoded ones. A kept prefix
 then holds rows computed in the other way than a fresh prefill would compute
 them, so the reused and the fresh answer may differ in later digits and, rarely,

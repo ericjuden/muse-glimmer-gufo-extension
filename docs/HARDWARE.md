@@ -474,7 +474,8 @@ before and after.
 ### What changes, and what does not
 
 - `GgufEngineOptions::narrow_rows` and `HipDrafterOptions::narrow_rows`
-  (one switch, `gguf_plan::kNarrowRowsDefault`, **off**) send products of 2
+  (one switch, `gguf_plan::kNarrowRowsDefault`, **on since 0.4.0**, after the
+  device steps below passed) send products of 2
   to 4 rows to a width-4 launch and 5 to 8 rows to a width-8 launch of the
   same vendored kernel (`third_party/gufo-qwen-kernels/small_batch_rows_wave64.*`)
   instead of a padded group of sixteen; nine rows or more keep the sixteen-row
@@ -482,8 +483,9 @@ before and after.
   drafter projection (block pass and context rows) use it; with it on,
   `HeadArgmax` and the drafter also send one row of a K-quant format to the
   GEMV (whose order is the batch kernel's; one Q8_0 row takes width 4, since
-  the Q8_0 GEMV reduces per 32-value block). With it off, every launch is the
-  one 0.3.0 made.
+  the Q8_0 GEMV reduced per 32-value block when this was written; since 0.4.0 it
+  follows the sixteen-row order, below). With it off, every launch is the one
+  0.3.0 made.
 - Every block shape of the kernel keeps an output's accumulation order (a lane
   walks sub-blocks l, l + 32, ...; the same descending butterfly), so the
   narrow widths should give the sixteen-row bits. The CPU mirror
@@ -514,6 +516,43 @@ before and after.
    `--adaptive` once at maximum 15 on prose and tool: adaptive drafting
    (`--muse-draft-adaptive`) is worth turning on by default only if both
    prompts are at least as fast.
+
+### Measured on the device (0.4.0)
+
+All on gfx1151, the UD-Q4_K_XL file, through the GPU kit. Logs: `docs/evidence/device/q2-040-*`.
+
+- **Steps 1 to 3 passed**: "narrow bits same" for every class and both widths on every file. The tiny G-inv
+  narrow lines are bit-identical. D1 holds with narrow on at maxima 4 and 15. The kit runs are
+  `muse-q2-kernels-20261213T104858Z` and `-105118Z`, `muse-q2-narrow-20261213T105618Z` and
+  `muse-q2-parity-20261213T111613Z`. The switch is on (`kNarrowRowsDefault = true`), and D1 passed again on the
+  rebuilt tree (`muse-q2-parity-20261213T113602Z`).
+- **Q8_0 one-row order.** Step 1 first showed that the one-row GEMV and the sixteen-row kernel gave different bits
+  for every Q8_0 class (the Q6 file), with values equal to 1.5e-7. The GEMV reduced each 32-value Q8_0 block across
+  the warp, while the sixteen-row kernel sums sixteen-value halves per lane. Q8_0 now uses
+  `QuantWarpSub16SymmetricDot` (`third_party/gufo-qwen-kernels/quant_ops.hpp`). Lane l owns sub-blocks l, l + 32,
+  and so on; each sixteen-term dot is scaled and rounded before it is added; then the same butterfly. One row per
+  warp (`gemv_quant.hip`). The CPU mirror test holds Q8_0 to bit equality, like the other types.
+- **Round profile, tool prompt at maximum 3** (4 rows per verify pass, context about 1,900; `bench-profile.log`,
+  the run had an `overlap` file):
+
+| Stage, ms per round | narrow off (width 16) | narrow on (width 4) |
+| --- | ---: | ---: |
+| verify forward | 202.1 | 146.1 |
+| of which projections | 122.8 | 70.1 |
+| of which attention | 71.3 | 68.3 |
+| propose forward (drafter) | 19.9 | 15.1 |
+| verify head, propose head, appends, host | 19.3 | 14.2 |
+| round, wall | 241.4 | 175.4 |
+
+  The projections at 4 rows now cost about what the expected-pass line of step 1 says (64.8 ms plus the head). The
+  launch width does not touch **attention, which is now half of a verify pass on a long prompt**. On this prompt it
+  costs about the same for 1, 4 or 16 rows: 65.6 of 155 ms in a one-row decode step at context 1,925
+  (`muse-q2-prefill-20261213T111645Z`). Reading 1,925 positions of binary16 K/V for 52 layers is about 0.1 GB, so
+  the kernel is far from its memory bound. The attention kernel is the next thing to speed up. Prompt reading shows
+  the same: attention is 57% of the exact route's 31.1 s profile at 1,925 tokens.
+- **Where narrow helps.** Rounds of 2 to 8 rows (maxima 1 to 7) gain the most. Maxima 8 and 15 verify 9 and 16
+  rows, so they keep the sixteen-row launch and gain only in the drafter. The bench figures are in
+  [QUALITY.md](QUALITY.md) and the README.
 
 ### Reading the round profile
 
