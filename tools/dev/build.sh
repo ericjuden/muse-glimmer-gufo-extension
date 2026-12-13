@@ -7,7 +7,7 @@
 # $MUSE_CARGO_HOME (docs/RECIPES.md, "Prepare the crates").
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/compute-host-env.sh"
+. "$HERE/host-env.sh"
 cd "$W"
 exec flock -w 3600 "$LOCKS/build.lock" \
   systemd-run --user --scope -q -p MemoryMax=32G -p MemorySwapMax=0 -- nice -n 10 \

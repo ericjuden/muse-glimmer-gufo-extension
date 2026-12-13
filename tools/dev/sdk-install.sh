@@ -6,7 +6,7 @@
 # (the gufo binary and its SDK; defaults under $SDK_ROOT).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/compute-host-env.sh"
+. "$HERE/host-env.sh"
 M=${M:-$W/$NAME.modules-$(date +%s)}
 GUFO_BIN=${GUFO_BIN:-$SDK_ROOT/gufo-0.41.0/bin/gufo}
 GUFO_SDK_DIR=${GUFO_SDK_DIR:-$SDK_ROOT/gufo-0.41.0-sdk/lib/gufo/sdk}

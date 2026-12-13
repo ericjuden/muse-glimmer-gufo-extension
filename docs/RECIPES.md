@@ -6,8 +6,9 @@ hardware units U1 (text, release 0.1.0) and U2 (lens, release 0.2.0, branch
 
 | Placeholder | Meaning |
 | --- | --- |
-| `W` | work root on the compute host, outside any directory cleared at boot (for example a directory under `/var/tmp`) |
+| `W` | work root on the compute host, outside any directory cleared at boot |
 | `HOST` | the compute host (an ssh name) |
+| `LIB` | the weights library directory on the compute host (holds `gufoext-muse-glimmer-30b` and `gufoext-muse-glimmer-30b-jacobian-lens`) |
 | `K` | the GPU kit directory, `$W/gpu-kit` (its README describes `gpu_job.sh`, the lanes and exit codes 75/76) |
 | `SRC` | this checkout on the machine you edit on |
 
@@ -47,7 +48,7 @@ skip without them:
 
 ```sh
 ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W \
-  GUFO_MUSE_GLIMMER_MODEL=/opt/models/weights/gufoext-muse-glimmer-30b \
+  GUFO_MUSE_GLIMMER_MODEL=$LIB/gufoext-muse-glimmer-30b \
   sh tools/dev/cpu-tests.sh"
 ```
 
@@ -99,7 +100,7 @@ Read the weights once before a device job, outside the lane, so the job does
 not hold the GPU while it reads from the network:
 
 ```sh
-ssh HOST "cat /opt/models/weights/gufoext-muse-glimmer-30b/*.safetensors > /dev/null"
+ssh HOST "cat $LIB/gufoext-muse-glimmer-30b/*.safetensors > /dev/null"
 ```
 
 ## 3. Unit U1 (`main`, release 0.1.0)
@@ -132,7 +133,7 @@ ssh HOST "cat /opt/models/weights/gufoext-muse-glimmer-30b/*.safetensors > /dev/
 
    ```sh
    GUFO_EXTENSIONS_DIR=$M/store HOME=$M/home gufo serve llm \
-     --model /opt/models/weights/gufoext-muse-glimmer-30b --sessions 1 \
+     --model $LIB/gufoext-muse-glimmer-30b --sessions 1 \
      --muse-ctx 8192 --host 127.0.0.1 --port 18747
    ```
 5. Vision, only if step 3 passed and at least 40 lane minutes remain:
@@ -149,7 +150,7 @@ ssh HOST "cat /opt/models/weights/gufoext-muse-glimmer-30b/*.safetensors > /dev/
 Starts after U1 step 3 has passed. Rebase `lens` on `main` at U1's head,
 restage the `lens` checkout to its own directory name, rebuild, run the CPU
 tests (three more: `lens_file`, `lens_contract`, `lens_reference_tiny`). The
-lens file is `/opt/models/weights/gufoext-muse-glimmer-30b-jacobian-lens`; the
+lens file is `$LIB/gufoext-muse-glimmer-30b-jacobian-lens`; the
 v1 capture needs its lens part (rerun the capture payload otherwise). Lens
 payloads are on the `lens` branch (`tools/dev/payloads/muse-lens-*.sh`):
 `muse-lens-tiny` (300 s, 8 GiB), `muse-lens-parity` (2400 s, 76 GiB, gate L1),

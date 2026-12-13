@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Kit payload: the Muse-Glimmer-30B transformers reference capture "v1" on the CPU.
 # A heavy-memory CPU job (about 64 GB resident), no GPU use. $1 = kit output dir.
-# Stage this file as <kit>/payloads/muse-ref-v1.sh and launch it from the storage host:
+# Stage this file as <kit>/payloads/muse-ref-v1.sh and launch it from the machine you work on:
 #
 #   runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
 #     <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 76

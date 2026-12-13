@@ -7,7 +7,7 @@
 # or GUFO_MUSE_GLIMMER_LENS are set in the environment.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/compute-host-env.sh"
+. "$HERE/host-env.sh"
 cd "$W"
 exec flock -w 3600 "$LOCKS/ref.lock" \
   systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- nice -n 10 \

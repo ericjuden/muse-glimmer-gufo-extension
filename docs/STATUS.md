@@ -1,8 +1,70 @@
 # Status
 
-Labels: written / compiled / cpu-tested / measured / assumed. Nothing here is
-measured on a device yet. "cpu-tested" below was run on the compute host on the
-CPU (HIP and ROCm devices hidden) at the commit named in the results file.
+Labels used on every claim: **written** (in the tree, not built), **compiled**
+(built for gfx1151 in the in-tree build and through the SDK route; nothing
+executed on a device), **cpu-tested** (ran on the compute host's CPU with every
+device hidden), **reference-captured** (taken from transformers on the real
+weights), **measured** (run on the device), **assumed** (not checked). **Nothing
+in this file is measured on a device, and no real-weights reference capture
+exists yet.**
+
+## Integration (package P8): what `main` contains
+
+All five work packages were merged into `main`; the floor (P1 + P3 + P4 + P5 +
+the tokenizer of P2) and the vision package (P6) are both in. Nothing was left
+out.
+
+| Package | Content | In `main` | Acceptance on the CPU side |
+| --- | --- | --- | --- |
+| P1 scaffold | manifest, config and weight-map contract, engine interface | yes | met |
+| P2 reference and tokenizer | tokenizer bridge, chat template, goldens, capture and compare scripts | yes | met except the real-weights capture (see below) |
+| P3 CPU reference | FP32 graph, tiny fixture, `muse_glimmer.reference_tiny` | yes (test-only) | met |
+| P4 HIP engine | upload plan, native ops, `HipEngine`, probe, GPU tests | yes | met (compiled; CPU parts tested) |
+| P5 runner | provider, runner, session, generation, serving check | yes | met |
+| P6 vision | image preparation, device tower, session hook, switch | yes, **image input ON by default** | met (CPU); device not run |
+| P7 lens | Jacobian lens | branch `lens` only | see that branch's STATUS |
+
+Integration changes: P5's tokenizer stand-in (`tokenizer_unavailable.cpp`) is
+removed and the provider links P2's `tokenizer.cpp` and the Rust static
+library; P2's `tokenizer.hpp` replaced P5's copy (same shape); the V3 vision
+test links the provider's engine (`MUSE_GLIMMER_GPU_VISION_ENGINE` is ON by
+default); `extension.json` and `extension.cmake` are the union of the package
+blocks (one `--muse-ctx` option); all C++ was formatted with `.clang-format`;
+`tools/dev/{build,cpu-tests,sdk-install}.sh` and the device payloads
+(`tools/dev/payloads/`) were added; `tools/serving_check.py` gained an optional
+image request.
+
+**Vision default.** The documented switch is the CMake option
+`MUSE_GLIMMER_IMAGE_INPUT` (docs/RECIPES.md, "Text-only build"). It stays ON:
+the tower is uploaded lazily on the first image request, so text-only use
+holds no vision memory, and the CPU parts of P6 are exact. Image input is
+unproven on the device. U1 step 5 decides: if V2 or V3 fails, build with
+`-DMUSE_GLIMMER_IMAGE_INPUT=OFF` (or change the default) and file with
+`image_input: false`.
+
+### Integrated build and tests (compute host, commit of this tree)
+
+| Check | State |
+| --- | --- |
+| In-tree build of all 14 manifest targets (provider, probe, four GPU test binaries, CPU tests) with the checked profile, 24 jobs, 32 GiB cap | compiled; no warning in this extension's files (`docs/evidence/build-main.log`) |
+| `ctest -L cpu -R '^muse_glimmer\.'`, one run under `ref.lock` in `runtime-test`, devices hidden: 11 tests, 10 passed, `weight_map_real` skipped (no model directory given) | cpu-tested (`docs/evidence/ctest-main.log`) |
+| SDK-route `gufo extension install` into an empty store and empty HOME, no GPU visible | compiled: `Installed muse_glimmer 0.1.0`; `gufo diagnose --section extensions` lists provider `muse_glimmer` as available (`docs/evidence/sdk-install-main.log`, `diagnose-main.json`) |
+| `tools/dev/check.sh lint`; `clang-format --dry-run --Werror` over every C++ source | written; both clean (`docs/evidence/lint-main.log`) |
+| Real-weights reference capture (`v1`) | **not run** at the time of writing: the CPU-lane job was queued behind other jobs. Unit U1 step 1 runs it if `v1/DONE` is absent (docs/RECIPES.md). |
+| Every device step (gpu.tiny, gpu.parity, gpu.vision*, serve, speed, memory) | not run |
+
+### Scrub check
+
+No host names, home paths, notes or journal paths, or personal names appear in
+the tree (checked with a pattern search over every tracked file before the
+push; the author name in `LICENSE` is the maintainer's public GitHub login).
+Paths of the compute host in this repository are placeholders (`W`, `HOST`,
+`K`); evidence logs carry `<work>`, `<nix-store>`, `<user>` and `<host>`.
+**History:** commits are authored by the maintainer's GitHub login and no
+commit message or file names a host. Earlier revisions of some files named the
+compute host in comments before they were scrubbed, so the history is not
+guaranteed clean: **publish from a fresh single-commit history at filing**
+(docs/RELEASING.md, check 4).
 
 ## Package P1 (scaffold)
 
@@ -132,7 +194,7 @@ linked only into `muse_glimmer_reference_tiny_test`, never into a provider.
 `docs/MODEL-CONTRACTS.md` holds the graph, mask boundary and tap definition.
 Fixture: `tests/fixtures/tiny/` (588 KB), regenerated by `tools/reference/make_tiny.py`.
 
-`muse_glimmer.reference_tiny` on compute-host (CPU, runtime-test, no GPU visible), measured:
+`muse_glimmer.reference_tiny` on the compute host (CPU, runtime-test, no GPU visible), measured:
 
 | Check | Result |
 | --- | --- |
@@ -173,7 +235,7 @@ rows to BF16 first.
 
 See [RUNNER.md](RUNNER.md) for use and limits and [HEADERS.md](HEADERS.md).
 
-P5 acceptance (compute-host, build and ref/build locks, GPU hidden): in-tree build of all five
+P5 acceptance (compute host, build and ref/build locks, GPU hidden): in-tree build of all five
 targets ok; `muse_glimmer.session` passed (with `config` and `weight_map`; `weight_map_real` skipped);
 SDK-route `gufo extension install` into an empty store and HOME built the module and
 `gufo diagnose --section extensions --json` lists provider `muse_glimmer` as available.
