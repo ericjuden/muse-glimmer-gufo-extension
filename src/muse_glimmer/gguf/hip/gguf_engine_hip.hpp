@@ -17,6 +17,14 @@
 // only on the row's position. Appending 1, 5 or 16 rows therefore gives the
 // bits of single-token appends, and Truncate then re-Append gives the bits of
 // a fresh run.
+//
+// Fast prefill (GgufEngineOptions::prefill = kFast, off by default): appends
+// of at least fast_min_rows rows read the prompt in chunks of up to
+// fast_chunk_rows rows, each matrix dequantized once per chunk to BF16 and
+// multiplied by hipBLASLt (prefill_fast.hpp). Those rows no longer carry the
+// exact route's bits; shorter appends (decoding, drafted verification) and a
+// short final remainder keep the exact route. docs/MODEL-CONTRACTS.md, "Fast
+// prefill".
 #pragma once
 
 #include <cstddef>
@@ -33,6 +41,8 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/gguf_profile.hpp"
+#include "muse_glimmer/gguf/prefill_route.hpp"
 
 namespace muse_glimmer {
 
@@ -69,6 +79,21 @@ struct GgufEngineOptions {
   // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
   // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
   bool emulate_llama_cpu_attention = false;
+  // How a prompt is read (prefill_route.hpp). kExact launches exactly what
+  // release 0.3.0 launched. kFast: appends of at least fast_min_rows rows go
+  // through the fast route in chunks of up to fast_chunk_rows rows (a
+  // multiple of 64, at most 4096); its scratch is allocated and claimed only
+  // then. The provider sets kFast for --muse-prefill fast with the defaults
+  // below; tests and the probe may change both numbers.
+  PrefillRoute prefill = PrefillRoute::kExact;
+  std::size_t fast_min_rows = gguf_plan::kFastMinRows;
+  std::size_t fast_chunk_rows = gguf_plan::kFastChunkRows;
+  // Fast route only: take hipBLASLt's FP32 output where the device has it
+  // (probed at creation); false forces the BF16 output, widened (diagnostic).
+  bool fast_float_output = true;
+  // Stage timers (gguf_profile.hpp): every stage boundary waits for the
+  // stream. Never set by the provider; the probe's --profile.
+  bool profile = false;
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
@@ -80,6 +105,11 @@ struct GgufLoadReport {
   std::size_t device_free_before = 0;  // hipMemGetInfo before allocation
   std::size_t device_free_after = 0;   // after weights, caches and scratch
   std::size_t device_total = 0;
+  // Fast prefill only: "fp32" or "bf16-widened" (the product's output as
+  // probed at creation; "" with the exact route) and the device bytes the
+  // route allocated.
+  std::string fast_output;
+  std::uint64_t fast_allocated_bytes = 0;
 };
 
 class GgufEngine final : public Engine, public DraftHost {
@@ -125,6 +155,10 @@ public:
   const GgufLoadReport& load_report() const;
   // Blocks until the device finished all queued work (timing).
   void Synchronize();
+  // Stage times since the last ResetProfile (or since Open); all zero unless
+  // options().profile. Waits for the device.
+  GgufProfile Profile();
+  void ResetProfile();
 
 private:
   struct Impl;

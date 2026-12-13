@@ -357,6 +357,40 @@ Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
 | CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 25 of 27 passed, 2 skipped (`weight_map_real`, `lens_file_real`: their directories were not given); Q2's `gguf_files`(+real), `gguf_kquant_cpu`(+real), Q4's `dflash_files`(+real), `dflash_reference_tiny`, `speculation`, Q5's `gguf_session`, `chat_template_gguf`, and this package's `dflash_plan`(+real) all pass |
 | lint (`tools/dev/check.sh lint`), clang-format 21 on this package's new files | clean |
 
+## Package M3 (fast prefill, muse-quant-2)
+
+Branch `q2/prefill` from `main` (0.3.0). **No HIP code of this package has
+run.** Labels as in "Package Q2" above. Details:
+[MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "Fast prefill".
+
+| Item | State |
+| --- | --- |
+| `GgufEngineOptions::prefill` (`kExact` default, `kFast`), `fast_min_rows` 96, `fast_chunk_rows` 1,024 (multiple of 64 up to 4,096), `fast_float_output` (on), `profile` (off); `GgufLoadReport::fast_output`, `fast_allocated_bytes` | written, compiled |
+| Exact route unchanged: with `kExact` the split is `SplitAppend`, no fast scratch, claim line and launches as in 0.3.0 (the projection dispatch's first test is `fast_chunk`, false outside a fast chunk); `gguf_kquant_cpu` and its mirrors untouched | written, compiled, cpu-tested (`gguf_kquant_cpu`(+real) pass; `prefill_fast_cpu`: the claim line is unchanged when the fast part is 0, `ChunkActivationBytes(64)` equals the exact claim's activations) |
+| `gguf/gguf_plan.*`: `SplitFastAppend` (fast chunks while >= 96 rows remain, the rest in exact 64-row chunks), `PlanFastPrefill`, `MemoryPlan::fast_prefill` (in the total, printed only when nonzero) | written, compiled, cpu-tested (`prefill_fast_cpu`: 95, 96, 512, 1,024, 1,030, 1,100, 1,120, 1,925, 2,048 rows, chunk 2,048, minimum 16, context overflow, invalid arguments) |
+| Fast claim at the official dimensions: 0.736 GB at chunk 1,024 (weight scratch 0.266, input 0.041, output 0.041, chunk activations 0.305, hipBLASLt workspace 0.084), 1.143 GB at chunk 2,048; engine claim with the Q4 file 17.077 GB at 8,192 | cpu-tested (arithmetic) |
+| `gguf/hip/prefill_fast_decode.hpp`: per-element BF16 of the dequantized weights (vendored decode, then `RoundBf16`), activation BF16 | written, compiled, cpu-tested (`prefill_fast_cpu`: hand-built Q8_0, Q4_K, Q5_K, Q6_K blocks (random, all-ones, all-zero; widths 256 and 6,656), F32 with signed zeros, infinities, NaN, FP32 max and exact ties, every (type, shape) class of the tiny file at first, middle and last rows: bit-equal to `RoundBf16` of the CPU dequantizer; `prefill_fast_cpu_real`: the same on the 8, 9 and 6 classes of the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files) |
+| `gguf/hip/prefill_fast.{hpp,hip}`: `DequantToBf16` (one launch per matrix), `ActivationsToBf16`, `FastPrefill` (scratch allocated only with the route on; FP32 output probed per projection shape at open, BF16 output widened otherwise; rows padded to 64) | written, compiled |
+| `hip/native_ops.*`: `Blas::LinearFloatOutput`, `Blas::FloatOutputAvailable` (hipBLASLt BF16 in, FP32 out); plan cache keyed by output type; the BF16-output path unchanged | written, compiled |
+| `gguf/hip/gguf_engine_hip.*`: fast test first in `Project` (plan 1.2 order); chunk buffers sized for the fast chunk when on; stage timers around every stage of `Layer`, embedding, taps, kept rows and the head; `Profile()`, `ResetProfile()` | written, compiled |
+| `gguf/gguf_profile.hpp`: stage timers (exclusive time per stage, scope counts; the stream is waited for at each boundary only when profiling is on; one branch otherwise) | written, compiled, cpu-tested (`prefill_fast_cpu`: scripted clock, nested attribution, no wait when off) |
+| `--muse-prefill exact\|fast` (manifest option, provider `muse_glimmer_gguf`; serve, prompt, chat, bench): fast bytes added to the runner's temporary scratch claim, `prefill=fast` added to the compatibility identity; an unknown value is refused | written, compiled, cpu-tested (parser only) |
+| `muse_glimmer_q4_probe`: `--prefill exact\|fast`, `--fast-chunk N`, `--fast-min-rows N`, `--fast-output fp32\|bf16`, `--profile` (time per stage of each case's prefill and of its first decode step) | written, compiled |
+| `muse_glimmer.gpu.q4_prefill`: F-1 to F-4 with the minimum forced to 16 rows (the capture's prompts are 46 to 110 ids), dumps of both routes for `compare_reference.py`, prefill tokens/s at 512 and 1,925 ids on both routes, 16-row append after a fast 512-row prefill bit-equal across two engines | written, compiled; exits 77 without the GGUF and the q4v1 capture |
+| F-1 to F-4, prefill tokens/s, the FP32-output probe's answer, device memory used | not run |
+
+### M3 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
+`docs/evidence/*-q2-prefill*`.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target incl. `muse_glimmer_prefill_fast_cpu_test`, `muse_glimmer_gpu_q4_prefill_test`, `muse_glimmer_q4_probe`) | compiled, exit 0, no warning from the extension's files |
+| CPU tests (`tools/dev/cpu-tests.sh`, runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 32 tests, 26 passed, 6 skipped (their model, tokenizer, projector or lens directories were not given); `prefill_fast_cpu`, `prefill_fast_cpu_real` pass, and on the Q5 and Q6 files through `GUFO_MUSE_GLIMMER_GGUF_FILE` |
+| SDK route (`tools/dev/sdk-install.sh`, empty store and HOME, no GPU) | compiled, exit 0 ("Installed muse_glimmer 0.3.0"); the module defines `FastPrefill::Project`, `SplitFastAppend` and `Blas::LinearFloatOutput` and leaves no extension symbol undefined; the installed manifest carries `--muse-prefill`. Run on the tree before clang-format (whitespace only; the in-tree build after it exits 0). `gufo extension install` builds no test targets |
+| lint (`tools/dev/check.sh lint`), clang-format 21 on every changed C++ file | clean |
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV

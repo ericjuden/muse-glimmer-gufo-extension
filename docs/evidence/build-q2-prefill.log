@@ -1,0 +1,60 @@
+intree.sh: gufo 06aea4c2a05a199eb053e10a14ec6ee4b858673f ext <work>/muse-q2-prefill build <work>/muse-q2-prefill.build
+intree.sh: cmake=<nix-store>/cmake-4.4.4/bin/cmake (cmake version 4.4.4)
+-- gufo: compiling C and CXX through <nix-store>/ccache-4.14.1/bin/ccache
+-- gufo: unshipped discovered extension muse_glimmer
+-- gufo: extension mode=discovery; included=[deepseek41flash;embedding_gemma2;inkling2;loom;minimax_h3;muse_glimmer;qwen;qwen38_flash_next;qwen3_asr;qwen3_reranker;qwen3_tts;qwen4_35b_a3b;qwen_image_21]; excluded=[]
+-- gufo: HIP target gfx1151
+-- loom: Loom runtime from pkg-config: <nix-store>/loom-runtime-0.3.0/lib/libloom_text_embed.so
+-- Configuring done (3.8s)
+-- Generating done (0.7s)
+-- Build files have been written to: <work>/muse-q2-prefill.build
+intree.sh: building gufo_muse_glimmer gufo_muse_glimmer_hip muse_glimmer_config_test muse_glimmer_weight_map_test muse_glimmer_reference_tiny_test muse_glimmer_gguf_reference_tiny_test muse_glimmer_tokenizer_test muse_glimmer_engine_cpu_test muse_glimmer_gpu_tiny_test muse_glimmer_gpu_parity_test muse_glimmer_probe muse_glimmer_session_test muse_glimmer_image_test muse_glimmer_vision_reference_tiny_test muse_glimmer_gpu_vision_test muse_glimmer_mmproj_map_test muse_glimmer_gpu_q4_vision_test gufo_muse_glimmer_jlens_hip muse_glimmer_lens_file_test muse_glimmer_lens_contract_test muse_glimmer_lens_reference_tiny_test muse_glimmer_gpu_lens_tiny_test muse_glimmer_gpu_lens_parity_test muse_glimmer_gguf_files_test muse_glimmer_gguf_kquant_cpu_test muse_glimmer_gpu_q4_tiny_test muse_glimmer_gpu_q4_kernels_test muse_glimmer_gpu_q4_parity_test muse_glimmer_q4_probe muse_glimmer_dflash_files_test muse_glimmer_dflash_reference_tiny_test muse_glimmer_speculation_test muse_glimmer_gguf_session_test muse_glimmer_dflash_plan_test muse_glimmer_gpu_dflash_tiny_test muse_glimmer_gpu_dflash_test muse_glimmer_prefill_fast_cpu_test muse_glimmer_gpu_q4_prefill_test with -j24
+[0/2] Re-checking globbed directories...
+[1/58] Building the Rust components (checked)
+    Finished `checked` profile [optimized + debuginfo] target(s) in 0.12s
+[2/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q2-prefill/tests/gguf_files_test.cpp.o
+[3/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/runner_seams.cpp.o
+[4/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[5/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_prefill_fast_cpu_test.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[6/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[7/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[8/40] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/draft/hip/draft_ops.hip.o
+[9/40] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/hip/gguf_ops.hip.o
+[10/40] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_gguf_kquant_cpu_test
+[11/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_vision_test.dir<work>/muse-q2-prefill/tests/vision/gpu_q4_vision_test.cpp.o
+[12/40] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_gguf_files_test
+[13/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_dflash_test.dir<work>/muse-q2-prefill/tests/gpu_dflash_test.cpp.o
+[14/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_prefill_fast_cpu_test.dir<work>/muse-q2-prefill/tests/prefill_fast_cpu_test.cpp.o
+[15/40] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/hip/prefill_fast.hip.o
+[16/40] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/draft/hip/hip_drafter.hip.o
+[17/40] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/gguf/hip/gguf_engine_hip.hip.o
+[18/40] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_prefill_fast_cpu_test
+[19/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_tiny_test.dir<work>/muse-q2-prefill/tests/gpu_q4_tiny_test.cpp.o
+[20/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_parity_test.dir<work>/muse-q2-prefill/tests/gpu_q4_parity_test.cpp.o
+[21/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_dflash_tiny_test.dir<work>/muse-q2-prefill/tests/gpu_dflash_tiny_test.cpp.o
+[22/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_prefill_test.dir<work>/muse-q2-prefill/tests/gpu_q4_prefill_test.cpp.o
+[23/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_q4_probe.dir<work>/muse-q2-prefill/tools/muse_glimmer_q4_probe.cpp.o
+[24/40] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill/src/muse_glimmer/runner.cpp.o
+[25/40] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_hip.a
+[26/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_probe
+[27/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_tiny_test
+[28/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_parity_test
+[29/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_tiny_test
+[30/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_parity_test
+[31/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_kernels_test
+[32/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_prefill_test
+[33/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_q4_probe
+[34/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_parity_test
+[35/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_tiny_test
+[36/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_dflash_tiny_test
+[37/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_vision_test
+[38/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_vision_test
+[39/40] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_dflash_test
+intree.sh: build status=0 in 12 s
+  Hits:             9037 / 13496 (66.96%)
+  Misses:           4459 / 13496 (33.04%)
+  Cache size (GB):   2.0 /   6.0 (33.07%)
+  Hits:             9037 / 13496 (66.96%)
+  Misses:           4459 / 13496 (33.04%)
+intree.sh: cgroup /user.slice/user-<uid>.slice/user@<uid>.service/app.slice/run-p2638719-i2543448.scope memory.peak=3728179200 bytes
+build rc=0

@@ -23,6 +23,32 @@ std::vector<Chunk> SplitAppend(std::size_t length, std::size_t count,
   return chunks;
 }
 
+std::vector<Chunk> SplitFastAppend(std::size_t length, std::size_t count,
+                                   std::size_t context, std::size_t chunk_rows,
+                                   std::size_t min_rows) {
+  if (!min_rows || min_rows > chunk_rows || chunk_rows > kFastMaxChunkRows)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF fast prefill: need 1 <= minimum rows (" +
+        std::to_string(min_rows) + ") <= chunk rows (" +
+        std::to_string(chunk_rows) +
+        ") <= " + std::to_string(kFastMaxChunkRows));
+  auto chunks = SplitAppend(length, count, context);
+  if (count < min_rows)
+    return chunks;
+  chunks.clear();
+  std::size_t begin = 0;
+  while (count - begin >= min_rows) {
+    const auto rows = std::min(chunk_rows, count - begin);
+    chunks.push_back({begin, rows, length + begin, true});
+    begin += rows;
+  }
+  for (; begin < count; begin += kChunkRows) {
+    const auto rows = std::min(kChunkRows, count - begin);
+    chunks.push_back({begin, rows, length + begin, false});
+  }
+  return chunks;
+}
+
 MemoryPlan PlanMemory(const GgufTextConfig& c, std::uint64_t weight_bytes,
                       std::size_t context, bool kv_fp32, bool keep_all_rows) {
   MemoryPlan plan;
@@ -60,7 +86,62 @@ std::string DescribeMemory(const MemoryPlan& p, std::size_t context,
          std::to_string(context) + " positions, " +
          (kv_fp32 ? "FP32" : "binary16") + "), RoPE tables " +
          gb(p.rope_tables) + ", activations " + gb(p.activations) + ", head " +
-         gb(p.head) + ", kept rows " + gb(p.kept_rows);
+         gb(p.head) + ", kept rows " + gb(p.kept_rows) +
+         (p.fast_prefill ? ", fast prefill " + gb(p.fast_prefill) : "");
+}
+
+std::uint64_t ChunkActivationBytes(const GgufTextConfig& c, std::size_t rows) {
+  // The same terms as PlanMemory's activations.
+  const std::uint64_t f = 4;
+  const std::uint64_t r = rows;
+  return r * f *
+             (3ULL * c.hidden + 3ULL * c.q_width() + 2ULL * c.kv_width() +
+              2ULL * c.mlp) +
+         r * 4 + r * c.hidden * f;
+}
+
+FastPrefillPlan PlanFastPrefill(const GgufTextConfig& c,
+                                std::size_t chunk_rows) {
+  if (chunk_rows < kChunkRows || chunk_rows > kFastMaxChunkRows ||
+      chunk_rows % kChunkRows)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF fast prefill: chunk rows must be a multiple of " +
+        std::to_string(kChunkRows) + " up to " +
+        std::to_string(kFastMaxChunkRows) + ", not " +
+        std::to_string(chunk_rows));
+  // The projections: q and gate (q width x hidden), k and v (kv width x
+  // hidden), attention output (hidden x q width), FFN gate and up (mlp x
+  // hidden), FFN down (hidden x mlp). The head never takes this route.
+  const std::uint64_t h = c.hidden, q = c.q_width(), kv = c.kv_width(),
+                      m = c.mlp;
+  const std::uint64_t largest = std::max({q * h, kv * h, m * h});
+  const std::uint64_t widest_in = std::max({h, q, m});
+  const std::uint64_t widest_out = std::max({q, kv, h, m});
+  FastPrefillPlan plan;
+  plan.chunk_rows = chunk_rows;
+  plan.weight_scratch = largest * 2;
+  plan.input_bf16 = chunk_rows * widest_in * 2;
+  plan.output_bf16 = chunk_rows * widest_out * 2;
+  plan.activations =
+      ChunkActivationBytes(c, chunk_rows) - ChunkActivationBytes(c, kChunkRows);
+  plan.blas_workspace = kFastBlasWorkspaceBytes;
+  return plan;
+}
+
+std::string DescribeFastPrefill(const FastPrefillPlan& p) {
+  const auto gb = [](std::uint64_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.3f GB",
+                  static_cast<double>(bytes) / 1e9);
+    return std::string(text);
+  };
+  return "Muse-Glimmer GGUF fast prefill: chunks of up to " +
+         std::to_string(p.chunk_rows) + " rows, claim " + gb(p.Total()) + " (" +
+         std::to_string(p.Total()) + " bytes): BF16 weight scratch " +
+         gb(p.weight_scratch) + ", BF16 chunk input " + gb(p.input_bf16) +
+         ", BF16 chunk output " + gb(p.output_bf16) +
+         " (allocated only without FP32 output), chunk activations " +
+         gb(p.activations) + ", hipBLASLt workspace " + gb(p.blas_workspace);
 }
 
 void RopeTables(float base, std::size_t dim, std::size_t positions,
