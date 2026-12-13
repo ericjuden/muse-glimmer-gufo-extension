@@ -15,6 +15,18 @@ need "$REF/DONE" "$GGUF" || exit 3
 PROBE=$(find "$B" -name muse_glimmer_q4_probe -type f | head -1)
 start_gtt "$OUT"; trap 'stop_gtt "$OUT"' EXIT
 rc=0
+# MUSE_Q2_PREFILL_OUTPUT=bf16: only the probe, fast route with BF16 product output (the BF16 engine's own
+# hipBLASLt plans: BF16 in, BF16 out), at 512 and 1,925 ids by stage; no gates.
+if [ -n "${MUSE_Q2_PREFILL_OUTPUT:-}" ]; then
+  for n in 512 1925; do
+    ids=$("$PY" -I -c "print(','.join(str(1000 + (i * 37) % 50000) for i in range($n)))")
+    "$PROBE" --gguf "$GGUF" --ids "$ids" --taps none --greedy 1 --context 8192 --prefill fast \
+      --fast-output "$MUSE_Q2_PREFILL_OUTPUT" --profile --out "$OUT/probe$n-fast-$MUSE_Q2_PREFILL_OUTPUT.safetensors" \
+      > "$OUT/probe$n-fast-$MUSE_Q2_PREFILL_OUTPUT.log" 2>&1
+    x=$?; echo "probe rc=$x" >> "$OUT/probe$n-fast-$MUSE_Q2_PREFILL_OUTPUT.log"; [ $x -eq 0 ] || rc=$x
+  done
+  exit $rc
+fi
 # shellcheck disable=SC2046
 ct q4_prefill '^muse_glimmer\.gpu\.q4_prefill$' $(files_env) GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
   GUFO_MUSE_GLIMMER_DUMP="$OUT/prefill-dump"; [ $CTRC -eq 0 ] || rc=$CTRC

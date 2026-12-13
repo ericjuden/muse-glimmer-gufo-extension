@@ -1,0 +1,132 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-int.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-int.build/DartConfiguration.tcl
+Test project <work>/muse-q2-int.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 263
+    Start 263: muse_glimmer.gpu.q4_prefill
+
+263: Test command: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_prefill_test
+263: Working Directory: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build
+263: Test timeout computed to be: 1500
+263: Muse-Glimmer-30B-UD-Q4_K_XL.gguf: F32 313, Q4_K 410, Q5_K 8
+263: Muse-Glimmer GGUF engine: device memory claim 16.557 GB (16557287744 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB
+263: Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+263: Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+263: Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.807459 s
+263: Muse-Glimmer GGUF: device reports 113408720896 bytes free after weights, caches and scratch
+263: [exact] open 3.1 s; claim 16557287744 bytes; device free 130586374144 -> 113408720896 of 137438953472; prefill exact
+263: dump (exact): <work>/gpu-kit/out/muse-q2-prefill-20261213T111645Z/prefill-dump-exact.safetensors
+263: Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 16 rows
+263: Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+263: Muse-Glimmer GGUF: device reports 130314784768 free of 137438953472 bytes before loading
+263: Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+263: Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.805509 s
+263: Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+263: Muse-Glimmer GGUF: device reports 112666382336 bytes free after weights, caches and scratch
+263: [fast, minimum 16] open 3.1 s; claim 17293523008 bytes; device free 130314784768 -> 112666382336 of 137438953472; prefill fast (minimum 16 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+263: case           ids  F-1 margin>=1 / all    (exact route)          F-2 greedy vs exact          F-3 max    F-4
+263: factual         70  53/53  65/70           53/53  65/70           identical                    2.04e-02   finite
+263: code            69  48/48  65/69           48/48  65/69           identical                    2.21e-02   finite
+263: arithmetic      71  51/51  67/71           51/51  68/71           identical                    1.89e-02   finite
+263: french          67  45/45  62/67           45/45  62/67           identical                    2.25e-02   finite
+263: chinese         66  47/47  63/66           47/47  63/66           identical                    1.48e-02   finite
+263: system          46  25/25  46/46           25/25  46/46           identical                    1.31e-02   finite
+263: multiturn      101  77/77  96/101          77/77  96/101          identical                    1.43e-02   finite
+263: long           110  69/69  104/110         69/69  104/110         identical                    2.47e-02   finite
+263: dump (fast, minimum 16): <work>/gpu-kit/out/muse-q2-prefill-20261213T111645Z/prefill-dump-fast.safetensors
+263: Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 96 rows
+263: Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+263: Muse-Glimmer GGUF: device reports 130303168512 free of 137438953472 bytes before loading
+263: Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+263: Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.829681 s
+263: Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+263: Muse-Glimmer GGUF: device reports 112661921792 bytes free after weights, caches and scratch
+263: [fast, served settings, A] open 3.1 s; claim 17293523008 bytes; device free 130303168512 -> 112661921792 of 137438953472; prefill fast (minimum 96 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+263: Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 96 rows
+263: Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+263: Muse-Glimmer GGUF: device reports 130273099776 free of 137438953472 bytes before loading
+263: Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+263: Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.814632 s
+263: Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+263: Muse-Glimmer GGUF: device reports 112633675776 bytes free after weights, caches and scratch
+263: [fast, served settings, B] open 3.1 s; claim 17293523008 bytes; device free 130273099776 -> 112633675776 of 137438953472; prefill fast (minimum 96 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+263: F-1 (L-T2 with fast): FAIL: margin >= 1.0 415/415, all 568/600 (94.67%); exact route 415/415, 569/600
+263: F-2 (greedy fast vs exact): pass: 8 of 8 identical, every difference at an exact margin < 0.5: yes (reported; the option ships on F-1 and F-4)
+263: F-3 (taps fast to exact, relative L2): worst 2.470e-02 (reported; expected below 3e-2)
+263: F-4 (no NaN or Inf): pass
+263: prefill tokens/s (through the last row's logits): exact 512 104.4 (4.90 s), 1925 55.3 (34.83 s); fast 512 85.1 (6.02 s), 1925 55.7 (34.58 s); fast chunk 1024
+263: 16-row append after a fast 512-row prefill: bits equal across two engines: yes; repeated in one engine: yes
+263: muse_glimmer.gpu.q4_prefill: FAILED
+1/1 Test #263: muse_glimmer.gpu.q4_prefill ......***Failed  179.68 sec
+Muse-Glimmer-30B-UD-Q4_K_XL.gguf: F32 313, Q4_K 410, Q5_K 8
+Muse-Glimmer GGUF engine: device memory claim 16.557 GB (16557287744 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.807459 s
+Muse-Glimmer GGUF: device reports 113408720896 bytes free after weights, caches and scratch
+[exact] open 3.1 s; claim 16557287744 bytes; device free 130586374144 -> 113408720896 of 137438953472; prefill exact
+dump (exact): <work>/gpu-kit/out/muse-q2-prefill-20261213T111645Z/prefill-dump-exact.safetensors
+Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 16 rows
+Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+Muse-Glimmer GGUF: device reports 130314784768 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.805509 s
+Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+Muse-Glimmer GGUF: device reports 112666382336 bytes free after weights, caches and scratch
+[fast, minimum 16] open 3.1 s; claim 17293523008 bytes; device free 130314784768 -> 112666382336 of 137438953472; prefill fast (minimum 16 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+case           ids  F-1 margin>=1 / all    (exact route)          F-2 greedy vs exact          F-3 max    F-4
+factual         70  53/53  65/70           53/53  65/70           identical                    2.04e-02   finite
+code            69  48/48  65/69           48/48  65/69           identical                    2.21e-02   finite
+arithmetic      71  51/51  67/71           51/51  68/71           identical                    1.89e-02   finite
+french          67  45/45  62/67           45/45  62/67           identical                    2.25e-02   finite
+chinese         66  47/47  63/66           47/47  63/66           identical                    1.48e-02   finite
+system          46  25/25  46/46           25/25  46/46           identical                    1.31e-02   finite
+multiturn      101  77/77  96/101          77/77  96/101          identical                    1.43e-02   finite
+long           110  69/69  104/110         69/69  104/110         identical                    2.47e-02   finite
+dump (fast, minimum 16): <work>/gpu-kit/out/muse-q2-prefill-20261213T111645Z/prefill-dump-fast.safetensors
+Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 96 rows
+Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+Muse-Glimmer GGUF: device reports 130303168512 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.829681 s
+Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+Muse-Glimmer GGUF: device reports 112661921792 bytes free after weights, caches and scratch
+[fast, served settings, A] open 3.1 s; claim 17293523008 bytes; device free 130303168512 -> 112661921792 of 137438953472; prefill fast (minimum 96 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+Muse-Glimmer GGUF fast prefill: chunks of up to 1024 rows, claim 0.736 GB (736235264 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.041 GB, BF16 chunk output 0.041 GB (allocated only without FP32 output), chunk activations 0.305 GB, hipBLASLt workspace 0.084 GB; appends of at least 96 rows
+Muse-Glimmer GGUF engine: device memory claim 17.294 GB (17293523008 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB, fast prefill 0.736 GB
+Muse-Glimmer GGUF: device reports 130273099776 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.814632 s
+Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 390594560 bytes allocated
+Muse-Glimmer GGUF: device reports 112633675776 bytes free after weights, caches and scratch
+[fast, served settings, B] open 3.1 s; claim 17293523008 bytes; device free 130273099776 -> 112633675776 of 137438953472; prefill fast (minimum 96 rows, chunk 1024, product output fp32, 390594560 bytes allocated)
+F-1 (L-T2 with fast): FAIL: margin >= 1.0 415/415, all 568/600 (94.67%); exact route 415/415, 569/600
+F-2 (greedy fast vs exact): pass: 8 of 8 identical, every difference at an exact margin < 0.5: yes (reported; the option ships on F-1 and F-4)
+F-3 (taps fast to exact, relative L2): worst 2.470e-02 (reported; expected below 3e-2)
+F-4 (no NaN or Inf): pass
+prefill tokens/s (through the last row's logits): exact 512 104.4 (4.90 s), 1925 55.3 (34.83 s); fast 512 85.1 (6.02 s), 1925 55.7 (34.58 s); fast chunk 1024
+16-row append after a fast 512-row prefill: bits equal across two engines: yes; repeated in one engine: yes
+muse_glimmer.gpu.q4_prefill: FAILED
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+gfx1151         = 179.68 sec*proc (1 test)
+gpu             = 179.68 sec*proc (1 test)
+muse_glimmer    = 179.68 sec*proc (1 test)
+prefill         = 179.68 sec*proc (1 test)
+q4              = 179.68 sec*proc (1 test)
+real            = 179.68 sec*proc (1 test)
+
+Total Test time (real) = 179.69 sec
+
+The following tests FAILED:
+	263 - muse_glimmer.gpu.q4_prefill (Failed)              gfx1151 gpu muse_glimmer prefill q4 real
+Errors while running CTest
+ctest rc=8

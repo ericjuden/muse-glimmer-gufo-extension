@@ -1,0 +1,68 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-int.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-int.build/DartConfiguration.tcl
+Test project <work>/muse-q2-int.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 246
+    Start 246: muse_glimmer.gpu.q4_tiny
+
+246: Test command: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_tiny_test "<work>/muse-q2-int/tests/fixtures/tiny"
+246: Working Directory: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build
+246: Test timeout computed to be: 1500
+246: K1 FP32     K/V: worst relative L2 1.453e-06 (short tap 7), greedy equal -> pass
+246: K1 binary16 K/V: worst relative L2 4.966e-04 (short tap 7), greedy equal -> fail
+246: G-inv appends of 5  : bit-identical
+246: G-inv appends of 16 : bit-identical
+246: G-inv one append    : bit-identical
+246: G-inv 1, 16, 5, 2   : bit-identical
+246: truncate: checked
+246: G-inv appends of 5  : bit-identical
+246: G-inv appends of 16 : bit-identical
+246: G-inv one append    : bit-identical
+246: G-inv 1, 16, 5, 2   : bit-identical
+246: truncate: checked
+246: host: EmbedRows 5.25e-08, HeadArgmax 24/24 clear rows, HeadReadout ok
+246: G-inv narrow appends of 5  : bit-identical
+246: G-inv narrow appends of 16 : bit-identical
+246: G-inv narrow one append    : bit-identical
+246: G-inv narrow 1, 16, 5, 2   : bit-identical
+246: G-inv narrow appends of 1  : bit-identical
+246: G-inv narrow appends of 2  : bit-identical
+246: G-inv narrow appends of 3  : bit-identical
+246: G-inv narrow appends of 4  : bit-identical
+246: G-inv narrow appends of 8  : bit-identical
+246: G-inv narrow 8, 3, 1, 4    : bit-identical
+246: truncate: checked
+246: G-inv narrow appends of 5  : bit-identical
+246: G-inv narrow appends of 16 : bit-identical
+246: G-inv narrow one append    : bit-identical
+246: G-inv narrow 1, 16, 5, 2   : bit-identical
+246: G-inv narrow appends of 1  : bit-identical
+246: G-inv narrow appends of 2  : bit-identical
+246: G-inv narrow appends of 3  : bit-identical
+246: G-inv narrow appends of 4  : bit-identical
+246: G-inv narrow appends of 8  : bit-identical
+246: G-inv narrow 8, 3, 1, 4    : bit-identical
+246: truncate: checked
+246: host: EmbedRows 5.25e-08, HeadArgmax 24/24 clear rows, HeadReadout ok
+246: muse_glimmer.gpu.q4_tiny: pass
+1/1 Test #246: muse_glimmer.gpu.q4_tiny .........   Passed    1.06 sec
+
+The following tests passed:
+	muse_glimmer.gpu.q4_tiny
+
+100% tests passed out of 1
+
+Label Time Summary:
+engine          =   1.06 sec*proc (1 test)
+gfx1151         =   1.06 sec*proc (1 test)
+gpu             =   1.06 sec*proc (1 test)
+muse_glimmer    =   1.06 sec*proc (1 test)
+q4              =   1.06 sec*proc (1 test)
+
+Total Test time (real) =   1.07 sec
+ctest rc=0

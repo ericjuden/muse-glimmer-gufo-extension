@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-kernels",
+ "rc": 0,
+ "started": "2026-12-13T10:48:58Z",
+ "ended": "2026-12-13T10:49:02Z",
+ "peak_gtt": 265224192,
+ "min_avail_kib": 127992088,
+ "contention": false,
+ "note": "payload finished"
+}
