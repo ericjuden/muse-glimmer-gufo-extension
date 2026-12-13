@@ -18,11 +18,7 @@
 //       embedding overrides; 16 greedy ids equal to `greedy.image` (llama.cpp
 //       CPU, same mmproj), or the first difference at reference margin < 0.5
 //       (`greedy_margin.image`, else `margin.image`).
-//       The engine factory is the one adaptation point below
-//       (MakeQuantizedEngine), compiled only with
-//       -DMUSE_GLIMMER_GPU_Q4_ENGINE once package Q2's seam is integrated;
-//       without it stage B reports "not run" and the test still exits 0 after
-//       stage A.
+//       The engine is CreateGgufEngine from the provider target.
 // Exit 77 (skipped) without a visible GPU or without the environment.
 #include <hip/hip_runtime.h>
 
@@ -46,8 +42,9 @@
 #include "test_support.hpp"
 #include "tiny_fixture.hpp"
 
-#if defined(MUSE_GLIMMER_GPU_Q4_ENGINE)
+#if !defined(MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY)
 #include "muse_glimmer/gguf/gguf_engine.hpp"
+#include "muse_glimmer/gguf/gguf_files.hpp"
 #endif
 
 namespace {
@@ -94,27 +91,35 @@ std::vector<std::uint8_t> PatternV1(std::size_t size) {
   return out;
 }
 
-#if defined(MUSE_GLIMMER_GPU_Q4_ENGINE)
-// The one adaptation point of stage B: package Q2's `gguf/gguf_engine.hpp`
-// (CreateGgufEngine(const GgufFiles&, context, error), plan section 1). Edit
-// this function at integration if the names changed; nothing else depends on
-// them.
-std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
-    const fs::path& gguf_dir, std::uint32_t context, std::string* error) {
-  const auto files = muse_glimmer::gguf::OpenGgufFiles(gguf_dir, error);
-  if (!files)
-    return nullptr;
-  return muse_glimmer::gguf::CreateGgufEngine(*files, context, error);
-}
-constexpr bool kHaveEngine = true;
-#else
+#if defined(MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY)
+// Only for builds with an image switch OFF: the provider (which holds the
+// engine and the vision sources) is not linked, so stage B cannot run.
 std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
     const fs::path&, std::uint32_t, std::string* error) {
   if (error)
-    *error = "built without the quantized engine (MUSE_GLIMMER_GPU_Q4_ENGINE)";
+    *error = "stage A only: an image-input switch is OFF in this build";
   return nullptr;
 }
-constexpr bool kHaveEngine = false;
+#else
+// The quantized engine of release 0.3.0 (gguf/gguf_engine.hpp), linked from
+// the provider target.
+std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
+    const fs::path& gguf_dir, std::uint32_t context, std::string* error) {
+  try {
+    const auto main = muse_glimmer::FindMainGguf(gguf_dir);
+    if (!main) {
+      if (error)
+        *error = "no muse-glimmer GGUF in " + gguf_dir.string();
+      return nullptr;
+    }
+    const auto files = muse_glimmer::OpenGgufFiles(*main);
+    return muse_glimmer::CreateGgufEngine(files, context, error);
+  } catch (const std::exception& failure) {
+    if (error)
+      *error = failure.what();
+    return nullptr;
+  }
+}
 #endif
 
 int Run() {
@@ -183,11 +188,6 @@ int Run() {
                  "V-Q features close to llama.cpp's");
   } catch (const std::out_of_range&) {
     std::cout << "llama.cpp's image features are not in the capture\n";
-  }
-  if (!kHaveEngine) {
-    std::cout << "stage B not run: this build has no quantized engine "
-                 "(MUSE_GLIMMER_GPU_Q4_ENGINE)\n";
-    return check.Finish("muse_glimmer.gpu.q4_vision (stage A)");
   }
   const auto ids64 = t::ReadInt64(ref("ids.image"));
   const auto greedy = t::ReadInt64(ref("greedy.image"));

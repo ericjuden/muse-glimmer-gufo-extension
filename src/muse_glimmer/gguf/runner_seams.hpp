@@ -4,10 +4,8 @@
 //  - the engine: package Q2's `CreateGgufEngine` (muse_glimmer/gguf/gguf_engine.hpp);
 //  - the drafter: package Q7's `CreateHipDrafter` (muse_glimmer/draft/drafter.hpp).
 //
-// Each is used when its header exists (`__has_include`); otherwise a stand-in
-// returns null with a message that names the missing package, so this branch
-// builds and fails clearly instead of linking nothing. The stand-ins are
-// deleted at integration (package Q8): nothing else changes.
+// Both are compiled in (the integrated tree has no stand-ins): the engine is
+// the device engine, the drafter the HIP drafter.
 #pragma once
 
 #include <cstddef>
@@ -19,10 +17,6 @@
 #include "muse_glimmer/gguf/spec_decoder.hpp"
 
 namespace muse_glimmer::gguf {
-
-// True when the real engine / drafter are compiled in.
-bool HaveEngine();
-bool HaveDrafter();
 
 // The device engine for the main file, K/V room for `context` positions. Null
 // and `*error` set when there is none or the device cannot hold the model.

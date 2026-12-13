@@ -139,7 +139,7 @@ llama.cpp b11719's `muse-glimmer.cpp`, not from this repository's C++
 a Python 3.13 environment with torch 2.14.1 (CPU), numpy 2.5.3 and
 safetensors, no network. `muse_glimmer.gguf_reference_tiny` runs the C++
 `ReferenceEngine` from the GGUF (`LoadGgufReference`, CPU dequantization in
-`reference_dequant.cpp`) and checks it against the capture (relative L2 <= 1e-5
+the vendored `ggml_dequant.cpp`) and checks it against the capture (relative L2 <= 1e-5
 on every tap and the logits, greedy ids equal, incremental append equal to one
 full append to 1e-6, dequantization equal to gguf-py bit for bit) and runs eight
 negative controls (the four named in the plan: q-norm weight ignored, post-norm

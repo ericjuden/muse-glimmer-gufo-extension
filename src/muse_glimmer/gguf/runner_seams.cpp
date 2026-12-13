@@ -10,22 +10,12 @@
 #include <stdexcept>
 #include <vector>
 
-#if __has_include("muse_glimmer/gguf/gguf_engine.hpp")
-#include "muse_glimmer/gguf/gguf_engine.hpp"
-#include "muse_glimmer/gguf/gguf_files.hpp"
-#define MUSE_GLIMMER_SEAM_ENGINE 1
-#endif
-#if __has_include("muse_glimmer/draft/drafter.hpp")
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/drafter.hpp"
-#define MUSE_GLIMMER_SEAM_DRAFTER 1
-#endif
+#include "muse_glimmer/gguf/gguf_engine.hpp"
+#include "muse_glimmer/gguf/gguf_files.hpp"
 
 namespace muse_glimmer::gguf {
-
-#if defined(MUSE_GLIMMER_SEAM_ENGINE)
-
-bool HaveEngine() { return true; }
 
 std::unique_ptr<Engine> MakeEngine(const Components& components,
                                    std::size_t context, std::string* error) {
@@ -39,22 +29,6 @@ std::unique_ptr<Engine> MakeEngine(const Components& components,
   }
 }
 
-#else
-
-bool HaveEngine() { return false; }
-
-std::unique_ptr<Engine> MakeEngine(const Components&, std::size_t,
-                                   std::string* error) {
-  if (error)
-    *error =
-        "the Muse-Glimmer GGUF engine is not part of this build (package Q2, "
-        "gguf/gguf_engine.hpp); there is no CPU serving path";
-  return nullptr;
-}
-
-#endif
-
-#if defined(MUSE_GLIMMER_SEAM_DRAFTER) && defined(MUSE_GLIMMER_SEAM_ENGINE)
 
 namespace {
 
@@ -107,8 +81,6 @@ private:
 
 }  // namespace
 
-bool HaveDrafter() { return true; }
-
 std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
                                          Engine& engine, std::size_t context,
                                          std::uint64_t* state_bytes_per_token,
@@ -147,20 +119,5 @@ std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
   }
 }
 
-#else
-
-bool HaveDrafter() { return false; }
-
-std::unique_ptr<DraftSource> MakeDrafter(const Components&, Engine&,
-                                         std::size_t, std::uint64_t*,
-                                         std::string* error) {
-  if (error)
-    *error =
-        "the DFlash drafter is not part of this build (package Q7, "
-        "draft/drafter.hpp); use --muse-draft-max 0";
-  return nullptr;
-}
-
-#endif
 
 }  // namespace muse_glimmer::gguf

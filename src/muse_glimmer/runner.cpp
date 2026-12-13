@@ -28,6 +28,7 @@
 #include "runner_options.hpp"
 #include "session.hpp"
 #include "tokenizer.hpp"
+#include "vision/gguf_hook.hpp"
 
 namespace muse_glimmer {
 namespace e = gufo::ext;
@@ -728,9 +729,17 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     // The sampling defaults are those of the model's generation_config.json
     // (temperature 1.0, top_p 0.95, top_k 64), which the GGUF does not carry.
     setup.sampling = SamplingDefaultsFor(GenerationConfig{});
-    setup.image_error =
-        "Muse-Glimmer image input is not enabled for the quantized model in "
-        "this build (text only)";
+    // Image input: the released BF16 tower fed from mmproj-kquant.gguf (null,
+    // with the reason in image_error, without the file or in a text-only build).
+    if (components.mmproj) {
+      std::string image_error;
+      setup.image_hook = CreateGgufImageHook(*components.mmproj, &image_error);
+      setup.image_error = std::move(image_error);
+    } else {
+      setup.image_error =
+          "Muse-Glimmer image input needs the vision projector "
+          "(mmproj-kquant.gguf, option --muse-mmproj) beside the model";
+    }
     setup.weight_bytes =
         static_cast<std::size_t>(components.model.tensor_bytes);
     setup.identity_bytes =

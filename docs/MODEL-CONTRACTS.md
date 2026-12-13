@@ -732,7 +732,7 @@ position table side 32, `rope_theta` 10000 and the feature norm eps 1e-5 of
 `config.json` as constants (they are checked only indirectly, by V-Q).
 F32 tensors are rounded to BF16 (nearest even; the checkpoint's BF16 values
 survive F32 exactly). Q4_K and Q6_K are dequantized in FP32 on the CPU
-(`vision/kquant_dequant.cpp`) and rounded once to BF16.
+(`vision/kquant_dequant.hpp` over the vendored `ggml_dequant.cpp`) and rounded once to BF16.
 
 The preprocessing of llama.cpp (resize filter, size rule) is not claimed to
 equal the torchvision Lanczos path used here; V-Q uses a 448 x 448 image

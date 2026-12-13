@@ -18,39 +18,15 @@
 
 #include "../engine.hpp"
 
-#if __has_include("../gguf/gguf_engine.hpp")
-// The engine package (Q2) declares DraftHost next to the engine that
-// implements it.
-#include "../gguf/gguf_engine.hpp"
-#define MUSE_GLIMMER_DRAFT_HOST_FROM_ENGINE 1
-#endif
+#include "../gguf/draft_host.hpp"
+
+// DraftHost (gguf/draft_host.hpp) is the one declaration of the seam between
+// the target engine and the drafter. The drafter has no embedding table and no
+// head of its own: it borrows the target's (llama.cpp src/models/dflash.cpp:947
+// and :1063). The device drafter reads the target's raw token_embd rows through
+// GgufEngine::RawEmbedRows; see docs/MODEL-CONTRACTS.md, "Block input".
 
 namespace muse_glimmer {
-
-using TokenId = std::int32_t;
-
-#ifndef MUSE_GLIMMER_DRAFT_HOST_FROM_ENGINE
-// Stand-in with the signatures fixed in the plan ("Seams"), used until the
-// engine package lands; the integration drops it.
-//
-// The drafter has no embedding table and no head of its own: it borrows the
-// target's (llama.cpp src/models/dflash.cpp:947 and :1063).
-class DraftHost {
-public:
-  virtual ~DraftHost() = default;
-
-  // The target's token_embd rows for `ids` as FP32, row-major
-  // [ids.size()][hidden], as the DFlash graph reads them (ggml_get_rows of
-  // token_embd, no scale and no norm: docs/MODEL-CONTRACTS.md, "Block input").
-  virtual std::vector<float> EmbedRows(std::span<const TokenId> ids) = 0;
-
-  // The target's output.weight applied to `normed_rows` ([n_rows][hidden],
-  // already through the drafter's output_norm), argmax per row (lowest id on
-  // ties). The target's logit scale and soft cap are monotonic and skipped.
-  virtual std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
-                                          std::size_t n_rows) = 0;
-};
-#endif
 
 // One sequence's drafter state: the injected context features (per-layer K/V
 // of every position the target has computed) and nothing else; a Propose does

@@ -126,17 +126,18 @@ endif()
 # ---- end P3 ----------------------------------------------------------------
 
 # ---- Q3 cpuref: FP32 CPU reference of the GGUF graph (muse-q4) -------------
-# TEST-ONLY: reference.cpp, reference_gguf.cpp and reference_dequant.cpp are
-# never sources of a provider target. reference_dequant.cpp is a private,
-# credited copy of Gufo v0.41.0 ggml_dequant.cpp (MIT); it is compiled without
-# fused multiply-add so its results equal gguf-py's bit for bit.
+# TEST-ONLY: reference.cpp and reference_gguf.cpp are never sources of a
+# provider target. The one CPU dequantizer of the tree is the vendored Gufo
+# v0.41.0 ggml_dequant.cpp (MIT); it is compiled without fused multiply-add so
+# its results equal gguf-py's bit for bit (set_source_files_properties below,
+# directory-wide).
 gufo_extension_target(
   NAME muse_glimmer_gguf_reference_tiny_test
   SOURCES
     tests/gguf_reference_tiny_test.cpp
     src/muse_glimmer/reference.cpp
     src/muse_glimmer/reference_gguf.cpp
-    src/muse_glimmer/reference_dequant.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
     src/muse_glimmer/config.cpp
     src/muse_glimmer/safetensors.cpp
     src/muse_glimmer/model_files.cpp
@@ -144,7 +145,8 @@ gufo_extension_target(
 )
 if(TARGET muse_glimmer_gguf_reference_tiny_test)
   target_include_directories(muse_glimmer_gguf_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
-  set_source_files_properties("${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/reference_dequant.cpp"
+  target_include_directories(muse_glimmer_gguf_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties("${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/ggml_dequant.cpp"
     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
   add_test(NAME muse_glimmer.gguf_reference_tiny COMMAND muse_glimmer_gguf_reference_tiny_test
     "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
@@ -380,7 +382,7 @@ endif()
 # ---- Q6: image input for the quantized model (added by q4/vision) ----------
 # The released BF16 tower fed from mmproj-kquant.gguf: header validation, the
 # tensor map, bounded Q4_K/Q6_K -> BF16 dequantization (vision/mmproj_gguf.*,
-# vision/kquant_dequant.*) and the gguf provider's image hook
+# vision/kquant_dequant.hpp, over the vendored ggml_dequant.cpp) and the gguf provider's image hook
 # (vision/gguf_hook.cpp, built on the tower hook shared with the released
 # path). MUSE_GLIMMER_GGUF_IMAGE_INPUT=OFF builds the text-only provider:
 # gguf_hook_none.cpp stands in, so call sites do not change. The tests are
@@ -389,7 +391,7 @@ option(MUSE_GLIMMER_GGUF_IMAGE_INPUT
   "Image input for the quantized model (mmproj-kquant.gguf on the vision tower)" ON)
 set(_muse_glimmer_mmproj_cpu
   "${_muse_glimmer_root}/vision/mmproj_gguf.cpp"
-  "${_muse_glimmer_root}/vision/kquant_dequant.cpp")
+  "${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/ggml_dequant.cpp")
 
 if(TARGET gufo_muse_glimmer_hip)
   if(MUSE_GLIMMER_GGUF_IMAGE_INPUT)
@@ -419,7 +421,7 @@ gufo_extension_target(
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
 )
 if(TARGET muse_glimmer_mmproj_map_test)
-  target_include_directories(muse_glimmer_mmproj_map_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_include_directories(muse_glimmer_mmproj_map_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
   # Offline: a synthetic mmproj written by the test.
   add_test(NAME muse_glimmer.mmproj_map_synthetic COMMAND muse_glimmer_mmproj_map_test synthetic)
   set_tests_properties(muse_glimmer.mmproj_map_synthetic PROPERTIES LABELS "muse_glimmer;cpu;vision")
@@ -430,19 +432,35 @@ if(TARGET muse_glimmer_mmproj_map_test)
     LABELS "muse_glimmer;cpu;vision;real" SKIP_RETURN_CODE 77)
 endif()
 
-# V-Q on the device (tests/vision/gpu_q4_vision_test.cpp).
-gufo_extension_target(
-  NAME muse_glimmer_gpu_q4_vision_test
-  SOURCES
-    tests/vision/gpu_q4_vision_test.cpp
-    ${_muse_glimmer_mmproj_cpu}
-    ${_muse_glimmer_vision_cpu}
-    ${_muse_glimmer_vision_device}
-    ${_muse_glimmer_model_cpu}
-  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
-)
+# V-Q on the device (tests/vision/gpu_q4_vision_test.cpp). Stage A needs no
+# engine; stage B runs the quantized engine, which the test takes from the
+# provider target (that target then also supplies the vision sources). With
+# an image switch OFF the provider does not hold them, so the test is built
+# from its own sources and stops after stage A.
+if(MUSE_GLIMMER_IMAGE_INPUT AND MUSE_GLIMMER_GGUF_IMAGE_INPUT)
+  gufo_extension_target(
+    NAME muse_glimmer_gpu_q4_vision_test
+    SOURCES tests/vision/gpu_q4_vision_test.cpp
+    LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+  )
+else()
+  gufo_extension_target(
+    NAME muse_glimmer_gpu_q4_vision_test
+    SOURCES
+      tests/vision/gpu_q4_vision_test.cpp
+      ${_muse_glimmer_mmproj_cpu}
+      ${_muse_glimmer_vision_cpu}
+      ${_muse_glimmer_vision_device}
+      ${_muse_glimmer_model_cpu}
+    LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+  )
+  if(TARGET muse_glimmer_gpu_q4_vision_test)
+    target_compile_definitions(muse_glimmer_gpu_q4_vision_test PRIVATE
+      MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY=1)
+  endif()
+endif()
 if(TARGET muse_glimmer_gpu_q4_vision_test)
-  target_include_directories(muse_glimmer_gpu_q4_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_include_directories(muse_glimmer_gpu_q4_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
   set_target_properties(muse_glimmer_gpu_q4_vision_test PROPERTIES
     HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
   add_test(NAME muse_glimmer.gpu.q4_vision COMMAND muse_glimmer_gpu_q4_vision_test)
@@ -650,8 +668,9 @@ endif()
 # CPU mirror of the kernels: llama.cpp's dequantization (transcribed), the
 # vendored test-only oracle and the vendored device decode bit for bit on
 # hand-built blocks; host mirrors of the kernels' summation order. With --real
-# the same on bytes of every (type, shape) class of the real file. TEST-ONLY:
-# ggml_dequant.cpp is never a source of a provider target.
+# the same on bytes of every (type, shape) class of the real file. The same
+# ggml_dequant.cpp is the tree's one CPU dequantizer: the mmproj loader of the
+# provider and all CPU references and tests use it.
 gufo_extension_target(
   NAME muse_glimmer_gguf_kquant_cpu_test
   SOURCES tests/gguf_kquant_cpu_test.cpp ${_muse_glimmer_gguf_cpu} ${_muse_glimmer_gguf_oracle}
@@ -735,9 +754,8 @@ endif()
 # CPU only. The drafter files and the interface (draft/dflash_files.*,
 # draft/drafter.hpp) and the speculation loop (draft/speculation.*) are HIP-free
 # and are linked into the provider target by integration (package Q8), after the
-# device drafter (Q7) and the engine (Q2) land. dflash_reference.* and
-# dflash_dequant.* are TEST-ONLY: they are sources of the test targets below and
-# never of a provider target.
+# device drafter (Q7) and the engine (Q2) land. dflash_reference.* is
+# TEST-ONLY: a source of the test targets below, never of a provider target.
 set(_muse_glimmer_draft_files
   "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft/dflash_files.cpp")
 
@@ -760,14 +778,13 @@ if(TARGET muse_glimmer_dflash_files_test)
     LABELS "muse_glimmer;cpu;draft;real" SKIP_RETURN_CODE 77)
 endif()
 
-# TEST-ONLY: dflash_reference.cpp and dflash_dequant.cpp are never a source of a
-# provider target.
+# TEST-ONLY: dflash_reference.cpp is never a source of a provider target.
 gufo_extension_target(
   NAME muse_glimmer_dflash_reference_tiny_test
   SOURCES
     tests/dflash_reference_tiny_test.cpp
     src/muse_glimmer/draft/dflash_reference.cpp
-    src/muse_glimmer/draft/dflash_dequant.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
     ${_muse_glimmer_draft_files}
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
 )
@@ -848,8 +865,8 @@ endif()
 # draft/drafter.hpp) and the drafter file binder go into the provider target;
 # the runner's seam (gguf/runner_seams.cpp, package Q5) calls them. The
 # projections run through the vendored kernels of package Q2 (gguf_ops); the
-# drafter's own kernels keep P4's options. dflash_reference.cpp,
-# dflash_dequant.cpp and speculation.cpp are TEST-ONLY sources below (the
+# drafter's own kernels keep P4's options. dflash_reference.cpp
+# and speculation.cpp are TEST-ONLY sources below (the
 # provider has its own loop, gguf/spec_decoder.cpp).
 set(_muse_q7_draft "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft")
 if(TARGET gufo_muse_glimmer_hip)
@@ -890,7 +907,7 @@ gufo_extension_target(
   SOURCES
     tests/gpu_dflash_tiny_test.cpp
     src/muse_glimmer/draft/dflash_reference.cpp
-    src/muse_glimmer/draft/dflash_dequant.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
     src/muse_glimmer/draft/speculation.cpp
   LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
 )
