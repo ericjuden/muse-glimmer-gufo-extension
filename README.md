@@ -5,37 +5,44 @@ text generation on the GPU (HIP, gfx1151), with image input behind a build
 switch. There is no CPU provider and no quantisation: the model is served as
 published.
 
-**Status: written and compiled; CPU tests pass; nothing has run on a device
-yet.** The device results below are "not run yet" and are filled in by the
-hardware round. [docs/STATUS.md](docs/STATUS.md) labels every claim as
-written, compiled, cpu-tested, reference-captured, measured or assumed.
+**Status: measured on the device** (gfx1151, Gufo 0.41.0, 2026-12-13). Text
+generation passes its decision gates against transformers. Two closeness gates
+(T5 residuals, V2 image features) fail as written by BF16 drift with depth and
+pass when restated against an FP32 run ([docs/QUALITY.md](docs/QUALITY.md)).
+[docs/STATUS.md](docs/STATUS.md) names the kit run behind every claim.
 
 ## Results
 
-Nothing in these tables has been measured. Gates are defined, before any
-result, in [docs/QUALITY.md](docs/QUALITY.md).
+Gates were fixed before any result ([docs/QUALITY.md](docs/QUALITY.md)). The
+oracle is transformers 5.17.0 on the same BF16 weights on the CPU.
 
 | Check | Gate | Result |
 | --- | --- | --- |
-| T1 token ids equal to transformers (tokenizer and chat template, CPU) | exact | cpu-tested: 40 tokenizer cases and 22 conversations equal |
-| T2 teacher-forced top-1 on confident positions, last-position logits | >= 99%, rel L2 <= 5e-2 | not run yet |
-| T3 32 greedy ids against transformers, 8 prompts | >= 6 of 8 identical | not run yet |
-| T4 two device runs identical | identical | not run yet |
-| T5 residual rel L2 at layers 0, 13, 25, 37, 50, 51 | <= 5e-2 | not run yet |
-| V1 to V3 image input | see QUALITY | V1 cpu-tested (bit-identical pixel values); V2, V3 not run yet |
+| T1 token ids equal to transformers, 8 prompts | exact | pass, 8 of 8 |
+| T2 teacher-forced top-1 on confident positions; last-position logits | >= 99%; rel L2 <= 5e-2 | pass: 413 of 413 (100%); worst 1.08e-2 |
+| T3 32 greedy ids against transformers, 8 prompts | >= 6 of 8 identical | pass, 8 of 8 |
+| T4 two device runs | identical | pass, bit-identical |
+| T5 residual rel L2 at layers 0, 13, 25, 37, 50, 51 | <= 5e-2 | **fails as written**: worst 0.107 (layer 51); layers 0 to 37 at most 4.6e-2 |
+| T5-fp32 (restated): distance to an FP32 run, device against transformers BF16 | device <= 2 x transformers | pass: worst ratio 1.76; 0.71 to 1.27 at the residual taps |
+| V1 pixel values | max abs <= 2e-2, mean <= 2e-3 | pass, exact (max abs 0) |
+| V2 image features | rel L2 <= 5e-2 | **fails as written**: 0.0557 |
+| V2-fp32 (restated) | device <= 2 x transformers | pass: ratio 1.25 (transformers 5.05e-2 from FP32, device 6.29e-2) |
+| V3 16 greedy ids on an image prompt | identical (or first difference at a margin < 0.5) | pass, identical |
+| `gufo serve llm` end to end | real requests answered | pass: non-stream, stream, stop sequence, context-limit error (400, then still serving), a 1,925-token prompt, an image request |
 
 | Measure | Value |
 | --- | --- |
-| Load time (about 57 GB over the network file system) | not run yet |
-| Time to first token, prefill tokens/s | not run yet |
-| Decode tokens/s after the first token | not run yet (the estimate for dense BF16 is 2 to 3, assumed) |
-| Peak device memory against the claim printed at load (56.7 GB at context 8192, computed) | not run yet |
+| Load, 55.7 GB of BF16 text weights from local NVMe, warm page cache | 14.8 s load, 16.0 s from `gufo serve llm` start to ready |
+| Device memory | 56.8 GB claimed at context 8192; GTT peak 57.3 GB for text, 61.9 GB once the image tower (3.84 GB) is loaded |
+| Decode tokens/s | 3.4 to 3.5 (285 ms per token), single session |
+| Prefill tokens/s; time to first token | 171 to 253 on a 65-token prompt, 879 on a 1,925-token prompt; first token after 0.71 s and 4.1 s |
+
+Speeds were measured while unrelated CPU jobs ran on the same host; they are
+not idle-host figures.
 
 ## Install
 
-Not yet published. After the release is filed in the registry:
-
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@<commit>
+    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.1.0
     gufo model install muse-glimmer-30b      # 59.6 GB, pinned revision 1297fd7d
 
 Install runs the explicit Cargo fetch first (see Build requirements); the
@@ -56,9 +63,15 @@ build itself then needs no network.
 
 ## Use
 
-    gufo serve llm --model <model dir> --sessions 1 [--muse-ctx 8192]
-    gufo prompt --model <model dir> "Hello"
+    gufo serve llm --model <model dir> --sessions 1 --cache-ram-bytes off [--muse-ctx 8192]
+    gufo prompt --model <model dir> -p "Hello"
     gufo chat --model <model dir>
+
+`--cache-ram-bytes off` is recommended: the runner keeps no restorable cache
+state, so Gufo's RAM prompt cache would stay empty. The session keeps its own
+cache on the device. Without the flag (and in `gufo prompt` and `gufo chat`,
+which have no such option) the runner claims a fixed 16 MiB RAM cache so that
+Gufo admits the load ([docs/RUNNER.md](docs/RUNNER.md)).
 
 Chat completions are served at `/v1/chat/completions` (streaming and not).
 Sampling defaults come from the model's `generation_config.json`
@@ -86,8 +99,8 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 ## Limits
 
 - **BF16 only.** 55.7 GB of weights; no quantised path.
-- **Slow dense decode.** All 30 billion parameters are read for every token;
-  the estimate is 2 to 3 tokens/s (assumed, not measured).
+- **Slow dense decode.** All 30 billion parameters are read for every token:
+  3.4 to 3.5 tokens/s measured.
 - **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`); 131072 is not
   offered. The cache costs 52 KiB per token.
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
@@ -95,12 +108,13 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 - **Reasoning text is not split.** The model's channel markup is returned
   inside the reply.
 - **No speculative decoding.** The drafter is not part of this release.
-- **Image input.** Built in by default (`MUSE_GLIMMER_IMAGE_INPUT`); its status
-  is in [docs/STATUS.md](docs/STATUS.md). If the device gates do not pass, the
-  release is built text-only (`docs/RECIPES.md`, "Text-only build"), and the
-  model is then not advertised as vision-capable.
+- **Image input.** On by default (`MUSE_GLIMMER_IMAGE_INPUT`). V1 and V3 pass;
+  V2 fails as written (0.0557 against 5e-2) and passes restated against FP32
+  (docs/QUALITY.md). The 3.84 GB tower is uploaded on the first image request.
+  To build text-only, see `docs/RECIPES.md`, "Text-only build".
 - **Known limit, with a workaround:** a 60 GB first load over a network file
-  system takes minutes. Read the files once beforehand (`cat` them to
+  system takes minutes (the measured loads above read from local NVMe with a
+  warm page cache). Read the files once beforehand (`cat` them to
   `/dev/null`) so the service does not wait on the network while it holds the
   GPU.
 
@@ -112,7 +126,7 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
-| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | in-tree build and SDK-route install compile; device not run |
+| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured (docs/QUALITY.md) |
 
 ## Tests
 

@@ -1,0 +1,112 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 224
+    Start 224: muse_glimmer.gpu.tiny
+
+224: Test command: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_tiny_test "<work>/muse-glimmer-gufo-extension/tests/fixtures"
+224: Working Directory: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build
+224: Test timeout computed to be: 1500
+224: Muse-Glimmer device memory claim (context 64, prefill chunk 64 rows):
+224:   weights                   371808 bytes    0.000 GB
+224:   kv cache                   32768 bytes    0.000 GB
+224:   rope tables                 1024 bytes    0.000 GB
+224:   activations                71936 bytes    0.000 GB
+224:   scores                     32768 bytes    0.000 GB
+224:   repeated values             4096 bytes    0.000 GB
+224:   blas workspace          83886080 bytes    0.084 GB
+224:   logits                     55296 bytes    0.000 GB
+224:   kept rows                   6144 bytes    0.000 GB
+224:   total                   84461920 bytes    0.084 GB
+224: 
+224: Muse-Glimmer: device reports 130586374144 free of 137438953472 bytes before loading
+224: Muse-Glimmer: allocated 371808 device bytes for 99 text tensors; uploading
+224: Muse-Glimmer: uploaded 371808 weight bytes in 0.128328 s
+224: Muse-Glimmer: device reports 130190135296 bytes free after weights, caches and scratch
+224: case short: 12 tokens
+224:   full       short    tap 0      device 9.320e-03 torch-bf16 9.320e-03 ok
+224:   full       short    tap 1      device 1.777e-02 torch-bf16 1.777e-02 ok
+224:   full       short    tap 2      device 2.571e-02 torch-bf16 2.571e-02 ok
+224:   full       short    tap 3      device 3.808e-02 torch-bf16 3.808e-02 ok
+224:   full       short    tap 4      device 4.091e-02 torch-bf16 4.091e-02 ok
+224:   full       short    tap 5      device 4.569e-02 torch-bf16 4.569e-02 ok
+224:   full       short    tap 6      device 4.948e-02 torch-bf16 4.948e-02 ok
+224:   full       short    tap 7      device 5.296e-02 torch-bf16 5.296e-02 ok
+224:   full       short    logits     device 5.045e-02 torch-bf16 5.045e-02 ok
+224:   step1      short    tap 0      device 9.320e-03 torch-bf16 9.320e-03 ok
+224:   step1      short    tap 1      device 1.777e-02 torch-bf16 1.777e-02 ok
+224:   step1      short    tap 2      device 2.571e-02 torch-bf16 2.571e-02 ok
+224:   step1      short    tap 3      device 3.808e-02 torch-bf16 3.808e-02 ok
+224:   step1      short    tap 4      device 4.091e-02 torch-bf16 4.091e-02 ok
+224:   step1      short    tap 5      device 4.569e-02 torch-bf16 4.569e-02 ok
+224:   step1      short    tap 6      device 4.948e-02 torch-bf16 4.948e-02 ok
+224:   step1      short    tap 7      device 5.296e-02 torch-bf16 5.296e-02 ok
+224:   step1      short    logits     device 5.045e-02 torch-bf16 5.045e-02 ok
+224:   step1 vs full: max relative L2 0.000e+00 (bit-identical)
+224:   step5      short    tap 0      device 9.320e-03 torch-bf16 9.320e-03 ok
+224:   step5      short    tap 1      device 1.777e-02 torch-bf16 1.777e-02 ok
+224:   step5      short    tap 2      device 2.571e-02 torch-bf16 2.571e-02 ok
+224:   step5      short    tap 3      device 3.808e-02 torch-bf16 3.808e-02 ok
+224:   step5      short    tap 4      device 4.091e-02 torch-bf16 4.091e-02 ok
+224:   step5      short    tap 5      device 4.569e-02 torch-bf16 4.569e-02 ok
+224:   step5      short    tap 6      device 4.948e-02 torch-bf16 4.948e-02 ok
+224:   step5      short    tap 7      device 5.296e-02 torch-bf16 5.296e-02 ok
+224:   step5      short    logits     device 5.045e-02 torch-bf16 5.045e-02 ok
+224:   step5 vs full: max relative L2 0.000e+00 (bit-identical)
+224:   greedy short: 8/8 equal to fp32, 5/8 to bf16 (not gated)
+224: case window: 24 tokens
+224:   full       window   tap 0      device 1.052e-02 torch-bf16 1.052e-02 ok
+224:   full       window   tap 1      device 1.862e-02 torch-bf16 1.862e-02 ok
+224:   full       window   tap 2      device 2.367e-02 torch-bf16 2.367e-02 ok
+224:   full       window   tap 3      device 3.030e-02 torch-bf16 3.030e-02 ok
+224:   full       window   tap 4      device 3.589e-02 torch-bf16 3.589e-02 ok
+224:   full       window   tap 5      device 4.306e-02 torch-bf16 4.306e-02 ok
+224:   full       window   tap 6      device 4.959e-02 torch-bf16 4.959e-02 ok
+224:   full       window   tap 7      device 6.766e-02 torch-bf16 6.766e-02 ok
+224:   full       window   logits     device 6.817e-02 torch-bf16 6.817e-02 ok
+224:   step1      window   tap 0      device 1.052e-02 torch-bf16 1.052e-02 ok
+224:   step1      window   tap 1      device 1.862e-02 torch-bf16 1.862e-02 ok
+224:   step1      window   tap 2      device 2.367e-02 torch-bf16 2.367e-02 ok
+224:   step1      window   tap 3      device 3.030e-02 torch-bf16 3.030e-02 ok
+224:   step1      window   tap 4      device 3.589e-02 torch-bf16 3.589e-02 ok
+224:   step1      window   tap 5      device 4.306e-02 torch-bf16 4.306e-02 ok
+224:   step1      window   tap 6      device 4.959e-02 torch-bf16 4.959e-02 ok
+224:   step1      window   tap 7      device 6.766e-02 torch-bf16 6.766e-02 ok
+224:   step1      window   logits     device 6.817e-02 torch-bf16 6.817e-02 ok
+224:   step1 vs full: max relative L2 0.000e+00 (bit-identical)
+224:   step5      window   tap 0      device 1.052e-02 torch-bf16 1.052e-02 ok
+224:   step5      window   tap 1      device 1.862e-02 torch-bf16 1.862e-02 ok
+224:   step5      window   tap 2      device 2.367e-02 torch-bf16 2.367e-02 ok
+224:   step5      window   tap 3      device 3.030e-02 torch-bf16 3.030e-02 ok
+224:   step5      window   tap 4      device 3.589e-02 torch-bf16 3.589e-02 ok
+224:   step5      window   tap 5      device 4.306e-02 torch-bf16 4.306e-02 ok
+224:   step5      window   tap 6      device 4.959e-02 torch-bf16 4.959e-02 ok
+224:   step5      window   tap 7      device 6.766e-02 torch-bf16 6.766e-02 ok
+224:   step5      window   logits     device 6.817e-02 torch-bf16 6.817e-02 ok
+224:   step5 vs full: max relative L2 0.000e+00 (bit-identical)
+224:   greedy window: 5/8 equal to fp32, 2/8 to bf16 (not gated)
+224:   device softcap  65282 exact, 0 explained, 0 unexplained
+224:   device silu     65282 exact, 0 explained, 0 unexplained
+224:   device sigmoid  65282 exact, 0 explained, 0 unexplained
+224: muse_glimmer.gpu.tiny ok
+1/1 Test #224: muse_glimmer.gpu.tiny ............   Passed    0.70 sec
+
+The following tests passed:
+	muse_glimmer.gpu.tiny
+
+100% tests passed out of 1
+
+Label Time Summary:
+engine          =   0.70 sec*proc (1 test)
+gfx1151         =   0.70 sec*proc (1 test)
+gpu             =   0.70 sec*proc (1 test)
+muse_glimmer    =   0.70 sec*proc (1 test)
+
+Total Test time (real) =   0.74 sec
+ctest rc=0

@@ -80,19 +80,24 @@ ssh HOST "cd $W && ~/.local/bin/runtime-test --allow-gpu /dev/dri/renderD128 -- 
   env WAIT=3600 bash --noprofile --norc $K/gpu_job.sh <step-id> $K/payloads/<payload>.sh <max_s> <need_GiB>"
 ```
 
-Run it in the background and wait for the completion notice. Exit 75 or 76
+The payloads read the weights from `$MUSE_LIBRARY/gufoext-muse-glimmer-30b`
+(and the lens from `$MUSE_LIBRARY/gufoext-muse-glimmer-30b-jacobian-lens`); set
+`MUSE_LIBRARY` in the `env` of the job command. Run it in the background and wait for the completion notice. Exit 75 or 76
 means the lane was busy or production loaded a model: wait a few minutes and
 retry. Output is `$K/out/<step-id>-<utc>/`.
 
 | Step | Payload | max_s | need_GiB | Notes |
 | --- | --- | ---: | ---: | --- |
-| reference capture (CPU lane) | `muse-ref-v1.sh` | 4500 | 76 | launch with `LANE=cpu`, see 3 |
+| reference capture (CPU lane) | `muse-ref-v1.sh` | 4500 | 16 | launch with `LANE=cpu`, see 3. The weights are mapped, not counted: the process held 59.8 GB resident including the mapping, and free memory fell by about 1.5 GiB |
+| FP32 calibration (CPU lane) | `muse-ref-fp32.sh` | 2400 | 16 | ran under a 16 GiB memory cap (37.6 GB resident counting the mapped weights); 199 s for the 10 cases. Run it under `ref.lock` instead, see 3 |
 | `muse-gpu-tiny` | `muse-gpu-tiny.sh` | 300 | 8 | G1-G7 |
-| `muse-gpu-parity` | `muse-gpu-parity.sh` | 2400 | 70 | T4, then T1/T2/T3/T5 through `compare_reference.py` |
-| `muse-gpu-bisect` | `muse-gpu-bisect.sh` | 1800 | 70 | only after a parity failure; `MUSE_CASE=<case>` |
-| `muse-gpu-serve` | `muse-gpu-serve.sh` | 1500 | 70 | `MUSE_MODULES=<M>`; with `MUSE_IMAGE=<png>` also one image request (72) |
-| `muse-gpu-vision` | `muse-gpu-vision.sh` | 1500 | 72 | V1, V2, V3; only after parity passed |
+| `muse-gpu-parity` | `muse-gpu-parity.sh` | 2400 | 60 | T4, then T1/T2/T3/T5 through `compare_reference.py`; GTT peak 57.2 GB |
+| `muse-gpu-bisect` | `muse-gpu-bisect.sh` | 1800 | 60 | every layer of the lens cases; `MUSE_CASE=<cases>`; then `tools/bisect_taps.py` |
+| `muse-gpu-serve` | `muse-gpu-serve.sh` | 1500 | 60 | `MUSE_MODULES=<M>`; with `MUSE_IMAGE=<png>` also one image request (64) |
+| `muse-gpu-vision` | `muse-gpu-vision.sh` | 1500 | 64 | V1, V2 (dumps the device features to `vision-features.f32`), V3 |
 | `muse-gpu-u1` | `muse-gpu-u1.sh` | 4200 | 60 | one lane acquisition: tiny; parity (if the capture exists); the all-tap bisect if parity failed, vision if it passed; serve (with the image request if vision passed). Stops after a tiny failure; `MUSE_MODULES=<M>` |
+| `muse-gpu-u2` | `muse-gpu-u2.sh` | 3000 | 60 | bisect, vision, serve |
+| `muse-gpu-u3` | `muse-gpu-u3.sh` | 2400 | 64 | vision (with the feature dump), serve with the image request |
 
 A payload exits 3 when a precondition is missing (nothing ran) and 4 when its
 ctest skipped (also nothing ran). Neither is a pass.
@@ -126,6 +131,27 @@ ssh HOST "cat $LIB/gufoext-muse-glimmer-30b/*.safetensors > /dev/null"
    over 5e-2 (docs/HARDWARE.md, "tap bisect"), fix, restage, rebuild, rerun.
    At most three fix rounds; then restate the gate with the measured numbers
    or cut (docs/QUALITY.md).
+
+   When T5 or V2 fails by smooth drift with depth (the bisect finds no step),
+   measure how far transformers' own BF16 run is from FP32: the FP32 run on the
+   CPU, under the reference lock, no device, within a 16 GiB memory cap
+   (199 s for the text cases, 4 s for the image):
+
+   ```sh
+   ssh HOST "cd $W && flock -w 3600 locks/ref.lock systemd-run --user --scope -q -p MemoryMax=16G -- \
+     ~/.local/bin/runtime-test -- env HIP_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+     muse-glimmer-gufo-extension.pyenv/bin/python3 -I muse-glimmer-gufo-extension/tools/reference/capture_fp32_taps.py \
+     --model-dir $LIB/gufoext-muse-glimmer-30b --reference muse-glimmer-gufo-extension.ref/v1 \
+     --out muse-glimmer-gufo-extension.ref/fp32-taps.safetensors"
+   # the same with --image --out muse-glimmer-gufo-extension.ref/fp32-image.safetensors
+   python3 -I tools/calibrate_t5.py --reference <ref>/v1 --fp32 <ref>/fp32-taps.safetensors \
+     --device <parity out>/parity-dump.safetensors --bisect <bisect out>/probe-all-taps.safetensors \
+     --image-fp32 <ref>/fp32-image.safetensors --image-device <vision out>/vision-features.f32 \
+     --report t5-fp32.json
+   ```
+
+   The restated gates (T5-fp32, V2-fp32: the device no more than twice as far
+   from FP32 as transformers BF16) are in docs/QUALITY.md.
 4. End to end: install the module (`sdk-install.sh`, no GPU needed), then
    `muse-gpu-serve` with `MUSE_MODULES=<M>`. Record load time, time to first
    token, decode tokens/s after the first token, prefill tokens/s and peak
@@ -134,7 +160,7 @@ ssh HOST "cat $LIB/gufoext-muse-glimmer-30b/*.safetensors > /dev/null"
 
    ```sh
    GUFO_EXTENSIONS_DIR=$M/store HOME=$M/home gufo serve llm \
-     --model $LIB/gufoext-muse-glimmer-30b --sessions 1 \
+     --model $LIB/gufoext-muse-glimmer-30b --sessions 1 --cache-ram-bytes off \
      --muse-ctx 8192 --host 127.0.0.1 --port 18747
    ```
 5. Vision, only if step 3 passed and at least 40 lane minutes remain:

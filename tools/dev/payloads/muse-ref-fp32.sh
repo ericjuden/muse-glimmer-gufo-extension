@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # Kit payload: FP32 reference taps for the T5 calibration (tools/reference/capture_fp32_taps.py),
 # CPU only, after the v1 capture exists. Each decoder layer is widened to FP32 just before it runs,
-# and the head is widened per call, so the job holds about 8 GB besides the mapped weights (199 s measured).
+# and the head is widened per call; it ran under a 16 GiB memory cap (199 s measured).
 # kit: max_s 2400, need_GiB 16. $1 = kit output dir.
 #   runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
 #     <kit>/gpu_job.sh muse-ref-fp32 <kit>/payloads/muse-ref-fp32.sh 2400 16

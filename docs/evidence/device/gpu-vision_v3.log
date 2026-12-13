@@ -1,0 +1,32 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 231
+    Start 231: muse_glimmer.gpu.vision_v3
+
+231: Test command: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_vision_test "v3"
+231: Working Directory: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build
+231: Test timeout computed to be: 1500
+231: V3: 16 greedy ids identical
+231: muse_glimmer.gpu.vision_v3: 2/2 checks passed
+1/1 Test #231: muse_glimmer.gpu.vision_v3 .......   Passed   21.60 sec
+
+The following tests passed:
+	muse_glimmer.gpu.vision_v3
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =  21.60 sec*proc (1 test)
+gpu             =  21.60 sec*proc (1 test)
+muse_glimmer    =  21.60 sec*proc (1 test)
+vision          =  21.60 sec*proc (1 test)
+
+Total Test time (real) =  21.61 sec
+ctest rc=0

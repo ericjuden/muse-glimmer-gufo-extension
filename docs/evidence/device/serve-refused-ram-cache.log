@@ -1,0 +1,9 @@
+2026-12-13 04:52:52 [INFO] [gpu] event=queue_budget kind=llm observed=0 budget=8 expected_max=3 cap=2
+2026-12-13 04:52:52 [INFO] [loader] event=load_started kind=text artifact=<library>/gufoext-muse-glimmer-30b rss_mib=137 host_available_mib=103084
+2026-12-13 04:53:08 [INFO] [loader] event=load_phase phase=sessions rss_mib=624 host_available_mib=51192
+[muse_glimmer cache] schema=component-cache-v1 event=transfer_resources native_streams=2 event_leases=19 allocation=eager restore_engine=sdma
+[muse_glimmer cache] schema=component-cache-v1 event=row_storage mode=backing
+2026-12-13 04:53:08 [INFO] [cache] schema=component-cache-v1 event=ram_admission requested_bytes=0 host_ceiling_bytes=0 owned_manifest_bytes=0 slot_pinned_bytes=0 staging_capacity_bytes=0 ledger_ram_bytes=25096 borrowable_bytes=0 proposed_grant_bytes=0 additional_bytes=0
+2026-12-13 04:53:08 [WARN] [cache] schema=component-cache-v1 event=ram_cache_refused sessions=1 host_available_bytes=53638586368 cma_free_bytes=0 outstanding_state_bytes=0 host_reserve_bytes=4294967296 host_ceiling_bytes=49343619072
+Error loading model '<library>/gufoext-muse-glimmer-30b': 1 session leaves 0 MiB for the RAM cache above the 4096 MiB host reserve. Use fewer --sessions, a smaller --context, a smaller --cache-ram-reserve-bytes, or --cache-ram-bytes off to serve without RAM checkpoints
+2026-12-13 04:53:08 [ERROR] [loader] event=load_failed kind=text rss_mib=542 host_available_mib=105836 gpu_device_free_mib=124320 gpu_device_total_mib=131072 gtt_used_mib=241 gtt_total_mib=126976
