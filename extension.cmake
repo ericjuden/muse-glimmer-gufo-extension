@@ -239,6 +239,107 @@ endif()
 # ---- end P5 ----------------------------------------------------------------
 
 # ---- P6: vision (added by P6) ----------------------------------------------
+# Image input for the HIP provider: CPU preprocessing (vision/image.cpp), the
+# BF16 vision tower on the device (vision/vision.hip) and the session hook
+# (vision/session_hook.cpp, P5's ImageHook seam). Switch it off with
+# -DMUSE_GLIMMER_IMAGE_INPUT=OFF (or by changing the default below for an SDK
+# install): the provider then links none of these sources, reports
+# supports_vision = false and refuses image parts; text is unchanged
+# (docs/RECIPES.md, "Text-only build"). The vision tests below are built either
+# way: every target extension.json declares must be defined.
+option(MUSE_GLIMMER_IMAGE_INPUT "Muse-Glimmer image input (vision tower on the GPU)" ON)
+set(_muse_glimmer_root "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer")
+set(_muse_glimmer_vision_cpu
+  "${_muse_glimmer_root}/vision/geometry.cpp"
+  "${_muse_glimmer_root}/vision/plan.cpp"
+  "${_muse_glimmer_root}/vision/image.cpp"
+  "${_muse_glimmer_root}/vision/image_prompt.cpp"
+  "${_muse_glimmer_root}/vision/weights.cpp")
+set(_muse_glimmer_vision_device
+  "${_muse_glimmer_root}/vision/vision_ops.hip"
+  "${_muse_glimmer_root}/vision/vision.hip")
+set(_muse_glimmer_model_cpu
+  "${_muse_glimmer_root}/config.cpp"
+  "${_muse_glimmer_root}/safetensors.cpp"
+  "${_muse_glimmer_root}/model_files.cpp")
+
+if(TARGET gufo_muse_glimmer_hip AND MUSE_GLIMMER_IMAGE_INPUT)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    ${_muse_glimmer_vision_cpu} ${_muse_glimmer_vision_device})
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_IMAGE_INPUT=1)
+  # With P5's seam present (after integration) the vision hook replaces P5's
+  # link stand-in image_hook_none.cpp; before it, nothing calls the hook.
+  if(EXISTS "${_muse_glimmer_root}/image_hook.hpp")
+    get_target_property(_muse_glimmer_hip_sources gufo_muse_glimmer_hip SOURCES)
+    list(REMOVE_ITEM _muse_glimmer_hip_sources "${_muse_glimmer_root}/image_hook_none.cpp")
+    set_property(TARGET gufo_muse_glimmer_hip PROPERTY SOURCES ${_muse_glimmer_hip_sources})
+    target_sources(gufo_muse_glimmer_hip PRIVATE "${_muse_glimmer_root}/vision/session_hook.cpp")
+  endif()
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_image_test
+  SOURCES
+    tests/vision/image_test.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_image_test)
+  target_include_directories(muse_glimmer_image_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.image COMMAND muse_glimmer_image_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.image PROPERTIES LABELS "muse_glimmer;cpu;vision")
+endif()
+
+# Test-only FP32 CPU reference of the tower (tests/vision/vision_reference.cpp):
+# never part of a shipped target.
+gufo_extension_target(
+  NAME muse_glimmer_vision_reference_tiny_test
+  SOURCES
+    tests/vision/vision_reference_tiny_test.cpp
+    tests/vision/vision_reference.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_vision_reference_tiny_test)
+  target_include_directories(muse_glimmer_vision_reference_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.vision_reference_tiny COMMAND muse_glimmer_vision_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.vision_reference_tiny PROPERTIES
+    LABELS "muse_glimmer;cpu;vision")
+endif()
+
+# Device tower tests (docs/RECIPES.md, "Vision tests"). V3 needs the text engine; the
+# integration (P8) turns MUSE_GLIMMER_GPU_VISION_ENGINE on and links it.
+option(MUSE_GLIMMER_GPU_VISION_ENGINE "Link the text engine into muse_glimmer.gpu.vision_v3" OFF)
+gufo_extension_target(
+  NAME muse_glimmer_gpu_vision_test
+  SOURCES
+    tests/vision/gpu_vision_test.cpp
+    ${_muse_glimmer_vision_cpu}
+    ${_muse_glimmer_vision_device}
+    ${_muse_glimmer_model_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas
+)
+if(TARGET muse_glimmer_gpu_vision_test)
+  target_include_directories(muse_glimmer_gpu_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  set_target_properties(muse_glimmer_gpu_vision_test PROPERTIES
+    HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
+  if(MUSE_GLIMMER_GPU_VISION_ENGINE)
+    target_compile_definitions(muse_glimmer_gpu_vision_test PRIVATE MUSE_GLIMMER_GPU_VISION_ENGINE=1)
+  endif()
+  add_test(NAME muse_glimmer.gpu.vision_tiny COMMAND muse_glimmer_gpu_vision_test tiny
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  add_test(NAME muse_glimmer.gpu.vision COMMAND muse_glimmer_gpu_vision_test v2)
+  add_test(NAME muse_glimmer.gpu.vision_v3 COMMAND muse_glimmer_gpu_vision_test v3)
+  set_tests_properties(muse_glimmer.gpu.vision_tiny muse_glimmer.gpu.vision
+    muse_glimmer.gpu.vision_v3 PROPERTIES
+    LABELS "muse_glimmer;gpu;vision;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
 # ---- end P6 ----------------------------------------------------------------
 
 # ---- P7: Jacobian lens, branch `lens` only (added by P7) -------------------

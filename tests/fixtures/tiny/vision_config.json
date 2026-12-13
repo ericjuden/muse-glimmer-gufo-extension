@@ -1,0 +1,84 @@
+{
+ "geometry": {
+  "layers": 5,
+  "hidden": 32,
+  "heads": 2,
+  "mlp": 48,
+  "patch": 2,
+  "temporal_patch": 2,
+  "merge": 2,
+  "pos_side": 4,
+  "out_hidden": 128,
+  "projector": 64,
+  "text_hidden": 48,
+  "layer_norm_eps": 1e-05,
+  "rope_theta": 10000.0,
+  "feature_norm_eps": 1e-05,
+  "full_layer": [
+   false,
+   false,
+   false,
+   true,
+   true
+  ]
+ },
+ "cases": {
+  "window": [
+   10,
+   6
+  ],
+  "small": [
+   2,
+   4
+  ],
+  "square": [
+   8,
+   8
+  ]
+ },
+ "seed": 20261213,
+ "transformers": "5.17.0",
+ "torch": "2.14.1",
+ "attention": "eager",
+ "bf16_capture": "parameters BF16, RoPE inv_freq torch.float32 (as from_pretrained)",
+ "packed_vs_separate_max_abs": 1.3113021850585938e-06,
+ "transformers_config": {
+  "text": {
+   "hidden_size": 48,
+   "num_hidden_layers": 4,
+   "num_attention_heads": 4,
+   "num_key_value_heads": 2,
+   "head_dim": 8,
+   "intermediate_size": 96,
+   "vocab_size": 256,
+   "sliding_window": 8,
+   "max_position_embeddings": 128,
+   "rms_norm_eps": 1e-05
+  },
+  "vision": {
+   "hidden_size": 32,
+   "num_attention_heads": 2,
+   "intermediate_size": 48,
+   "num_hidden_layers": 5,
+   "patch_size": 2,
+   "patch_temporal": 2,
+   "merge_size": 2,
+   "pos_emb_height": 4,
+   "pos_emb_width": 4,
+   "max_position_embeddings": 16,
+   "layer_norm_eps": 1e-05,
+   "hidden_act": "gelu",
+   "rope_parameters": {
+    "rope_theta": 10000.0,
+    "rope_type": "axial"
+   }
+  },
+  "top": {
+   "out_hidden_size": 128,
+   "projector_hidden_size": 64,
+   "projector_hidden_act": "gelu",
+   "image_token_id": 200092,
+   "video_token_id": 200091
+  }
+ }
+}
