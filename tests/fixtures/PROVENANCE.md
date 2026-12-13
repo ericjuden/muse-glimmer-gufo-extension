@@ -168,3 +168,29 @@ separate calls (max abs 1.3e-6).
 | `tiny/vision_capture_fp32.safetensors` | `d45f173aff429b5fa8918690c52c8e7a72776e2fa792c0f4ca19ebbdecebdc0c` |
 | `tiny/vision_config.json` | `69e3a65b206a43e95e03c2c696a2b0597dc644818bcb519657372538f10cc4fa` |
 | `tiny/vision_model.safetensors` | `71b9cd43b2a71c1c003dfc73906da153310e4ed3b1786d5db6e1b8cd9eb7df2e` |
+
+## Lens fixtures (`lens/`), added by package P7 (branch `lens`)
+
+Generated, not downloaded. Regeneration (CPU, the compute-host reference venv: Python 3.13.16, torch 2.14.1, safetensors
+0.8.0, numpy 2.5.3; reads `tests/fixtures/tiny/`):
+
+    python3 -I tools/reference/make_lens_fixtures.py --tiny tests/fixtures/tiny --out tests/fixtures/lens
+
+Seed 20261214 (layer `l` uses seed + `l`). `lens_dict.pt` and `lens_stacked.pt` are `torch.save` files (zip, stored
+entries, pickle protocol 2) of 7 binary16 matrices `48 x 48` (source layers 0 to 6 of the 8-layer tiny model) with
+`n_prompts` 5: the first in the layout of the real lens file (a dict of matrices), the second with `J` as one
+`(7, 48, 48)` tensor. The `neg_*` files are refusal cases: `neg_proto4.pt` was saved with pickle protocol 4,
+`neg_global.pt` names `os.system` instead of `torch.HalfStorage`, `neg_float.pt` names `torch.FloatStorage`.
+`golden_readout.json` is the card's formula in float64 numpy on `capture_fp32.safetensors` (top 10 ids and
+probabilities at positions 0, T/2 and T-1 for every source layer, and the anchor's own top 10).
+`torch.save` embeds a serialization id; regenerating may change the `.pt` bytes, not their content.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `lens/golden_readout.json` | `4d83013231ba2e742460afd255f3b7b08794ecc9b35a022d3c1b893f83adadc3` |
+| `lens/lens_dict.pt` | `7f6d934fdf26b85c4327725d3aaeeac48437d1993dd1fce47032f0687ae4ddc7` |
+| `lens/lens_stacked.pt` | `5a0ebd4521730bdbb340f07c5df20ad19e57974edfbd38c6a16bba7d1cc0e6fa` |
+| `lens/neg_float.pt` | `cdd68518df7094bd8b5e2c0d58c2651b9f16416e5cc041974ef01492e5a1f1d8` |
+| `lens/neg_global.pt` | `da10f1d12963fef8ea5fda1af55a4871b2324fca3b48a402bf4ed5bca1e4c3c5` |
+| `lens/neg_proto4.pt` | `585e245a69046f377e09b50c9274f038166ed6ed915f37c768e878e291b55a85` |
+| `tools/reference/make_lens_fixtures.py` (generator) | `7be6c706e4ca93ac03f44018d12ab2b1a25a62f995d58c5395a4b47884ca297f` |
