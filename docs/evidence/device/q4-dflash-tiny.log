@@ -1,0 +1,48 @@
+UpdateCTestConfiguration  from :<work>/muse-q4.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q4.build/DartConfiguration.tcl
+Test project <work>/muse-q4.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 257
+    Start 257: muse_glimmer.gpu.dflash_tiny
+
+257: Test command: <work>/muse-q4.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_dflash_tiny_test "<work>/muse-q4/tests/fixtures/tiny_dflash" "<work>/muse-q4/tests/fixtures/tiny"
+257: Working Directory: <work>/muse-q4.build/extensions/build/muse_glimmer/build
+257: Test timeout computed to be: 1500
+257: part 1: device drafter against the CPU reference
+257:   FP32     A: 20 context rows, n 3            hidden rel L2 vs reference 2.425e-07, vs capture 4.221e-07, proposals equal
+257:   FP32     B: same context, n 1               hidden rel L2 vs reference 2.567e-07, vs capture 4.054e-07, proposals equal
+257:   FP32     D: truncated to 13, n 2            hidden rel L2 vs reference 2.668e-07, vs capture 4.934e-07, proposals equal
+257:   FP32     C: 5 rows, window not engaged      hidden rel L2 vs reference 2.339e-07, vs capture 4.908e-07, proposals equal
+257:   FP32     E: 9 rows, window edge             hidden rel L2 vs reference 2.272e-07, vs capture 3.659e-07, proposals equal
+257:   FP32     state, chunking and truncation checked bitwise
+257:   binary16 A: 20 context rows, n 3            hidden rel L2 vs reference 1.205e-04, vs capture 1.205e-04, proposals equal
+257:   binary16 B: same context, n 1               hidden rel L2 vs reference 1.356e-04, vs capture 1.356e-04, proposals equal
+257:   binary16 D: truncated to 13, n 2            hidden rel L2 vs reference 1.156e-04, vs capture 1.156e-04, proposals equal
+257:   binary16 C: 5 rows, window not engaged      hidden rel L2 vs reference 1.368e-04, vs capture 1.368e-04, proposals equal
+257:   binary16 E: 9 rows, window edge             hidden rel L2 vs reference 1.446e-04, vs capture 1.446e-04, proposals equal
+257:   binary16 state, chunking and truncation checked bitwise
+257:   memory claim (context 24, binary16): 1315328 bytes, 1024 per position
+257: part 2: D1 on the tiny pair through the speculation loop
+257: D1 tiny pair: 3 prompts x maxima 1..3 x 40 tokens: drafted ids equal undrafted; binary16 drafter rounds 342, drafted 672, accepted 0
+257: muse_glimmer.gpu.dflash_tiny: pass
+1/1 Test #257: muse_glimmer.gpu.dflash_tiny .....   Passed    4.17 sec
+
+The following tests passed:
+	muse_glimmer.gpu.dflash_tiny
+
+100% tests passed out of 1
+
+Label Time Summary:
+draft           =   4.17 sec*proc (1 test)
+gfx1151         =   4.17 sec*proc (1 test)
+gpu             =   4.17 sec*proc (1 test)
+muse_glimmer    =   4.17 sec*proc (1 test)
+q4              =   4.17 sec*proc (1 test)
+
+Total Test time (real) =   4.17 sec
+ctest rc=0

@@ -167,6 +167,8 @@ int Main(int argc, char** argv) {
   options.grouped = a.grouped;
   options.gemv_decode = a.gemv;
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
+  std::printf("options: kv %s, grouped %d, gemv_decode %d\n", a.kv.c_str(),
+              int(options.grouped), int(options.gemv_decode));
   const auto open_start = Clock::now();
   auto engine = muse_glimmer::GgufEngine::Open(files, options);
   const auto& report = engine->load_report();

@@ -35,9 +35,13 @@ print(ids(sys.argv[1]))' "$OUT/decode128-sixteen.safetensors" 2>&1); then
 else
   echo "greedy ids DIFFER between the GEMV and sixteen-row decode routes" > "$OUT/route-compare.txt"; rc=5
 fi
-# prefill: 512 ids, one greedy token
+# prefill: 512 ids, one greedy token; with the default grouped four-group launch of full 64-row spans,
+# then with one launch per sixteen rows (--grouped 0) for comparison
 "$PROBE" --gguf "$GGUF" --ids "$IDS512" --taps none --greedy 1 --context 8192 \
   --out "$OUT/prefill512.safetensors" > "$OUT/probe-prefill512.log" 2>&1
 r=$?; echo "probe rc=$r" >> "$OUT/probe-prefill512.log"; [ $r -eq 0 ] || rc=$r
+"$PROBE" --gguf "$GGUF" --ids "$IDS512" --taps none --greedy 1 --context 8192 --grouped 0 \
+  --out "$OUT/prefill512-sixteen.safetensors" > "$OUT/probe-prefill512-sixteen.log" 2>&1
+r=$?; echo "probe rc=$r" >> "$OUT/probe-prefill512-sixteen.log"; [ $r -eq 0 ] || rc=$r
 [ -e "$OUT/../overlap" ] || [ -e "$OUT/overlap" ] && echo "overlap: speed not clean" >> "$OUT/speed-note.txt"
 exit $rc
