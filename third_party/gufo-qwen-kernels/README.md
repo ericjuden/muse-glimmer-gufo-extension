@@ -13,7 +13,7 @@ its source path, the revision and what changed.
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
 | `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | one schedule (`DistributedOutput` false), one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
-| `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
+| `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats; Q8_0 rows go through the K-quants' sixteen-element route (one change, below) |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
 | `ggml_dequant.{hpp,cpp}` | `src/runtime/quant/ggml_dequant.{hpp,cpp}` | **test only**: Q4_K, Q5_K, Q6_K, Q8_0 and the half conversion; never a provider source |
 
@@ -21,7 +21,16 @@ The F32 type stays in the type mirror (`GgmlType::kF32`) and in `LaunchGEMV`
 (the dense GEMV); the engine itself runs every matrix through the
 sixteen-row kernel and keeps F32 tensors for the norm weights only.
 
-Arithmetic, accumulation order and reductions are unchanged in every kernel.
+Arithmetic, accumulation order and reductions are unchanged in every kernel,
+with one exception since 0.3.1: `LaunchQ8KBlockGEMV` sends Q8_0 to a new
+`Q8_0Sub16GEMVKernel`, which is the donor's K-quant GEMV route
+(`QuantWarpSub16Dot`) with the Q8_0 decode. The donor's Q8_0 GEMV reduces each
+32-value block across the warp first; on the device its results differed in
+the last bits from the sixteen-row kernel on every Q8_0 class of the
+UD-Q5_K_XL and UD-Q6_K_XL files, while every K-quant class gave equal bits
+(`muse_glimmer.gpu.q4_kernels`). With the change, a decoded row has the bits
+of a prefilled or verified row for every format, which is what drafted and
+undrafted decoding and prefix reuse rely on.
 The namespace is `muse_glimmer::gufo_kernels` (the oracle:
 `muse_glimmer::gufo_quant`), so nothing here can collide with the symbols of
 the Gufo library the provider is loaded into.

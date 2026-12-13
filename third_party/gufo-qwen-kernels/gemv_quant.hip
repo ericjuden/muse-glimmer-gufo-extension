@@ -5,7 +5,15 @@
 // (the Q8_K branch of the two-row kernel and the IQ4_XS specialization
 // removed); the local GgmlType mirror; namespace
 // muse_glimmer::gufo_kernels; includes; the ENGINE_ENABLE_HIP guard removed.
-// Arithmetic unchanged. Compiled with the donor's options for this file
+// Arithmetic unchanged for Q4_K, Q5_K and Q6_K. Q8_0 (Muse-Glimmer change,
+// 0.3.1): LaunchQ8KBlockGEMV sends it to Q8_0Sub16GEMVKernel, the K-quants'
+// sixteen-element route (QuantWarpSub16Dot), so a decoded row has the bits of
+// the sixteen-row and grouped launches. The donor's Q8_0 routes (the two-row
+// kernel's Q8_0 branch and QuantWarpBlockDot's Q8_0 case) reduce each
+// 32-value block across the warp first, a different order: on the device
+// they differed in the last bits from the batch kernel on every Q8_0 class
+// of the UD-Q5_K_XL and UD-Q6_K_XL files (gpu.q4_kernels). They stay in the
+// file, unused for Q8_0. Compiled with the donor's options for this file
 // (none beyond the target's; wave32).
 #include <hip/hip_fp16.h>
 #include <hip/hip_runtime.h>
@@ -113,12 +121,47 @@ __launch_bounds__(WavesPerBlock * 32, 4) __global__
   }
 }
 
+// Q8_0 in the order of SmallBatchKQuantExactFp32GEMMKernel (Muse-Glimmer
+// change): one warp per row; lane l owns the sixteen-element halves l, l + 32,
+// ... of the row's blocks (sequential sixteen-term dot, then scale times dot
+// added to the lane's sum), then the descending butterfly. This is the
+// K-quants' route below with the Q8_0 decode, so the arithmetic of every
+// format is the batch kernel's.
+template<std::uint32_t WavesPerBlock>
+__launch_bounds__(WavesPerBlock * 32, 4) __global__
+    void Q8_0Sub16GEMVKernel(const void* __restrict__ A,
+                             const float* __restrict__ x,
+                             float* __restrict__ y, std::size_t M,
+                             std::size_t K) {
+  const std::size_t tid = threadIdx.x;
+  const std::size_t lane_id = tid & 31u;
+  const std::size_t warp_id = tid >> 5u;
+  const std::size_t m = (blockIdx.x * WavesPerBlock) + warp_id;
+  if (m >= M) {
+    return;
+  }
+  const char* row = static_cast<const char*>(A) +
+                    (m * ((K / kQ8_0BlockSize) * sizeof(Q8_0Block)));
+  const float sumf = QuantWarpSub16Dot<core::GgmlType::kQ8_0>(
+      core::GgmlType::kQ8_0, row, x, 0, K / 16, lane_id);
+  if (lane_id == 0) {
+    y[m] = sumf;
+  }
+}
+
 // Launches the block GEMV.
 void LaunchQ8KBlockGEMV(const void* A, core::GgmlType type, const float* x,
                         float* y, std::size_t M, std::size_t K,
                         hipStream_t stream) {
   constexpr std::uint32_t kWavesPerBlock = 4;
   constexpr std::uint32_t kBlockThreads = kWavesPerBlock * 32;
+
+  if (type == core::GgmlType::kQ8_0) {
+    const std::size_t grid = (M + kWavesPerBlock - 1U) / kWavesPerBlock;
+    Q8_0Sub16GEMVKernel<kWavesPerBlock>
+        <<<grid, kBlockThreads, 0, stream>>>(A, x, y, M, K);
+    return;
+  }
 
   // The K-quants take one row per warp: the two-row kernel runs its rows one
   // after the other, so it only halves the warps in flight.
