@@ -25,7 +25,7 @@ void DequantizeQ8_0(const void* src, float* dst, std::size_t k);
 
 float HalfToFloat(std::uint16_t bits);
 
-inline constexpr std::size_t kBlockQ4K = 144, kBlockQ5K = 176,
-                             kBlockQ6K = 210, kBlockQ8_0 = 34;
+inline constexpr std::size_t kBlockQ4K = 144, kBlockQ5K = 176, kBlockQ6K = 210,
+                             kBlockQ8_0 = 34;
 
 }  // namespace muse_glimmer

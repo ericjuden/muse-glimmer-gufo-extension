@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // muse_glimmer.gguf_reference_tiny: the FP32 CPU reference running from a
 // K-quant GGUF (CPU dequantization) against the capture of an independent
-// torch graph written from llama.cpp b11719 (tools/reference/make_tiny_gguf.py).
-// Structure follows tests/reference_tiny_test.cpp. TEST ONLY.
+// torch graph written from llama.cpp b11719
+// (tools/reference/make_tiny_gguf.py). Structure follows
+// tests/reference_tiny_test.cpp. TEST ONLY.
 //
 //   gguf_reference_tiny_test <tiny fixture directory>
 //
@@ -16,13 +17,12 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <gufo/ext/crypto.hpp>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include <gufo/ext/crypto.hpp>
 
 #include "muse_glimmer/reference.hpp"
 #include "muse_glimmer/reference_dequant.hpp"
@@ -99,7 +99,8 @@ struct Outcome {
   double worst() const { return std::max(worst_tap, logits); }
 };
 
-Outcome Compare(ReferenceEngine& engine, const Case& c, const Capture& capture) {
+Outcome Compare(ReferenceEngine& engine, const Case& c,
+                const Capture& capture) {
   const auto& cfg = engine.config();
   engine.Reset();
   AppendOptions options;
@@ -162,9 +163,9 @@ void CheckDequantization(const GgufFile& gguf, const Capture& capture) {
         reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
     const auto it = capture.find("sha256." + t.name);
     std::string want = it == capture.end() ? "" : HexOf(it->second.u8);
-    Expect(!want.empty() && digest == want,
-           "dequantization of " + t.name + " (" + GgmlTypeName(t.type) +
-               ") equals gguf-py bit for bit");
+    Expect(!want.empty() && digest == want, "dequantization of " + t.name +
+                                                " (" + GgmlTypeName(t.type) +
+                                                ") equals gguf-py bit for bit");
     types.insert(GgmlTypeName(t.type));
     ++checked;
   }
@@ -180,7 +181,8 @@ void CheckDequantization(const GgufFile& gguf, const Capture& capture) {
       DequantizeQ6K(blocks.data(), got.data(), got.size());
     else
       DequantizeQ8_0(blocks.data(), got.data(), got.size());
-    Expect(SameBits(got, want), std::string("probe ") + tag + " equals gguf-py bit for bit");
+    Expect(SameBits(got, want),
+           std::string("probe ") + tag + " equals gguf-py bit for bit");
   }
 }
 
@@ -193,33 +195,40 @@ int main(int argc, char** argv) {
       return 2;
     }
     const fs::path dir = argv[1];
-    const auto capture = ReadSmallSafetensors(dir / "tiny_q4_capture.safetensors");
+    const auto capture =
+        ReadSmallSafetensors(dir / "tiny_q4_capture.safetensors");
     const auto gguf = GgufFile::Open(dir / "tiny_q4.gguf");
 
     // 0. The file is what the plan says: architecture, keys, tensor set.
     {
-      Expect(gguf.Text("general.architecture") == "muse-glimmer", "architecture");
+      Expect(gguf.Text("general.architecture") == "muse-glimmer",
+             "architecture");
       Expect(gguf.tensors().size() == 115, "tensor count 3 + 14 x 8");
       std::set<std::string> q5;
       for (const auto& t : gguf.tensors())
         if (t.type == GgmlType::kQ5_K)
           q5.insert(t.name);
-      Expect(q5 == std::set<std::string>({"output.weight", "blk.2.attn_output.weight",
+      Expect(q5 == std::set<std::string>({"output.weight",
+                                          "blk.2.attn_output.weight",
                                           "blk.5.attn_output.weight"}),
              "Q5_K tensors are output.weight and two attn_output");
-      Expect(gguf.Number("muse-glimmer.attention.sliding_window_pattern") == 4 &&
-                 gguf.Number("muse-glimmer.attention.sliding_window") == 8 &&
-                 gguf.Number("muse-glimmer.final_logit_softcapping") == 20.0,
-             "metadata values");
+      Expect(
+          gguf.Number("muse-glimmer.attention.sliding_window_pattern") == 4 &&
+              gguf.Number("muse-glimmer.attention.sliding_window") == 8 &&
+              gguf.Number("muse-glimmer.final_logit_softcapping") == 20.0,
+          "metadata values");
     }
     const auto config = ReadGgufReferenceConfig(gguf);
     Expect(config.layers == 8 && config.hidden == 256 && config.heads == 2 &&
                config.kv_heads == 1 && config.head_dim == 128 &&
                config.mlp == 512 && config.vocab == 512 && config.window == 8,
            "tiny GGUF dimensions");
-    Expect(config.kinds[0] == LayerKind::kSliding && config.kinds[2] == LayerKind::kSliding &&
-               config.kinds[3] == LayerKind::kFull && config.kinds[7] == LayerKind::kFull &&
-               config.layer_rope_theta[3] == 0.0 && config.layer_rope_theta[4] > 0.0,
+    Expect(config.kinds[0] == LayerKind::kSliding &&
+               config.kinds[2] == LayerKind::kSliding &&
+               config.kinds[3] == LayerKind::kFull &&
+               config.kinds[7] == LayerKind::kFull &&
+               config.layer_rope_theta[3] == 0.0 &&
+               config.layer_rope_theta[4] > 0.0,
            "sliding pattern 4: layers 3 and 7 are full attention without RoPE");
 
     // 1. Dequantization equals gguf-py bit for bit.
@@ -263,7 +272,8 @@ int main(int argc, char** argv) {
       Expect(same, "sliding mask equals llama.cpp's is_masked_swa");
     }
 
-    // 4. Incremental append (1 token and 5-token chunks) equals one full append.
+    // 4. Incremental append (1 token and 5-token chunks) equals one full
+    // append.
     for (const auto& c : cases) {
       engine->Reset();
       TapOutput full_taps;
@@ -288,7 +298,8 @@ int main(int argc, char** argv) {
         double worst = RelL2(logits, full_logits);
         for (const auto& layer : full_taps.layers)
           worst = std::max(worst, RelL2(taps[layer.layer], layer.values));
-        std::cout << c.name << ": chunk " << chunk << " vs full: " << worst << "\n";
+        std::cout << c.name << ": chunk " << chunk << " vs full: " << worst
+                  << "\n";
         Expect(worst <= 1e-6, c.name + ": chunk " + std::to_string(chunk) +
                                   " equals full append");
       }
@@ -297,9 +308,10 @@ int main(int argc, char** argv) {
       engine->Truncate(7);
       engine->Append(std::span(c.ids).subspan(7), {}, nullptr);
       Expect(RelL2(engine->LastLogits(),
-                   std::vector<float>(full_logits.end() -
-                                          static_cast<std::ptrdiff_t>(config.vocab),
-                                      full_logits.end())) <= 1e-6,
+                   std::vector<float>(
+                       full_logits.end() -
+                           static_cast<std::ptrdiff_t>(config.vocab),
+                       full_logits.end())) <= 1e-6,
              c.name + ": truncate then append equals full");
     }
 
@@ -312,9 +324,10 @@ int main(int argc, char** argv) {
       const auto rows = host.EmbedRows(ids);
       bool same = rows.size() == ids.size() * config.hidden;
       for (std::size_t i = 0; same && i < ids.size(); ++i)
-        same = SameBits(std::vector<float>(rows.begin() + i * config.hidden,
-                                           rows.begin() + (i + 1) * config.hidden),
-                        engine->EmbeddingRow(ids[i]));
+        same =
+            SameBits(std::vector<float>(rows.begin() + i * config.hidden,
+                                        rows.begin() + (i + 1) * config.hidden),
+                     engine->EmbeddingRow(ids[i]));
       Expect(same, "EmbedRows equals the reference input rows");
       const auto head = gguf.Dequantize(*gguf.FindTensor("output.weight"));
       const auto got = host.HeadArgmax(rows, ids.size());

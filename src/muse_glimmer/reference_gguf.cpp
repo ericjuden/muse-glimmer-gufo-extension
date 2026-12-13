@@ -21,7 +21,7 @@ class Cursor {
 public:
   explicit Cursor(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
   std::size_t position() const { return at_; }
-  template <typename T>
+  template<typename T>
   T Read() {
     if (at_ + sizeof(T) > bytes_.size())
       Bad("file ends inside the header");
@@ -51,23 +51,47 @@ private:
 
 // GGUF value type ids.
 enum : std::uint32_t {
-  kU8, kI8, kU16, kI16, kU32, kI32, kF32, kBool, kString, kArray, kU64, kI64, kF64
+  kU8,
+  kI8,
+  kU16,
+  kI16,
+  kU32,
+  kI32,
+  kF32,
+  kBool,
+  kString,
+  kArray,
+  kU64,
+  kI64,
+  kF64
 };
 
 double ReadNumber(Cursor& c, std::uint32_t type) {
   switch (type) {
-    case kU8: return c.Read<std::uint8_t>();
-    case kI8: return c.Read<std::int8_t>();
-    case kU16: return c.Read<std::uint16_t>();
-    case kI16: return c.Read<std::int16_t>();
-    case kU32: return c.Read<std::uint32_t>();
-    case kI32: return c.Read<std::int32_t>();
-    case kF32: return c.Read<float>();
-    case kBool: return c.Read<std::uint8_t>() != 0 ? 1.0 : 0.0;
-    case kU64: return static_cast<double>(c.Read<std::uint64_t>());
-    case kI64: return static_cast<double>(c.Read<std::int64_t>());
-    case kF64: return c.Read<double>();
-    default: Bad("unknown scalar type " + std::to_string(type));
+    case kU8:
+      return c.Read<std::uint8_t>();
+    case kI8:
+      return c.Read<std::int8_t>();
+    case kU16:
+      return c.Read<std::uint16_t>();
+    case kI16:
+      return c.Read<std::int16_t>();
+    case kU32:
+      return c.Read<std::uint32_t>();
+    case kI32:
+      return c.Read<std::int32_t>();
+    case kF32:
+      return c.Read<float>();
+    case kBool:
+      return c.Read<std::uint8_t>() != 0 ? 1.0 : 0.0;
+    case kU64:
+      return static_cast<double>(c.Read<std::uint64_t>());
+    case kI64:
+      return static_cast<double>(c.Read<std::int64_t>());
+    case kF64:
+      return c.Read<double>();
+    default:
+      Bad("unknown scalar type " + std::to_string(type));
   }
 }
 
@@ -98,19 +122,28 @@ GgufValue ReadValue(Cursor& c, std::uint32_t type) {
 std::size_t TypeBlockElements(GgmlType t) {
   switch (t) {
     case GgmlType::kF32:
-    case GgmlType::kF16: return 1;
-    case GgmlType::kQ8_0: return 32;
-    default: return 256;
+    case GgmlType::kF16:
+      return 1;
+    case GgmlType::kQ8_0:
+      return 32;
+    default:
+      return 256;
   }
 }
 std::size_t TypeBlockBytes(GgmlType t) {
   switch (t) {
-    case GgmlType::kF32: return 4;
-    case GgmlType::kF16: return 2;
-    case GgmlType::kQ8_0: return kBlockQ8_0;
-    case GgmlType::kQ4_K: return kBlockQ4K;
-    case GgmlType::kQ5_K: return kBlockQ5K;
-    case GgmlType::kQ6_K: return kBlockQ6K;
+    case GgmlType::kF32:
+      return 4;
+    case GgmlType::kF16:
+      return 2;
+    case GgmlType::kQ8_0:
+      return kBlockQ8_0;
+    case GgmlType::kQ4_K:
+      return kBlockQ4K;
+    case GgmlType::kQ5_K:
+      return kBlockQ5K;
+    case GgmlType::kQ6_K:
+      return kBlockQ6K;
   }
   return 0;
 }
@@ -119,12 +152,18 @@ std::size_t TypeBlockBytes(GgmlType t) {
 
 const char* GgmlTypeName(GgmlType type) {
   switch (type) {
-    case GgmlType::kF32: return "F32";
-    case GgmlType::kF16: return "F16";
-    case GgmlType::kQ8_0: return "Q8_0";
-    case GgmlType::kQ4_K: return "Q4_K";
-    case GgmlType::kQ5_K: return "Q5_K";
-    case GgmlType::kQ6_K: return "Q6_K";
+    case GgmlType::kF32:
+      return "F32";
+    case GgmlType::kF16:
+      return "F16";
+    case GgmlType::kQ8_0:
+      return "Q8_0";
+    case GgmlType::kQ4_K:
+      return "Q4_K";
+    case GgmlType::kQ5_K:
+      return "Q5_K";
+    case GgmlType::kQ6_K:
+      return "Q6_K";
   }
   return "?";
 }
@@ -172,10 +211,16 @@ GgufFile GgufFile::Open(const std::filesystem::path& file) {
       t.ne.push_back(c.Read<std::uint64_t>());
     const auto type = c.Read<std::uint32_t>();
     switch (static_cast<GgmlType>(type)) {
-      case GgmlType::kF32: case GgmlType::kF16: case GgmlType::kQ8_0:
-      case GgmlType::kQ4_K: case GgmlType::kQ5_K: case GgmlType::kQ6_K:
+      case GgmlType::kF32:
+      case GgmlType::kF16:
+      case GgmlType::kQ8_0:
+      case GgmlType::kQ4_K:
+      case GgmlType::kQ5_K:
+      case GgmlType::kQ6_K:
         break;
-      default: Bad("unsupported tensor type " + std::to_string(type) + " in " + t.name);
+      default:
+        Bad("unsupported tensor type " + std::to_string(type) + " in " +
+            t.name);
     }
     t.type = static_cast<GgmlType>(type);
     t.offset = c.Read<std::uint64_t>();
@@ -218,7 +263,8 @@ const GgufTensorInfo* GgufFile::FindTensor(const std::string& name) const {
   return nullptr;
 }
 
-std::span<const std::uint8_t> GgufFile::Bytes(const GgufTensorInfo& info) const {
+std::span<const std::uint8_t> GgufFile::Bytes(
+    const GgufTensorInfo& info) const {
   return {data_.data() + data_start_ + info.offset, info.nbytes};
 }
 
@@ -237,12 +283,21 @@ std::vector<float> GgufFile::Dequantize(const GgufTensorInfo& info,
       break;
     case GgmlType::kF16:
       for (std::size_t i = 0; i < n; ++i)
-        out[i] = HalfToFloat(static_cast<std::uint16_t>(bytes[2 * i] | (bytes[2 * i + 1] << 8U)));
+        out[i] = HalfToFloat(static_cast<std::uint16_t>(
+            bytes[2 * i] | (bytes[2 * i + 1] << 8U)));
       break;
-    case GgmlType::kQ8_0: DequantizeQ8_0(bytes.data(), out.data(), n); break;
-    case GgmlType::kQ4_K: DequantizeQ4K(bytes.data(), out.data(), n); break;
-    case GgmlType::kQ5_K: DequantizeQ5K(bytes.data(), out.data(), n); break;
-    case GgmlType::kQ6_K: DequantizeQ6K(bytes.data(), out.data(), n); break;
+    case GgmlType::kQ8_0:
+      DequantizeQ8_0(bytes.data(), out.data(), n);
+      break;
+    case GgmlType::kQ4_K:
+      DequantizeQ4K(bytes.data(), out.data(), n);
+      break;
+    case GgmlType::kQ5_K:
+      DequantizeQ5K(bytes.data(), out.data(), n);
+      break;
+    case GgmlType::kQ6_K:
+      DequantizeQ6K(bytes.data(), out.data(), n);
+      break;
   }
   return out;
 }
@@ -274,14 +329,15 @@ ReferenceConfig ReadGgufReferenceConfig(const GgufFile& f) {
   c.window = size("attention.sliding_window");
   c.max_positions = size("context_length");
   c.rms_eps = f.Number(p + "attention.layer_norm_rms_epsilon");  // a float32
-  c.post_norm_eps = 1e-8;  // hard-coded in llama.cpp muse-glimmer.cpp:63
+  c.post_norm_eps = 1e-8;   // hard-coded in llama.cpp muse-glimmer.cpp:63
   c.qk_scale_factor = 1.0;  // absorbed into attn_q_norm by the converter
   c.output_multiplier = f.Number(p + "logit_scale");
   c.softcap = f.Number(p + "final_logit_softcapping");
   c.rope_theta = f.Number(p + "rope.freq_base");
   const auto* pattern = f.Find(p + "attention.sliding_window_pattern");
   if (!pattern || pattern->is_string || pattern->is_array)
-    Bad("sliding_window_pattern must be one integer (the array form is not supported)");
+    Bad("sliding_window_pattern must be one integer (the array form is not "
+        "supported)");
   const auto n_pattern = static_cast<std::size_t>(pattern->number);
   const auto* embd = f.FindTensor("token_embd.weight");
   if (!embd || embd->ne.size() != 2 || embd->ne[0] != c.hidden)
@@ -303,7 +359,8 @@ ReferenceWeights LoadGgufWeights(const GgufFile& f, const ReferenceConfig& c,
                                  const ReferenceFaults& faults) {
   const std::uint64_t H = c.hidden, qw = c.heads * c.head_dim,
                       kw = c.kv_heads * c.head_dim;
-  const auto take = [&](const std::string& name, std::vector<std::uint64_t> ne) {
+  const auto take = [&](const std::string& name,
+                        std::vector<std::uint64_t> ne) {
     const auto* t = f.FindTensor(name);
     if (!t)
       Bad("tensor missing: " + name);

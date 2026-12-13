@@ -53,6 +53,7 @@ import numpy as np
 SEED = 20261213
 CASES = {"short": 12, "window": 24}
 GREEDY_NEW = 8
+MIN_GAP = 0.1
 ARCH = "muse-glimmer"
 HIDDEN, HEADS, KV_HEADS, HEAD_DIM = 256, 2, 1, 128
 MLP, VOCAB, LAYERS, WINDOW, PATTERN = 512, 512, 8, 8, 4
@@ -125,7 +126,7 @@ def tensor_plan():
     def vec(name, n, centre, spread):
         plan.append((name, "f32", (n,), (centre, spread)))
 
-    mat("output.weight", VOCAB, HIDDEN, 5.0)
+    mat("output.weight", VOCAB, HIDDEN, 2.0)
     vec("output_norm.weight", HIDDEN, 1.0, 0.2)
     mat("token_embd.weight", VOCAB, HIDDEN, 1.0)
     qw = HEADS * HEAD_DIM
@@ -364,23 +365,33 @@ def main():
     forward = torch_graph(torch, deq, diag)
     cap = {}
     for case, n in CASES.items():
-        g = np.random.default_rng(SEED ^ zlib.crc32(("ids." + case).encode()))
-        ids = g.integers(0, VOCAB, size=n).astype(np.int64)
-        with torch.no_grad():
-            taps, logits = forward(ids)
-            seq = list(ids)
-            greedy = []
-            for _ in range(GREEDY_NEW):
-                _, lg = forward(np.array(seq, dtype=np.int64))
-                nxt = int(torch.argmax(lg[-1]))
-                greedy.append(nxt)
-                seq.append(nxt)
+        # The prompt ids are drawn from a seeded generator; the first draw whose
+        # greedy steps all have a top-1 / top-2 gap of at least MIN_GAP (so that
+        # a 1e-5 numeric difference cannot flip an id) is kept.
+        for attempt in range(200):
+            g = np.random.default_rng(SEED ^ zlib.crc32(f"ids.{case}.{attempt}".encode()))
+            ids = g.integers(0, VOCAB, size=n).astype(np.int64)
+            with torch.no_grad():
+                taps, logits = forward(ids)
+                seq = list(ids)
+                greedy, gaps = [], []
+                for step in range(GREEDY_NEW + 1):
+                    lg = logits if step == 0 else forward(np.array(seq, dtype=np.int64))[1]
+                    top2 = torch.topk(lg[-1], 2).values
+                    gaps.append(float(top2[0] - top2[1]))
+                    nxt = int(torch.argmax(lg[-1]))
+                    if step < GREEDY_NEW:
+                        greedy.append(nxt)
+                        seq.append(nxt)
+            if min(gaps[:GREEDY_NEW]) >= MIN_GAP:
+                break
+        else:
+            raise SystemExit(f"no ids with greedy gaps >= {MIN_GAP} for case {case}")
         cap[f"ids.{case}"] = ids
         cap[f"taps.{case}"] = taps.numpy().astype(np.float32)
         cap[f"logits.{case}"] = logits.numpy().astype(np.float32)
         cap[f"greedy.{case}"] = np.array(greedy, dtype=np.int64)
-        top2 = np.sort(logits[-1].numpy())[-2:]
-        print(f"{case}: T={n} greedy={greedy} last-row top-2 gap {top2[1] - top2[0]:.3f}")
+        print(f"{case}: T={n} attempt={attempt} greedy={greedy} min gap {min(gaps[:GREEDY_NEW]):.3f}")
     n = CASES["window"]
     p1 = np.arange(n)[:, None]
     p0 = np.arange(n)[None, :]

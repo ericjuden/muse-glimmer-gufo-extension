@@ -312,6 +312,12 @@ x 128, 1 KV head, MLP 512, vocab 512, 8 layers, window 8, pattern 4, eps
 500000, context 256. Q4_K everywhere except `output.weight`,
 `blk.2.attn_output.weight` and `blk.5.attn_output.weight` (Q5_K); F32 norms,
 `attn_q_norm` centred on 3.87, the others on 1 or 0.6 with random spread. It
-has no tokenizer, so llama.cpp's loader cannot open it; it is read by the
-test-only reader (`reference_gguf.{hpp,cpp}`) and by gguf-py. The test
-`muse_glimmer.gguf_reference_tiny` is described in `docs/REFERENCE.md`.
+carries a minimal 512-token gpt2 vocabulary (no real text), so llama.cpp b11719
+opens it: `tools/reference/check_tiny_llama.py` ran its CPU build on it and got
+the same greedy ids (8 of 8 on both cases) and top-1 at every position, with
+last-position residual rel L2 0.010-0.029 and logits 0.016 / 0.036
+(`docs/artifacts/tiny-q4-llama-crosscheck.json`; Q8_K activations and f16 K/V
+explain the gap, and the post-norm eps control moves the taps by 0.009, so this
+run cannot resolve that one term: its source is the line cited above). The test
+`muse_glimmer.gguf_reference_tiny` reads it with the test-only reader
+(`reference_gguf.{hpp,cpp}`); it is described in `docs/REFERENCE.md`.

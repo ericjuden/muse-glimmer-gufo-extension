@@ -47,7 +47,8 @@ void ScaleMin(std::size_t j, const std::uint8_t* q, std::uint8_t& sc,
     sc = q[j] & 63U;
     mn = q[j + 4] & 63U;
   } else {
-    sc = static_cast<std::uint8_t>((q[j + 4] & 0x0FU) | ((q[j - 4] >> 6U) << 4U));
+    sc = static_cast<std::uint8_t>((q[j + 4] & 0x0FU) |
+                                   ((q[j - 4] >> 6U) << 4U));
     mn = static_cast<std::uint8_t>((q[j + 4] >> 4U) | ((q[j] >> 6U) << 4U));
   }
 }
@@ -73,7 +74,8 @@ void DequantizeQ4K(const void* src, float* dst, std::size_t k) {
       const float dm = Mul(dmin, static_cast<float>(mn));
       const std::uint8_t* q = qs + (j / 2) * 32;
       for (std::size_t l = 0; l < 32; ++l) {
-        const float v = static_cast<float>((j & 1U) ? (q[l] >> 4U) : (q[l] & 0x0FU));
+        const float v =
+            static_cast<float>((j & 1U) ? (q[l] >> 4U) : (q[l] & 0x0FU));
         dst[b * 256 + j * 32 + l] = Mul(dd, v) - dm;
       }
     }
@@ -117,7 +119,8 @@ void DequantizeQ6K(const void* src, float* dst, std::size_t k) {
     for (std::size_t half = 0; half < 2; ++half) {
       for (std::size_t l = 0; l < 32; ++l) {
         const std::uint8_t h = qh[half * 32 + l];
-        const std::uint8_t lo0 = ql[half * 64 + l], lo1 = ql[half * 64 + 32 + l];
+        const std::uint8_t lo0 = ql[half * 64 + l],
+                           lo1 = ql[half * 64 + 32 + l];
         const int q[4] = {
             static_cast<int>((lo0 & 0x0FU) | (((h >> 0U) & 3U) << 4U)) - 32,
             static_cast<int>((lo1 & 0x0FU) | (((h >> 2U) & 3U) << 4U)) - 32,

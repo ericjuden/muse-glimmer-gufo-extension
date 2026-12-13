@@ -243,7 +243,8 @@ struct ReferenceEngine::Impl {
       float value = out[v] * static_cast<float>(cfg.output_multiplier);
       if (!faults.drop_softcap) {
         const float cap = static_cast<float>(cfg.softcap);
-        // llama.cpp scales by 1/cap, tanh, scales by cap (muse-glimmer.cpp:190-192).
+        // llama.cpp scales by 1/cap, tanh, scales by cap
+        // (muse-glimmer.cpp:190-192).
         value = cfg.graph == ReferenceGraph::kGguf
                     ? std::tanh(value * (1.0F / cap)) * cap
                     : std::tanh(value / cap) * cap;
@@ -277,7 +278,6 @@ struct ReferenceEngine::Impl {
     }
   }
 
-
   // RoPE of llama.cpp's LLAMA_ROPE_TYPE_NORM on one head vector in place:
   // consecutive pairs (2i, 2i + 1); the angle starts at the position and is
   // multiplied by powf(freq_base, -2 / n_dims) once per pair, in float,
@@ -285,9 +285,8 @@ struct ReferenceEngine::Impl {
   // x0' = x0 cos - x1 sin, x1' = x0 sin + x1 cos (ops.cpp:6360-6377).
   void RopeNorm(float* head, std::size_t pos) const {
     const std::size_t n = cfg.head_dim;
-    const float theta_scale =
-        std::pow(static_cast<float>(cfg.rope_theta),
-                 -2.0F / static_cast<float>(n));
+    const float theta_scale = std::pow(static_cast<float>(cfg.rope_theta),
+                                       -2.0F / static_cast<float>(n));
     float theta = static_cast<float>(pos);
     for (std::size_t i0 = 0; i0 < n; i0 += 2) {
       const float c = std::cos(theta), s = std::sin(theta);
@@ -404,7 +403,8 @@ struct ReferenceEngine::Impl {
         x[r * H + i] += post[i];
     }
 
-    // ffn_norm, SwiGLU (silu(gate) * up) -> down, post norm, residual (:154-170).
+    // ffn_norm, SwiGLU (silu(gate) * up) -> down, post norm, residual
+    // (:154-170).
     std::vector<float> g(rows * cfg.mlp), u(rows * cfg.mlp), m(rows * cfg.mlp),
         d(rows * H);
     for (std::size_t r = 0; r < rows; ++r)
