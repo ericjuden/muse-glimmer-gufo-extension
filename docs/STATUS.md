@@ -49,3 +49,17 @@ tensors (not 13).
 SDK route (`gufo extension install`, empty store and HOME): module built,
 `Installed muse_glimmer 0.1.0`. In-tree configure and build of all four
 targets: ok. `tools/dev/check.sh lint`, `configure`, `syntax`: ok.
+
+## Package P5 (provider, runner, session)
+
+| Item | State |
+| --- | --- |
+| `provider.cpp` registers provider `muse_glimmer` (probe by config architecture, runner factory) | written, compiled |
+| `runner.*` (options, `--muse-ctx`, resource claim, cache adapter with no restorable state, image hook seam, refusals) | written, compiled |
+| `session.*`, `generation.*` (prefix reuse by truncation, host sampler, stop ids, cancellation, limit errors) | written, compiled, cpu-tested |
+| `engine_factory.*` (HIP engine only; clear failure otherwise; no CPU engine) | written, compiled; the HIP engine itself is package P4 |
+| `muse_glimmer.session` (scripted fake engine implementing `engine.hpp`) | cpu-tested |
+| `tools/serving_check.py` | written; not run (needs the device) |
+| `gufo serve llm`, `gufo prompt`, `gufo chat` end to end | not run |
+
+See [RUNNER.md](RUNNER.md) for use and limits and [HEADERS.md](HEADERS.md).
