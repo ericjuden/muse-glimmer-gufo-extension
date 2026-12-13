@@ -11,7 +11,13 @@
 //      inside a block, every step budget, the context limit, exact counters,
 //      and the drafter's context following every truncation;
 //   4. the template-independent parts of the reasoning control are in the
-//      tokenizer test (chat-gguf), which needs the model's tokenizer files.
+//      tokenizer test (chat-gguf), which needs the model's tokenizer files;
+//   5. package M4 (verify): the served drafter seam (gguf/drafter_source.hpp)
+//      over a recording drafter (the same output; short appends held until
+//      the next Propose so the drafter never computes a rejected row; every
+//      context row at its position), --muse-draft-adaptive (the same output,
+//      each round within min(max, 2a + 3)), and the round profile (one
+//      target pass per drafted round, counted by rows).
 #include <unistd.h>
 
 #include <algorithm>
@@ -30,7 +36,10 @@
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
 #include "muse_glimmer/gguf/components.hpp"
+#include "muse_glimmer/draft/drafter.hpp"
 #include "muse_glimmer/gguf/draft_options.hpp"
+#include "muse_glimmer/gguf/drafter_source.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
 #include "muse_glimmer/gguf/spec_decoder.hpp"
 #include "muse_glimmer/session.hpp"
 
@@ -400,9 +409,16 @@ public:
       taps->rows = ids.size();
       taps->hidden = 4;
       taps->layers.clear();
+      // Every value of a row is its position (the drafter seam checks it).
+      const std::size_t first = ids_.size() - ids.size();
       for (std::size_t l = 0; l < kLayerCount; ++l)
-        if (options.taps.Wants(l))
-          taps->layers.push_back({l, std::vector<float>(ids.size() * 4, 1.0F)});
+        if (options.taps.Wants(l)) {
+          std::vector<float> values(ids.size() * 4);
+          for (std::size_t r = 0; r < ids.size(); ++r)
+            std::fill_n(values.begin() + static_cast<long>(r * 4), 4,
+                        static_cast<float>(first + r));
+          taps->layers.push_back({l, std::move(values)});
+        }
     }
     ++appends;
     rows_appended += ids.size();
@@ -454,6 +470,36 @@ std::int32_t Greedy(std::int32_t token, std::size_t position,
 
 enum class Mode { kRight, kWrong, kPartial, kRandom };
 
+// The scripted drafters' proposals after `anchor` at `position`.
+std::vector<std::int32_t> Proposals(
+    Mode mode, std::mt19937& rng,
+    const std::map<std::size_t, std::int32_t>& script, std::int32_t anchor,
+    std::size_t position, std::size_t n) {
+  std::vector<std::int32_t> out;
+  std::int32_t token = anchor;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto truth = Greedy(token, position + i, script);
+    std::int32_t pick = truth;
+    switch (mode) {
+      case Mode::kRight:
+        break;
+      case Mode::kWrong:
+        pick = truth == 250 ? 251 : 250;
+        break;
+      case Mode::kPartial:
+        if (i >= 2)
+          pick = truth == 250 ? 251 : 250;
+        break;
+      case Mode::kRandom:
+        pick = static_cast<std::int32_t>(rng() % 50) + 20;
+        break;
+    }
+    out.push_back(pick);
+    token = pick;
+  }
+  return out;
+}
+
 class ScriptDrafter final : public gguf::DraftSource {
 public:
   ScriptDrafter(Mode mode, const ScriptEngine& engine, std::uint32_t block)
@@ -477,29 +523,7 @@ public:
     Require(rows_ == position,
             "the drafter's context ends where the anchor sits");
     ++proposals;
-    std::vector<std::int32_t> out;
-    std::int32_t token = anchor;
-    for (std::size_t i = 0; i < n; ++i) {
-      const auto truth = Greedy(token, position + i, engine_.script);
-      std::int32_t pick = truth;
-      switch (mode_) {
-        case Mode::kRight:
-          break;
-        case Mode::kWrong:
-          pick = truth == 250 ? 251 : 250;
-          break;
-        case Mode::kPartial:
-          if (i >= 2)
-            pick = truth == 250 ? 251 : 250;
-          break;
-        case Mode::kRandom:
-          pick = static_cast<std::int32_t>(rng_() % 50) + 20;
-          break;
-      }
-      out.push_back(pick);
-      token = pick;
-    }
-    return out;
+    return Proposals(mode_, rng_, engine_.script, anchor, position, n);
   }
   std::size_t rows() const { return rows_; }
   std::size_t proposals = 0;
@@ -510,6 +534,60 @@ private:
   std::uint32_t block_;
   std::mt19937 rng_;
   std::size_t rows_ = 0;
+};
+
+// M4 (verify): a Drafter (draft/drafter.hpp) behind the served seam
+// gguf::DrafterSource. It checks that every context row arrives at its own
+// position with all five taps, and counts the rows it computed and dropped.
+class RecordingDrafter final : public Drafter {
+public:
+  RecordingDrafter(Mode mode, const ScriptEngine& engine)
+      : mode_(mode), engine_(engine), rng_(1234) {}
+  void AppendContext(std::span<const float> rows,
+                     std::uint32_t first_position) override {
+    Require(first_position == length, "context rows arrive at the end");
+    Require(!rows.empty() && rows.size() % 20 == 0, "rows of 5 x 4 floats");
+    const std::size_t n = rows.size() / 20;
+    for (std::size_t r = 0; r < n; ++r)
+      for (std::size_t i = 0; i < 20; ++i)
+        Require(rows[r * 20 + i] == static_cast<float>(first_position + r),
+                "a context row holds its own position's taps");
+    length += n;
+    computed += n;
+    ++appends;
+  }
+  void Truncate(std::uint32_t n) override {
+    Require(n <= length, "truncate within the drafter's context");
+    dropped += length - n;
+    length = n;
+  }
+  std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
+                               std::uint32_t n, DraftHost&) override {
+    Require(position == length,
+            "the drafter's context ends where the anchor sits");
+    const auto ids =
+        Proposals(mode_, rng_, engine_.script, anchor, position, n);
+    return std::vector<TokenId>(ids.begin(), ids.end());
+  }
+  std::size_t BlockSize() const override { return 16; }
+
+  std::size_t length = 0, computed = 0, dropped = 0, appends = 0;
+
+private:
+  Mode mode_;
+  const ScriptEngine& engine_;
+  std::mt19937 rng_;
+};
+
+class NullHost final : public DraftHost {
+public:
+  std::vector<float> EmbedRows(std::span<const TokenId>) override {
+    throw std::logic_error("not used");
+  }
+  std::vector<TokenId> HeadArgmax(std::span<const float>,
+                                  std::size_t) override {
+    throw std::logic_error("not used");
+  }
 };
 
 Prompt PromptOf(std::initializer_list<std::int32_t> ids) {
@@ -532,6 +610,16 @@ struct Run {
   std::vector<std::int32_t> tokens;
   FinishReason finish = FinishReason::kLength;
   std::size_t rounds = 0, drafted = 0, accepted = 0, steps = 0;
+  // Per drafted round: proposals and accepted proposals (M4).
+  std::vector<std::pair<std::size_t, std::size_t>> per_round;
+  std::size_t drafter_rows = 0;  // context rows the drafter computed
+};
+
+// M4 (verify): the served seam, --muse-draft-adaptive and the round profile.
+struct DraftExtras {
+  bool through_source = false;  // gguf::DrafterSource over RecordingDrafter
+  bool adaptive = false;
+  RoundProfile* profile = nullptr;
 };
 
 // The undrafted loop of 0.1.0.
@@ -559,17 +647,30 @@ Run Undrafted(const std::map<std::size_t, std::int32_t>& script,
 Run Drafted(const std::map<std::size_t, std::int32_t>& script,
             std::size_t limit, const Prompt& prompt, std::size_t max_tokens,
             bool sample, Mode mode, std::size_t draft_max,
-            std::size_t step_budget, bool stop_at_eos = true) {
+            std::size_t step_budget, bool stop_at_eos = true,
+            const DraftExtras& extras = {}) {
   ScriptEngine engine(limit);
   engine.script = script;
   Session session(engine, {kStopA, kStopB});
-  ScriptDrafter drafter(mode, engine, 16);
-  session.SetObserver(&drafter);
-  gguf::SpecDecoder decoder(session, &drafter,
+  ScriptDrafter scripted(mode, engine, 16);
+  RecordingDrafter recording(mode, engine);
+  NullHost host;
+  gguf::DrafterSource source(recording, host);
+  gguf::DraftSource* drafter = &scripted;
+  if (extras.through_source)
+    drafter = &source;
+  // The positions the drafter holds or will compute (held rows included).
+  const auto context = [&] {
+    return extras.through_source ? recording.length + source.HeldRows()
+                                 : scripted.rows();
+  };
+  session.SetObserver(drafter);
+  gguf::SpecDecoder decoder(session, drafter,
                             gguf::StepConfig{draft_max, kVocab, stop_at_eos});
+  decoder.SetAdaptive(extras.adaptive);
+  decoder.SetProfile(extras.profile);
   session.Prefill(prompt, {});
-  Require(drafter.rows() == prompt.ids.size(),
-          "the drafter saw every prompt row");
+  Require(context() == prompt.ids.size(), "the drafter saw every prompt row");
   auto sampler = s::SamplerState(Config(sample));
   Run run;
   while (true) {
@@ -596,12 +697,16 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
     run.rounds += out.draft_rounds;
     run.drafted += out.draft_tokens;
     run.accepted += out.draft_accepted_tokens;
+    if (out.draft_rounds)
+      run.per_round.emplace_back(out.draft_tokens, out.draft_accepted_tokens);
     Require(out.draft_accepted_tokens <= out.draft_tokens,
             "accepted <= drafted");
     // The engine holds every published token but the pending one; the
     // drafter's context is exactly the engine's.
-    Require(drafter.rows() == engine.Length(),
+    Require(context() == engine.Length(),
             "the drafter's context follows the engine");
+    Require(!extras.through_source || recording.dropped == 0,
+            "the drafter never computes a row the round rejects");
     Require(decoder.PublishedLength() == prompt.ids.size() + run.tokens.size(),
             "the published length counts the pending token");
     if (out.stop) {
@@ -609,6 +714,7 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
       break;
     }
   }
+  run.drafter_rows = recording.computed;
   return run;
 }
 
@@ -778,6 +884,148 @@ void TestSpeculation() {
   }
 }
 
+// ---- M4 (verify) ----
+void TestVerifyRound() {
+  const std::map<std::size_t, std::int32_t> none;
+  const auto prompt = PromptOf({1, 20, 21, 22, 23});
+  constexpr std::size_t kTokens = 40;
+  // The adaptive limit.
+  Require(gguf::AdaptiveDraftLimit(15, 0) == 3 &&
+              gguf::AdaptiveDraftLimit(15, 2) == 7 &&
+              gguf::AdaptiveDraftLimit(15, 6) == 15 &&
+              gguf::AdaptiveDraftLimit(4, 0) == 3 &&
+              gguf::AdaptiveDraftLimit(4, 9) == 4,
+          "adaptive limit min(max, 2a + 3)");
+  for (const bool sample : {false, true}) {
+    const auto reference = Undrafted(none, 256, prompt, kTokens, sample);
+    for (const auto mode :
+         {Mode::kRight, Mode::kWrong, Mode::kPartial, Mode::kRandom})
+      for (const std::size_t draft_max : {std::size_t{4}, std::size_t{15}})
+        for (const std::size_t budget : {std::size_t{2}, std::size_t{64}}) {
+          const auto label = "mode " + std::to_string(static_cast<int>(mode)) +
+                             " max " + std::to_string(draft_max) + " budget " +
+                             std::to_string(budget);
+          // The served seam: same output, no rejected row computed (checked
+          // per step in Drafted), every kept position computed once.
+          DraftExtras seam;
+          seam.through_source = true;
+          const auto served = Drafted(none, 256, prompt, kTokens, sample, mode,
+                                      draft_max, budget, true, seam);
+          SameRun(served, reference, "drafter seam, " + label);
+          Require(served.drafter_rows <= prompt.ids.size() + kTokens,
+                  "the drafter computes each kept position once");
+          // Adaptive drafting: same output, each round within the limit.
+          DraftExtras adaptive;
+          adaptive.adaptive = true;
+          adaptive.through_source = true;
+          const auto run = Drafted(none, 256, prompt, kTokens, sample, mode,
+                                   draft_max, budget, true, adaptive);
+          SameRun(run, reference, "adaptive, " + label);
+          for (std::size_t i = 1; i < run.per_round.size(); ++i)
+            Require(run.per_round[i].first <=
+                        gguf::AdaptiveDraftLimit(draft_max,
+                                                 run.per_round[i - 1].second),
+                    "adaptive: a round drafts at most min(max, 2a + 3)");
+        }
+  }
+  {  // An always-wrong drafter drafts 3 per round after the first round.
+    DraftExtras adaptive;
+    adaptive.adaptive = true;
+    const auto run =
+        Drafted(none, 256, prompt, kTokens, false, Mode::kWrong, 15, 64, true,
+                adaptive);
+    Require(run.per_round.size() > 2 && run.per_round[0].first == 15 &&
+                run.per_round[1].first == 3,
+            "adaptive: a rejected round shrinks the next block to 3");
+    const auto right =
+        Drafted(none, 256, prompt, kTokens, false, Mode::kRight, 15, 64, true,
+                adaptive);
+    for (const auto& [proposals, accepted] : right.per_round)
+      Require(accepted == proposals, "adaptive: an always-right drafter");
+  }
+  {  // The round profile: one target pass per drafted round.
+    RoundProfile profile;
+    DraftExtras extras;
+    extras.profile = &profile;
+    extras.through_source = true;
+    const auto run = Drafted(none, 256, prompt, kTokens, false, Mode::kPartial,
+                             15, 64, true, extras);
+    std::uint64_t passes = 0;
+    for (std::size_t rows = 0; rows <= RoundProfile::kMaxRows; ++rows)
+      passes += profile.pass_rows[rows];
+    Require(profile.rounds == run.rounds && passes == run.rounds &&
+                !profile.active(),
+            "profile: one target pass per drafted round");
+    std::uint64_t rows_drafted = 0;
+    for (std::size_t rows = 2; rows <= RoundProfile::kMaxRows; ++rows)
+      rows_drafted += profile.pass_rows[rows] * (rows - 1);
+    Require(rows_drafted == run.drafted && profile.pass_rows[1] == 0,
+            "profile: a drafted pass holds the anchor and the proposals");
+    Require(profile.published <= run.tokens.size() &&
+                profile.published >= run.rounds && profile.round_seconds >= 0 &&
+                profile.StageSeconds() == 0.0,
+            "profile: tokens per round; no stage without a device");
+    Require(profile.Describe().find("round profile: ") == 0,
+            "profile: description");
+  }
+  {  // A cancelled round is not counted and leaves the profile closed.
+    ScriptEngine engine(256);
+    Session session(engine, {kStopA, kStopB});
+    ScriptDrafter drafter(Mode::kRight, engine, 16);
+    session.SetObserver(&drafter);
+    gguf::SpecDecoder decoder(session, &drafter,
+                              gguf::StepConfig{4, kVocab, true});
+    RoundProfile profile;
+    decoder.SetProfile(&profile);
+    session.Prefill(prompt, {});
+    auto sampler = s::SamplerState(Config(false));
+    (void)decoder.Step(1, sampler, {});
+    bool refused = false;
+    try {
+      (void)decoder.Step(8, sampler, [] { return true; });
+    } catch (const CancelledError&) {
+      refused = true;
+    }
+    Require(refused && profile.rounds == 0 && !profile.active(),
+            "profile: a cancelled round is not counted");
+  }
+  {  // The seam holds a short append and trims it on truncation.
+    ScriptEngine engine(256);
+    RecordingDrafter recording(Mode::kRight, engine);
+    NullHost host;
+    gguf::DrafterSource source(recording, host);
+    Session session(engine, {kStopA});
+    session.SetObserver(&source);
+    session.Prefill(PromptOf({1, 2, 3}), {});
+    Require(recording.length == 0 && source.HeldRows() == 3,
+            "seam: a short prefill is held");
+    const std::int32_t block[4] = {4, 5, 6, 7};
+    (void)session.AppendBlock(block, {});
+    Require(recording.length == 3 && source.HeldRows() == 4,
+            "seam: the next append flushes the held rows first");
+    session.TruncateTo(5);
+    Require(recording.length == 3 && source.HeldRows() == 2 &&
+                recording.dropped == 0,
+            "seam: a truncation trims held rows only");
+    (void)source.Propose(8, 5, 3);
+    Require(recording.length == 5 && source.HeldRows() == 0,
+            "seam: Propose computes the held rows");
+    session.TruncateTo(2);
+    Require(recording.length == 2 && recording.dropped == 3,
+            "seam: a deeper truncation reaches the drafter");
+    std::vector<std::int32_t> prompt_ids(40, 3);
+    Prompt longer;
+    longer.ids = prompt_ids;
+    session.Prefill(longer, {});
+    Require(recording.length == 40 && source.HeldRows() == 0,
+            "seam: a long append goes to the drafter at once");
+    session.Reset();
+    Require(recording.length == 0 && source.HeldRows() == 0,
+            "seam: reset empties both");
+  }
+}
+// ---- end M4 (verify) ----
+
 // The session's block append: engine failures reset it, order is checked.
 void TestSessionBlocks() {
   ScriptEngine engine(12);
@@ -812,6 +1060,7 @@ int main() {
     TestDiscovery();
     TestDraftOptions();
     TestSpeculation();
+    TestVerifyRound();  // M4 (verify)
     TestSessionBlocks();
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gguf_session FAILED: " << error.what() << "\n";

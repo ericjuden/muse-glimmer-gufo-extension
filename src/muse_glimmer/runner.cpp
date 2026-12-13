@@ -80,6 +80,7 @@ struct Speculation {
   std::shared_ptr<gguf::DraftSource> drafter;
   std::size_t draft_max = 0;
   std::size_t valid_vocab = 0;
+  bool adaptive = false;  // --muse-draft-adaptive (package M4)
   bool Enabled() const { return drafter && draft_max > 0; }
 };
 
@@ -97,6 +98,7 @@ public:
           session, drafter.get(),
           gguf::StepConfig{speculation.draft_max, speculation.valid_vocab,
                            true});
+      spec->SetAdaptive(speculation.adaptive);
     }
   }
   ~MuseSlot() override {
@@ -682,6 +684,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     if (const auto* value = e::FindOption<std::int64_t>(
             options.provider_options, "--muse-draft-max"))
       draft_max = *value;
+    const auto* adaptive =
+        e::FindOption<bool>(options.provider_options, "--muse-draft-adaptive");
     const auto context = ResolveContext(muse_ctx, options.max_context);
 
     gguf::ComponentRequest request;
@@ -755,6 +759,7 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
                                : seam_error);
       setup.speculation.drafter = std::move(drafter);
       setup.speculation.draft_max = draft.max_tokens;
+      setup.speculation.adaptive = adaptive && *adaptive;
       setup.speculation.valid_vocab = tokenizer->VocabularySize();
       setup.weight_bytes += static_cast<std::size_t>(components.dflash_bytes);
       setup.drafter_state_bytes_per_token =

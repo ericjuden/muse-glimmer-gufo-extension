@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <gufo/ext/text.hpp>
 #include <optional>
@@ -18,6 +19,18 @@ inline constexpr std::uint32_t kDefaultDraftTokens = 4;
 // Host-side defaults of the provider (TextSpeculativeDefaults).
 inline constexpr std::uint32_t kHostDefaultDraftTokens = 4;
 inline constexpr std::uint32_t kHostMinDraftTokens = 1;
+
+// ---- M4 (verify): --muse-draft-adaptive ----
+// After a round that accepted `accepted` of its proposals, the next round
+// drafts at most min(maximum, 2 x accepted + 3): a missed round costs a short
+// block, a fully accepted one grows back to the maximum within two rounds.
+// The published tokens do not depend on it (the verify pass decides every
+// token), only the rows a round computes.
+inline constexpr std::size_t AdaptiveDraftLimit(std::size_t maximum,
+                                                std::size_t accepted) {
+  return std::min(maximum, 2 * accepted + 3);
+}
+// ---- end M4 (verify) ----
 
 struct DraftSettings {
   // 0 means drafting is off and the drafter is never loaded.

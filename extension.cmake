@@ -943,6 +943,29 @@ if(TARGET muse_glimmer_gpu_dflash_test)
 endif()
 # ---- end Q7 (muse-q4-draft-hip) ---------------------------------------------
 
+# ---- M4 (verify) ----
+# Package M4 of plan muse-quant-2: row-proportional exact projections and the
+# round profile. The vendored narrow kernels (widths 4 and 8,
+# third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip) keep the donor's
+# option for that file (Gufo src/families/qwen/kernels/CMakeLists.txt:
+# -mwavefrontsize64 only; iterative-ILP stays with the sixteen-row file). They
+# run only with GgufEngineOptions / HipDrafterOptions narrow_rows, off by
+# default (gguf_plan::kNarrowRowsDefault). The drafter seam of the provider's
+# loop moved from runner_seams.cpp to gguf/drafter_source.cpp, so the CPU test
+# muse_glimmer.gguf_session checks it over a scripted drafter.
+if(TARGET gufo_muse_glimmer_hip)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip
+    OPTIONS -mwavefrontsize64)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/drafter_source.cpp")
+endif()
+if(TARGET muse_glimmer_gguf_session_test)
+  target_sources(muse_glimmer_gguf_session_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/drafter_source.cpp")
+endif()
+# ---- end M4 (verify) ----
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

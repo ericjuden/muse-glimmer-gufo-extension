@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "../gguf/draft_options.hpp"
+
 namespace muse_glimmer {
 namespace s = gufo::sampling;
 
@@ -130,6 +132,9 @@ GenerationResult Speculator::Generate(
   // A token already selected, output and accepted by the sampler, that the
   // engine has not seen yet (the anchor of the next round).
   std::optional<std::int32_t> carried;
+  // Accepted drafts of the last round (options_.adaptive).
+  std::optional<std::size_t> last_accepted;
+  RoundProfile* const profile = options_.profile;
 
   while (true) {
     std::int32_t anchor = 0;
@@ -184,6 +189,14 @@ GenerationResult Speculator::Generate(
     if (drafting)
       n = std::min({options_.draft_max, drafter_->BlockSize() - 1,
                     limit - position - 1, remaining - 1});
+    if (options_.adaptive && last_accepted)
+      n = std::min(n,
+                   gguf::AdaptiveDraftLimit(options_.draft_max, *last_accepted));
+    // One round: a Propose and one target pass (the verify append, whose
+    // rows also give the logits after the last accepted draft).
+    if (profile && n > 0)
+      profile->BeginRound();
+    const std::size_t published_before = result.tokens.size();
     std::vector<std::int32_t> drafts;
     if (n > 0) {
       drafts = drafter_->Propose(anchor, static_cast<std::uint32_t>(position),
@@ -200,6 +213,8 @@ GenerationResult Speculator::Generate(
     }
 
     if (drafts.empty()) {
+      if (profile)
+        profile->CancelRound();
       ++counters_.steps;
       TapOutput taps;
       const std::int32_t ids[1] = {anchor};
@@ -262,6 +277,7 @@ GenerationResult Speculator::Generate(
       break;
     }
     counters_.accepted += accepted;
+    last_accepted = accepted;
 
     // Rows 0..m are the positions the undrafted loop would hold now; drop the
     // rest from the target, and give the accepted rows' taps to the drafter.
@@ -269,6 +285,8 @@ GenerationResult Speculator::Generate(
     if (kept < rows)
       engine_.Truncate(position + kept);
     FeedDrafter(taps, 0, kept, position);
+    if (profile)
+      profile->EndRound(rows, result.tokens.size() - published_before);
     if (finish) {
       result.finish = *finish;
       return result;

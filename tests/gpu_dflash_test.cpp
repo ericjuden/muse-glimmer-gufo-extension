@@ -36,6 +36,26 @@
 //                    when acceptance is low; docs/HARDWARE.md).
 //   --kv f32         FP32 drafter K/V instead of binary16.
 //   --tokens N       new tokens per D1 run (default 64).
+//
+// Package M4 (verify):
+//   --narrow on|off|both  the narrow launch widths (GgufEngineOptions and
+//                    HipDrafterOptions narrow_rows: 2 to 8 rows at widths 4
+//                    and 8). The gates run D1 and D2 with each route given
+//                    (default both: off, then on; the drafted ids must equal
+//                    the undrafted ids of the off route); --bench runs the
+//                    table per route (default off).
+//   --profile        the round profile (gguf/round_profile.hpp) of every
+//                    drafted run: per round the verify forward (projections
+//                    and attention apart), the verify head, the drafter's
+//                    embedding rows, block pass and head, the context
+//                    appends, and the host's share; target passes per round
+//                    and their rows. Synchronises around every stage, so the
+//                    tokens/s of a profiled run are lower.
+//   --loop test|served  the loop: draft/speculation.hpp (test, default) or
+//                    the provider's own (Session, gguf::SpecDecoder,
+//                    gguf::DrafterSource; what serve runs).
+//   --adaptive       --muse-draft-adaptive: the next round drafts at most
+//                    min(max, 2 x accepted + 3).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -46,6 +66,7 @@
 #include <gufo/ext/sampling.hpp>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -54,8 +75,12 @@
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/hip_drafter.hpp"
 #include "muse_glimmer/draft/speculation.hpp"
+#include "muse_glimmer/gguf/drafter_source.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
+#include "muse_glimmer/gguf/spec_decoder.hpp"
+#include "muse_glimmer/session.hpp"
 #include "muse_glimmer/tokenizer.hpp"
 #include "tests/support/capture_io.hpp"
 
@@ -79,11 +104,17 @@ void Log(std::string_view line) {
   std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()), line.data());
 }
 
+enum class Narrow { kDefault, kOff, kOn, kBoth };
+
 struct Args {
   bool bench = false;
   DraftEmbedding embedding = DraftEmbedding::kRaw;
   bool kv_fp32 = false;
   std::size_t tokens = 64;
+  Narrow narrow = Narrow::kDefault;  // M4
+  bool profile = false;
+  bool served = false;
+  bool adaptive = false;
 };
 
 Args Parse(int argc, char** argv) {
@@ -112,6 +143,25 @@ Args Parse(int argc, char** argv) {
       a.kv_fp32 = v == "f32";
     } else if (arg == "--tokens") {
       a.tokens = std::stoul(value());
+    } else if (arg == "--narrow") {
+      const auto v = value();
+      if (v == "on")
+        a.narrow = Narrow::kOn;
+      else if (v == "off")
+        a.narrow = Narrow::kOff;
+      else if (v == "both")
+        a.narrow = Narrow::kBoth;
+      else
+        throw std::invalid_argument("--narrow on|off|both");
+    } else if (arg == "--profile") {
+      a.profile = true;
+    } else if (arg == "--loop") {
+      const auto v = value();
+      if (v != "test" && v != "served")
+        throw std::invalid_argument("--loop test|served");
+      a.served = v == "served";
+    } else if (arg == "--adaptive") {
+      a.adaptive = true;
     } else {
       throw std::invalid_argument("unknown argument " + arg);
     }
@@ -140,12 +190,68 @@ struct Setup {
   std::vector<std::uint32_t> taps;
   std::vector<std::int32_t> stop_ids;
   std::size_t valid_vocab = 0;
+  // M4 (verify)
+  RoundProfile* profile = nullptr;  // also set in both models' options
+  bool served = false;
+  bool adaptive = false;
 };
+
+// M4: the provider's loop (runner.cpp DecodeStep without the host): Session,
+// gguf::SpecDecoder and the drafter seam gguf::DrafterSource.
+Run GenerateServed(const Setup& setup, const std::vector<std::int32_t>& prompt,
+                   std::size_t draft_max, std::size_t tokens,
+                   bool stop_at_eos) {
+  Session session(*setup.engine, setup.stop_ids);
+  gguf::DrafterSource source(*setup.drafter, *setup.engine);
+  if (draft_max)
+    session.SetObserver(&source);
+  gguf::SpecDecoder decoder(session, draft_max ? &source : nullptr,
+                            gguf::StepConfig{draft_max, setup.valid_vocab,
+                                             stop_at_eos});
+  decoder.SetAdaptive(setup.adaptive);
+  decoder.SetProfile(setup.profile);
+  session.Reset();
+  Prompt p;
+  p.ids = prompt;
+  Run run;
+  auto start = Clock::now();
+  session.Prefill(p, {});
+  setup.engine->Synchronize();
+  run.prefill_seconds =
+      std::chrono::duration<double>(Clock::now() - start).count();
+  s::SamplingConfig greedy;
+  s::SamplerState sampler(greedy);
+  start = Clock::now();
+  while (run.ids.size() < tokens) {
+    const auto out = decoder.Step(tokens - run.ids.size(), sampler, {});
+    for (const auto& pick : out.selections) {
+      sampler.Accept(static_cast<s::TokenId>(pick.token));
+      run.ids.push_back(pick.token);
+    }
+    if (!out.draft_rounds)
+      ++run.counters.steps;
+    run.counters.rounds += out.draft_rounds;
+    run.counters.drafted += out.draft_tokens;
+    run.counters.accepted += out.draft_accepted_tokens;
+    if (out.stop)
+      break;
+  }
+  setup.engine->Synchronize();
+  run.seconds = std::chrono::duration<double>(Clock::now() - start).count();
+  session.SetObserver(nullptr);
+  return run;
+}
 
 Run Generate(const Setup& setup, const std::vector<std::int32_t>& prompt,
              std::size_t draft_max, std::size_t tokens, bool stop_at_eos) {
+  if (setup.profile)
+    setup.profile->Reset();
+  if (setup.served)
+    return GenerateServed(setup, prompt, draft_max, tokens, stop_at_eos);
   SpeculationOptions options;
   options.draft_max = draft_max;
+  options.adaptive = setup.adaptive;
+  options.profile = setup.profile;
   Speculator spec(*setup.engine, draft_max ? setup.drafter : nullptr,
                   draft_max ? setup.engine : nullptr, setup.taps,
                   setup.stop_ids, options);
@@ -172,7 +278,10 @@ Run Generate(const Setup& setup, const std::vector<std::int32_t>& prompt,
   return run;
 }
 
-void Print(const char* prompt, std::size_t max, const Run& run, bool equal) {
+void Print(const char* prompt, std::size_t max, const Run& run, bool equal,
+           const RoundProfile* profile = nullptr) {
+  if (profile && profile->rounds)
+    std::printf("%s", profile->Describe().c_str());
   std::printf(
       "  %-10s max %2zu: %3zu tokens, %7.2f tokens/s (prefill %.2f s), rounds "
       "%4llu, drafted %5llu, accepted %5llu (%.2f per round), steps %4llu, "
@@ -245,14 +354,19 @@ int Main(int argc, char** argv) {
   if (!draft_files)
     throw std::runtime_error("drafter file: " + error);
 
+  // M4 (verify): the round profile and the launch routes.
+  RoundProfile profile;
+  RoundProfile* const profiled = args.profile ? &profile : nullptr;
   GgufEngineOptions engine_options;
   engine_options.log = Log;
+  engine_options.profile = profiled;
   auto engine = GgufEngine::Open(files, engine_options);
   HipDrafterOptions draft_options;
   draft_options.context = engine->ContextLimit();
   draft_options.kv_fp32 = args.kv_fp32;
   draft_options.embedding = args.embedding;
   draft_options.log = Log;
+  draft_options.profile = profiled;
   auto drafter = HipDrafter::Open(*draft_files, draft_options);
   std::printf(
       "drafter: %s embedding rows, %s K/V, claim %llu bytes, load %.1f s; "
@@ -269,28 +383,52 @@ int Main(int argc, char** argv) {
   setup.taps = draft_files->config().TapLayers();
   setup.stop_ids = {engine->config().eos, engine->config().eot};
   setup.valid_vocab = tokenizer.VocabularySize();
+  setup.profile = profiled;
+  setup.served = args.served;
+  setup.adaptive = args.adaptive;
   const auto draft_prompts = LoadJson(prompts_path);
   const auto prose = DraftPrompt(draft_prompts, "prose", tokenizer);
   const auto tool = DraftPrompt(draft_prompts, "toolcall", tokenizer);
 
+  const auto narrow = args.narrow != Narrow::kDefault ? args.narrow
+                      : args.bench                    ? Narrow::kOff
+                                                      : Narrow::kBoth;
+  std::vector<bool> routes;
+  if (narrow != Narrow::kOn)
+    routes.push_back(false);
+  if (narrow != Narrow::kOff)
+    routes.push_back(true);
+  const auto use_route = [&](bool on) {
+    engine->SetNarrowRows(on);
+    drafter->SetNarrowRows(on);
+    std::printf("route: narrow rows %s, %s loop%s%s\n", on ? "on" : "off",
+                args.served ? "served" : "test",
+                args.adaptive ? ", adaptive drafting" : "",
+                args.profile ? ", profiled" : "");
+  };
+
   if (args.bench) {
     using Named = std::pair<const char*, const std::vector<std::int32_t>*>;
-    for (const auto& [name, ids] :
-         {Named{"prose", &prose}, Named{"toolcall", &tool}}) {
-      std::vector<std::int32_t> plain;
-      for (const std::size_t max :
-           {std::size_t{0}, std::size_t{3}, std::size_t{4}, std::size_t{8},
-            std::size_t{15}}) {
-        const auto run = Generate(setup, *ids, max, 256, true);
-        if (max == 0)
-          plain = run.ids;
-        Print(name, max, run, run.ids == plain);
+    for (const bool on : routes) {
+      use_route(on);
+      for (const auto& [name, ids] :
+           {Named{"prose", &prose}, Named{"toolcall", &tool}}) {
+        std::vector<std::int32_t> plain;
+        for (const std::size_t max :
+             {std::size_t{0}, std::size_t{3}, std::size_t{4}, std::size_t{8},
+              std::size_t{15}}) {
+          const auto run = Generate(setup, *ids, max, 256, true);
+          if (max == 0)
+            plain = run.ids;
+          Print(name, max, run, run.ids == plain, profiled);
+        }
       }
     }
     return 0;
   }
 
-  // D1 on the frozen prompts.
+  // D1 on the frozen prompts, per route; every drafted run against the
+  // undrafted ids of the first route.
   const testing::Safetensors capture(capture_path);
   std::vector<std::string> cases;
   for (const auto& name : capture.Names("greedy.")) {
@@ -299,66 +437,82 @@ int Main(int argc, char** argv) {
       cases.push_back(c);
   }
   Expect(!cases.empty(), "the capture holds no prompt");
-  SpeculationCounters totals4, totals15;
-  double seconds0 = 0, seconds4 = 0, seconds15 = 0;
-  std::size_t tokens0 = 0, tokens4 = 0, tokens15 = 0;
-  std::size_t equal = 0;
-  for (const auto& c : cases) {
-    const auto ids = capture.Ints("ids." + c);
-    const auto plain = Generate(setup, ids, 0, args.tokens, false);
-    const auto d4 = Generate(setup, ids, 4, args.tokens, false);
-    const auto d15 = Generate(setup, ids, 15, args.tokens, false);
-    Print(c.c_str(), 0, plain, true);
-    Print(c.c_str(), 4, d4, d4.ids == plain.ids);
-    Print(c.c_str(), 15, d15, d15.ids == plain.ids);
-    const bool same = d4.ids == plain.ids && d15.ids == plain.ids;
-    equal += same ? 1 : 0;
-    Expect(same, "D1: " + c + ": drafted ids differ from the undrafted ids");
-    for (const auto& [total, run] :
-         {std::pair{&totals4, &d4}, std::pair{&totals15, &d15}}) {
-      total->rounds += run->counters.rounds;
-      total->drafted += run->counters.drafted;
-      total->accepted += run->counters.accepted;
+  std::map<std::string, std::vector<std::int32_t>> reference;
+  for (const bool on : routes) {
+    use_route(on);
+    const std::string route = on ? " (narrow on)" : " (narrow off)";
+    SpeculationCounters totals4, totals15;
+    double seconds0 = 0, seconds4 = 0, seconds15 = 0;
+    std::size_t tokens0 = 0, tokens4 = 0, tokens15 = 0;
+    std::size_t equal = 0;
+    for (const auto& c : cases) {
+      const auto ids = capture.Ints("ids." + c);
+      const auto plain = Generate(setup, ids, 0, args.tokens, false);
+      const auto& want = reference.try_emplace(c, plain.ids).first->second;
+      Print(c.c_str(), 0, plain, plain.ids == want);
+      Expect(plain.ids == want,
+             "D1" + route + ": " + c + ": undrafted ids differ between routes");
+      const auto d4 = Generate(setup, ids, 4, args.tokens, false);
+      Print(c.c_str(), 4, d4, d4.ids == want, profiled);
+      const auto d15 = Generate(setup, ids, 15, args.tokens, false);
+      Print(c.c_str(), 15, d15, d15.ids == want, profiled);
+      const bool same = d4.ids == want && d15.ids == want;
+      equal += same ? 1 : 0;
+      Expect(same, "D1" + route + ": " + c +
+                       ": drafted ids differ from the undrafted ids");
+      for (const auto& [total, run] :
+           {std::pair{&totals4, &d4}, std::pair{&totals15, &d15}}) {
+        total->rounds += run->counters.rounds;
+        total->drafted += run->counters.drafted;
+        total->accepted += run->counters.accepted;
+      }
+      seconds0 += plain.seconds;
+      seconds4 += d4.seconds;
+      seconds15 += d15.seconds;
+      tokens0 += plain.ids.size();
+      tokens4 += d4.ids.size();
+      tokens15 += d15.ids.size();
     }
-    seconds0 += plain.seconds;
-    seconds4 += d4.seconds;
-    seconds15 += d15.seconds;
-    tokens0 += plain.ids.size();
-    tokens4 += d4.ids.size();
-    tokens15 += d15.ids.size();
-  }
-  std::printf(
-      "D1: %zu of %zu prompts identical at maxima 4 and 15 (%zu new "
-      "tokens each)\n",
-      equal, cases.size(), args.tokens);
-  std::printf(
-      "D1 totals: max 0 %.2f tokens/s; max 4 %.2f tokens/s, rounds "
-      "%llu, drafted %llu, accepted %llu; max 15 %.2f tokens/s, "
-      "rounds %llu, drafted %llu, accepted %llu\n",
-      tokens0 / std::max(seconds0, 1e-9), tokens4 / std::max(seconds4, 1e-9),
-      static_cast<unsigned long long>(totals4.rounds),
-      static_cast<unsigned long long>(totals4.drafted),
-      static_cast<unsigned long long>(totals4.accepted),
-      tokens15 / std::max(seconds15, 1e-9),
-      static_cast<unsigned long long>(totals15.rounds),
-      static_cast<unsigned long long>(totals15.drafted),
-      static_cast<unsigned long long>(totals15.accepted));
+    std::printf(
+        "D1%s: %zu of %zu prompts identical at maxima 4 and 15 (%zu new "
+        "tokens each)\n",
+        route.c_str(), equal, cases.size(), args.tokens);
+    std::printf(
+        "D1 totals%s: max 0 %.2f tokens/s; max 4 %.2f tokens/s, rounds "
+        "%llu, drafted %llu, accepted %llu; max 15 %.2f tokens/s, "
+        "rounds %llu, drafted %llu, accepted %llu\n",
+        route.c_str(), tokens0 / std::max(seconds0, 1e-9),
+        tokens4 / std::max(seconds4, 1e-9),
+        static_cast<unsigned long long>(totals4.rounds),
+        static_cast<unsigned long long>(totals4.drafted),
+        static_cast<unsigned long long>(totals4.accepted),
+        tokens15 / std::max(seconds15, 1e-9),
+        static_cast<unsigned long long>(totals15.rounds),
+        static_cast<unsigned long long>(totals15.drafted),
+        static_cast<unsigned long long>(totals15.accepted));
 
-  // D2 on the tool-calling prompt.
-  const auto tool_plain = Generate(setup, tool, 0, 256, true);
-  const auto tool15 = Generate(setup, tool, 15, 256, true);
-  Print("toolcall", 0, tool_plain, true);
-  Print("toolcall", 15, tool15, tool15.ids == tool_plain.ids);
-  Expect(tool15.ids == tool_plain.ids,
-         "D1 (tool prompt): drafted ids differ from the undrafted ids");
-  const double per_round = tool15.AcceptedPerRound();
-  std::printf(
-      "D2: mean accepted draft tokens per round %.2f (gate >= %.1f) "
-      "-> %s\n",
-      per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
-  Expect(per_round >= kD2Gate,
-         "D2: mean accepted per round below the gate (docs/HARDWARE.md, "
-         "drafter section: try --embed normed first)");
+    // D2 on the tool-calling prompt.
+    const auto tool_plain = Generate(setup, tool, 0, 256, true);
+    const auto& tool_want =
+        reference.try_emplace("toolcall", tool_plain.ids).first->second;
+    const auto tool15 = Generate(setup, tool, 15, 256, true);
+    Print("toolcall", 0, tool_plain, tool_plain.ids == tool_want);
+    Print("toolcall", 15, tool15, tool15.ids == tool_want, profiled);
+    Expect(tool_plain.ids == tool_want,
+           "D1 (tool prompt)" + route + ": undrafted ids differ between routes");
+    Expect(tool15.ids == tool_want, "D1 (tool prompt)" + route +
+                                        ": drafted ids differ from the "
+                                        "undrafted ids");
+    const double per_round = tool15.AcceptedPerRound();
+    std::printf(
+        "D2%s: mean accepted draft tokens per round %.2f (gate >= %.1f) "
+        "-> %s\n",
+        route.c_str(), per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
+    Expect(per_round >= kD2Gate,
+           "D2" + route +
+               ": mean accepted per round below the gate (docs/HARDWARE.md, "
+               "drafter section: try --embed normed first)");
+  }
   if (failures) {
     std::cout << "muse_glimmer.gpu.dflash: " << failures << " failure(s)\n";
     return 1;
