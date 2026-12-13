@@ -163,7 +163,7 @@ Options: `--muse-lens <dir or .pt>` (the lens component of `muse-glimmer-30b-jle
 | `muse_glimmer.gpu.lens_tiny` | device J product against the scalar one (D1, D2); with the HIP engine in the tree, the whole service on the device (D3) | written, compiled; not run |
 | `muse_glimmer.gpu.lens_parity` | gate **L1** against the lens part of the v1 capture: top-1 agreement at least 95% over the captured (layer, position) cells and mean absolute top-1 probability difference at most 0.02; also prints the lens math alone, the anchor and timings | written, compiled; not run |
 
-Fixtures: `tests/fixtures/lens/` (written by `tools/reference/make_lens_fixtures.py` in the compute-host venv: `torch.save`
+Fixtures: `tests/fixtures/lens/` (written by `tools/reference/make_lens_fixtures.py` in the compute host reference environment: `torch.save`
 files and the golden read-out; provenance in `tests/fixtures/PROVENANCE.md`).
 
 ## 8. Limits and honest caveats

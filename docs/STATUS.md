@@ -283,3 +283,13 @@ Details: [LENS.md](LENS.md).
 | `lens_provider.cpp`, `lens_runtime.cpp` (provider 2, `--muse-lens`, engine and tokenizer through `__has_include`) | written, compiled; the engine and tokenizer paths are compiled only in the integrated tree |
 | `muse_glimmer.gpu.lens_tiny`, `muse_glimmer.gpu.lens_parity` (gate L1) | written, compiled; not run |
 | `extension.json` 0.2.0, `models.lock.json` lens entry | written (last commit of the branch) |
+
+### Lens integration (package P8)
+
+`lens` is `main` plus P7's commits, with the manifest patch (version 0.2.0,
+provider 2, `--muse-lens`, model `muse-glimmer-30b-jlens`, lock entry, lens test
+targets) as the last commit. The lens target links the integrated provider, so
+the engine and tokenizer paths of `lens_runtime.cpp` are compiled in the
+integrated build. Device payloads for U2 are `tools/dev/payloads/muse-lens-*.sh`
+(`docs/RECIPES.md`, section 4). Build, CPU tests and SDK install of this branch:
+`docs/evidence/*-lens.log`.

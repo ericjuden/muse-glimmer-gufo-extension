@@ -171,7 +171,7 @@ separate calls (max abs 1.3e-6).
 
 ## Lens fixtures (`lens/`), added by package P7 (branch `lens`)
 
-Generated, not downloaded. Regeneration (CPU, the compute-host reference venv: Python 3.13.16, torch 2.14.1, safetensors
+Generated, not downloaded. Regeneration (CPU, the compute host reference environment: Python 3.13.16, torch 2.14.1, safetensors
 0.8.0, numpy 2.5.3; reads `tests/fixtures/tiny/`):
 
     python3 -I tools/reference/make_lens_fixtures.py --tiny tests/fixtures/tiny --out tests/fixtures/lens

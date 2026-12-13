@@ -6,7 +6,7 @@ checks the CPU reference lens path (tests/lens_*_test.cpp).
   python3 -I tools/reference/make_lens_fixtures.py \
       --tiny tests/fixtures/tiny --out tests/fixtures/lens
 
-Needs the compute-host reference venv (torch, safetensors, numpy): torch.save writes
+Needs the compute host reference environment (torch, safetensors, numpy): torch.save writes
 the same container format as the real eyes-ml lens file (zip, stored entries,
 data.pkl pickle protocol 2, one fp16 storage per matrix).
 

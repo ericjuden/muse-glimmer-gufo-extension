@@ -10,14 +10,11 @@ yet.** The device results below are "not run yet" and are filled in by the
 hardware round. [docs/STATUS.md](docs/STATUS.md) labels every claim as
 written, compiled, cpu-tested, reference-captured, measured or assumed.
 
-- Release 0.2.0 adds `muse_glimmer_jlens`, a decision provider that reads the Jacobian lens of
-  `eyes-ml/Muse-Glimmer-30B_jacobian-lens` on the same GPU engine (`gufo serve decision`, `POST /v1/systemone`);
-  see [docs/LENS.md](docs/LENS.md).
-- No CPU provider is shipped; CPU code in this repository is for tests and
-  references.
-- Model files are read in place from the pinned revision
-  (`models.lock.json`); no derived weight file is written.
-- Licence: MIT for this code, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**Release 0.2.0 (this branch, `lens`)** adds `muse_glimmer_jlens`, a decision
+provider that reads the Jacobian lens of
+`eyes-ml/Muse-Glimmer-30B_jacobian-lens` on the same GPU engine
+(`gufo serve decision`, `POST /v1/systemone`); see [docs/LENS.md](docs/LENS.md).
+It is not run on a device yet; gate L1 is "not run yet".
 
 ## Results
 
@@ -31,6 +28,7 @@ result, in [docs/QUALITY.md](docs/QUALITY.md).
 | T3 32 greedy ids against transformers, 8 prompts | >= 6 of 8 identical | not run yet |
 | T4 two device runs identical | identical | not run yet |
 | T5 residual rel L2 at layers 0, 13, 25, 37, 50, 51 | <= 5e-2 | not run yet |
+| L1 lens top-1 agreement over (layer, position) cells (0.2.0) | >= 95%, mean abs prob diff <= 0.02 | not run yet |
 | V1 to V3 image input | see QUALITY | V1 cpu-tested (bit-identical pixel values); V2, V3 not run yet |
 
 | Measure | Value |

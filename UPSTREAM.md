@@ -22,7 +22,6 @@ Adapted files, all by the same author:
   `muse_glimmer::Engine`; prefix reuse by truncation replaces restored cache
   rows; the host's sampler and the model's own sampling defaults; the serving
   check no longer needs the Gufo bench harness.
-
 - `src/muse_glimmer/lens/pt_reader.*`, `half.hpp` (branch `lens`, release 0.2.0): from
   `mecattaf/qwen38-jlens-gufo-extension` at `19012d1` (branch `jlens-core`, Apache-2.0, same author), the torch zip and
   restricted pickle reader. Changes: namespace `muse_glimmer::lens`, include paths, `PtArchive::EntryOffset`.

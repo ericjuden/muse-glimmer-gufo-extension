@@ -45,6 +45,18 @@ truncate and re-append bitwise equal to a fresh run; G4 determinism; G5 head
 read-out consistent with the logits; G6 an embedding override is local to its
 row; G7 device softcap, SiLU and sigmoid equal the torch tables.
 
+## Lens (release 0.2.0, this branch)
+
+Gate L1 is stated above and is **not run**. The reference is the lens part of
+the v1 capture (residuals at all 51 source layers for 2 prompts, and the
+lens top-10 from the card's formula in Python). `muse_glimmer.gpu.lens_parity`
+prints, besides the gated numbers, the "lens math alone" agreement (the
+reference's own residuals fed to the device J and head) and the anchor's
+top-1 agreement, which separate the engine's drift from the lens math if L1
+fails. CPU results: [LENS.md](LENS.md) section 7 (48 top-10 rows against a
+float64 read-out, worst probability difference 1.3e-6; the real lens file's
+directory and pickle read without loading matrix data).
+
 ## What ran (CPU, no device)
 
 | Check | Result | Label |
