@@ -8,6 +8,23 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Quantized reference (package Q1, 2026-12-13)
+
+| Item | State |
+| --- | --- |
+| llama.cpp b11719 (`5aeac37a3`) CPU build on the compute host: `llama-cli`, `llama-server`, `llama-tokenize`, `llama-mtmd-cli`, libraries | compiled (recipe in `docs/REFERENCE.md`) |
+| `tools/reference/llama_capture.cpp`, `build_llama_capture.sh`, `make_q4v1.py` | compiled, cpu-tested (they produced the capture below) |
+| Capture `q4v1`: 8 prompts, ids of `v1`, taps at layers 1, 13, 25, 37, 49, 51 (all 52 `l_out-<n>` are exposed), 32 greedy ids each | reference-captured, `DONE` present (`docs/artifacts/reference-q4v1.json`) |
+| Q-T1: `llama-tokenize` on the bridge-rendered strings equals the v1 ids | cpu-tested: 8 of 8 equal |
+| `tools/compare_reference.py --gates Q-T2,Q-T3,Q-T5 --drift-vs v1 --v1 <v1>` | cpu-tested: the q4v1 capture against itself passes Q-T2, Q-T3, Q-T5; `selftest_compare.py` gained a synthetic alias and drift control |
+| Drift of the q4v1 reference against the BF16 `v1` (information) | top-1 agreement 0.870 over all positions, 0.978 where the v1 margin is >= 1.0; greedy ids identical on 5 of 8 prompts (first differences: factual 3, french 26, multiturn 4) |
+| `tools/reference/prompts_draft.json` (prose, tool calling; 256 new tokens), `llama_extras.py`, payload `tools/dev/payloads/muse-q4-ref.sh` | written; frozen before any drafter output |
+| Drafted llama.cpp run (`draft_llama.json`), image run with the mmproj (`image_llama.json`) | see the result file of the package; run as information after the capture |
+
+Run command (from the storage host), after staging the tree as `<work>/muse-q4-ref` and the payload in the kit:
+`runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc <kit>/gpu_job.sh muse-q4-ref <kit>/payloads/muse-q4-ref.sh 3600 8`
+(`MUSE_Q4_FORCE=1` redoes a finished capture.)
+
 ## Device round (unit U1, 2026-12-13): measured
 
 gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 (API 0.3.76). Every device step ran as a
