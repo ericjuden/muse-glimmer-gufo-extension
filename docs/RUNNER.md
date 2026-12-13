@@ -169,8 +169,9 @@ rendered by the same MiniJinja bridge; the tokenizer files come from the
 tokenizer component. The BOS id and the two stop ids (200001, 200008) come
 from the GGUF (`bos_token_id`, `eos_token_id`, `eot_token_id`). It is **not**
 byte-identical to the official `chat_template.jinja` (docs/MODEL-CONTRACTS.md,
-"GGUF chat template"); the chat goldens render identically through both
-(`muse_glimmer.chat_template_gguf`). Reasoning effort maps to the template's
+"GGUF chat template"): it is an older revision, minified, without the system-prompt
+"Reasoning effort" normalisation and without the `response_format` sentence; the other
+20 chat goldens render identically through both (`muse_glimmer.chat_template_gguf`). Reasoning effort maps to the template's
 `reasoning_strength`: minimal and low to `low`, medium to `medium`, high,
 xhigh and max to `high`; thinking off to `low`; no request leaves the
 template's default (`high`). The reasoning channel is not split from the

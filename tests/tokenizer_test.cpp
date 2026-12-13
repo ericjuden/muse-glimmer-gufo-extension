@@ -22,6 +22,7 @@
 #include <gufo/ext/text.hpp>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -95,12 +96,24 @@ gufo::ext::ChatRequest TextRequest(
   return gufo::ext::ChatRequest(std::move(messages));
 }
 
-int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
+// `differs` names goldens that the template under test is known to render
+// differently from the official template (the GGUF string is an older
+// revision, docs/MODEL-CONTRACTS.md): they must still differ, so a template
+// that starts to match is noticed, and every other golden must match.
+int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
+            const std::set<std::string>& differs = {}) {
   std::size_t cases = 0;
+  std::size_t differing = 0;
   for (const auto& test : Get(root, "chat").items()) {
     const auto name = Get(test, "name").str();
     const auto rendered = tokenizer.RenderChatJson(
         Get(test, "context").dump(Json::Numbers::kAsParsed));
+    if (differs.count(name)) {
+      Require(rendered != Get(test, "rendered").str(),
+              "known difference no longer differs: " + name);
+      ++differing;
+      continue;
+    }
     Require(rendered == Get(test, "rendered").str(),
             "template mismatch: " + name);
     Require(tokenizer.Encode(rendered, false) == Ids(Get(test, "ids")),
@@ -190,7 +203,11 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root) {
       {0, {}, ChatMessage::ImageDetail::kAuto});
   rejects(invalid, "image in an assistant turn");
   rejects(gufo::ext::ChatRequest{}, "empty chat");
-  std::cout << cases << " chat template cases passed\n";
+  Require(differing == differs.size(), "a known difference has no golden");
+  std::cout << cases << " chat template cases passed";
+  if (differing)
+    std::cout << ", " << differing << " known differences";
+  std::cout << "\n";
   return 0;
 }
 }  // namespace
@@ -228,7 +245,11 @@ int main(int argc, char** argv) {
       Require(gguf_tokenizer.IsStop(200001) && gguf_tokenizer.IsStop(200008) &&
                   !gguf_tokenizer.IsStop(200000),
               "stop ids come from the GGUF");
-      return RunChat(gguf_tokenizer, root);
+      // The GGUF template lacks two features of the official one: the
+      // "Reasoning effort" -> "Reasoning strength" normalisation of a system
+      // prompt, and the response_format statement.
+      return RunChat(gguf_tokenizer, root,
+                     {"system-effort-normalised", "response-format"});
     }
     const muse_glimmer::Tokenizer tokenizer(dir);
     if (mode == "tokenizer")
