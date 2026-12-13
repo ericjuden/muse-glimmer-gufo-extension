@@ -169,6 +169,13 @@ The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
 are refused. The size of one block is 16 rows: the anchor and at most 15
 proposals.
 
+`--muse-draft-adaptive` (boolean, off; package M4): after a round that accepted
+a of its proposals, the next round drafts at most min(N, 2a + 3), so a
+rejected round costs a block of three and full acceptance grows back to N
+within two rounds. The output is the same with it on or off; only the rows a
+round computes change. Whether it is faster depends on the prompt: the device
+round decides whether it becomes the default.
+
 ### Host contract (which case holds)
 
 Gufo 0.41.0 (`src/ext/text.hpp`, `docs/extension-api.md`) has three backend
@@ -207,7 +214,19 @@ for its random stream (`CopyDrawStateFrom`).
 The drafter's context follows the engine through a `RowObserver` on the
 session: it receives the tap rows (layers 1, 13, 25, 37, 49) of every prefill
 chunk and every block, and every truncation. Without a drafter nothing of this
-is active and the released decode path is unchanged.
+is active and the released decode path is unchanged. Since package M4 the
+observer is `gguf/drafter_source.*` (moved out of `runner_seams.cpp`): an
+append of up to 16 rows is held until the next `Propose` and a truncation
+trims it, so the drafter computes the K/V of kept positions only (0.3.0
+computed every verify row and then dropped the rejected ones).
+
+One drafted round is exactly one target pass: the verify block's append, whose
+rows also give the logits after the last accepted draft; `LastLogits` is read
+only after a prefill or `Consume`. The CPU test checks it per step (at most
+one engine append per step, exactly one when a round drafted).
+`SpecDecoder::SetProfile` opens and closes a `RoundProfile`
+(`gguf/round_profile.hpp`) around every drafted round for the tests and the
+bench; the provider never sets one.
 
 ### Seams to the device packages
 
@@ -216,7 +235,7 @@ packages. It calls `OpenGgufFiles(path)` and `CreateGgufEngine(files, context,
 &error)` (`gguf/gguf_engine.hpp`), and `DflashFiles::Open(path, &error)`, a
 check of the drafter's tap layers against 1, 13, 25, 37, 49, and
 `CreateHipDrafter(files, context, &error)` (`draft/drafter.hpp`), and wraps the
-drafter's `AppendContext/Truncate/Propose/BlockSize` in a `DraftSource`. At
+drafter in `gguf::DrafterSource` (`gguf/drafter_source.hpp`). At
 integration the `__has_include` stand-ins were removed: both blocks are
 compiled in the HIP provider. The served loop relies on `Engine::AllLogits()`
 returning every row of the last append (up to 64 rows), which `GgufEngine`

@@ -19,6 +19,17 @@
 // show the order, not the device's contraction (the device comparison is
 // muse_glimmer.gpu.q4_kernels).
 //
+// Package M4 (verify): a third mirror walks the kernel's whole loop nest for
+// a given block shape (staging per tile stage with the compact permutation,
+// lanes and tiles, rows per wave, token steps, the per-phase partials, the
+// wave or the column-distributed reduction) over a launch of several blocks.
+// For the sixteen-row shape the engine launches and for every narrow shape of
+// small_batch_rows_wave64.hpp (widths 4 and 8), every output must have the
+// bits of the one-output batch mirror above: the narrow widths keep the
+// sixteen-row accumulation order. The launch-width rule
+// (gguf_plan::LaunchWidth) and the shape choice (SelectRowsShape) are
+// checked too.
+//
 //   gguf_kquant_cpu_test           hand-built blocks (random and edge cases)
 //   gguf_kquant_cpu_test --real    bytes of every (type, shape) class of the
 //                                  real GGUF, 64 rows of token_embd and of
@@ -41,8 +52,10 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "tests/support/muse_files_env.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 #include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
+#include "third_party/gufo-qwen-kernels/small_batch_rows_wave64.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -413,6 +426,292 @@ void CheckRows(const std::string& label, QuantType type,
       worst_gemv);
 }
 
+// ---- M4 (verify): the loop nest of any block shape ----
+struct Geometry {
+  std::string name;
+  kq::RowsShape shape;
+  std::size_t batch = 0;
+  bool distributed = false;
+};
+
+// small_batch_gemm.hpp kCompact (NarrowIndex is true in every launch here).
+bool Compact(QuantType type, const Geometry& g) {
+  return (type == QuantType::kQ4_K && g.batch >= 3 &&
+          g.shape.rows_per_wave == 4 && g.shape.tiles == 2) ||
+         (g.batch == 8 && g.shape.tiles == 1 && type == QuantType::kQ5_K);
+}
+
+// SmallBatchKQuantExactFp32GEMMKernel for one launch of shape `g` (one token
+// group, no SwiGLU, not ragged): y [batch][m] for w [m][k] and x [batch][k].
+// The dot of a sub-block is mirrored in the generic loop order; the kernel's
+// scheduled variant (explicit FMAs, rows outside tokens) keeps every output's
+// order, which is what this file can show (contraction is off here).
+std::vector<float> GeometryMirror(QuantType type, const std::uint8_t* w,
+                                  std::size_t m, std::size_t k,
+                                  const std::vector<float>& x,
+                                  const Geometry& g) {
+  const auto t = Kernel(type);
+  const auto& s = g.shape;
+  const bool affine = type == QuantType::kQ4_K || type == QuantType::kQ5_K;
+  const std::size_t lanes = s.lanes, phases = 32 / lanes, batch = g.batch;
+  const std::size_t rows = s.rows_per_wave, warps = s.waves * phases;
+  const std::size_t subs_per_tile = lanes * s.tiles, num_sub = k / 16;
+  const bool compact = Compact(type, g);
+  const std::size_t stride = 16 + (compact ? 0 : 4);
+  const std::size_t tile_stride = subs_per_tile * stride;
+  const std::size_t row_bytes = RowBytes(type, k);
+  std::vector<float> y(batch * m, NAN);
+  std::vector<float> staged(batch * tile_stride), sums_x(batch * subs_per_tile);
+  std::vector<kq::QuantSub16> decoded(rows);
+  std::vector<float> dots(rows * s.tokens_per_step);
+  for (std::size_t block = 0; block * s.RowsPerBlock() < m; ++block) {
+    // partials [warp][lane][phase][row][token]
+    std::vector<float> sums(warps * lanes * phases * rows * batch, 0.0F);
+    const auto at = [&](std::size_t wp, std::size_t ln, std::size_t ph,
+                        std::size_t r, std::size_t token) -> float& {
+      return sums[(((wp * lanes + ln) * phases + ph) * rows + r) * batch +
+                  token];
+    };
+    for (std::size_t tile_base = 0; tile_base < num_sub;
+         tile_base += 32 * s.tiles) {
+      for (std::size_t phase = 0; phase < phases; ++phase) {
+        for (std::size_t token = 0; token < batch; ++token)
+          for (std::size_t sub = 0; sub < subs_per_tile; ++sub) {
+            const std::size_t source = tile_base + phase * lanes + sub;
+            float* dst = staged.data() + token * tile_stride + sub * stride;
+            float total = 0.0F;
+            for (std::size_t vector = 0; vector < 4; ++vector) {
+              float value[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+              if (source < num_sub)
+                std::memcpy(value,
+                            x.data() + token * k + source * 16 + vector * 4,
+                            sizeof value);
+              const std::size_t group =
+                  compact ? vector ^ ((sub >> 1U) & 3U) : vector;
+              std::memcpy(dst + group * 4, value, sizeof value);
+              for (const float v : value)
+                total += v;
+            }
+            sums_x[token * subs_per_tile + sub] = total;
+          }
+        for (std::size_t wp = 0; wp < warps; ++wp) {
+          const std::size_t row_base = (block * warps + wp) * rows;
+          for (std::size_t ln = 0; ln < lanes; ++ln)
+            for (std::size_t tile = 0; tile < s.tiles; ++tile) {
+              const std::size_t slot = tile * 32 + ln;
+              const std::size_t sub = tile_base + phase * lanes + slot;
+              if (sub >= num_sub)
+                continue;
+              for (std::size_t r = 0; r < rows; ++r) {
+                const std::size_t row = std::min(row_base + r, m - 1);
+                kq::DecodeQuantSub16<true>(t, w + row * row_bytes, sub,
+                                           decoded[r]);
+              }
+              for (std::size_t token_base = 0; token_base < batch;
+                   token_base += s.tokens_per_step) {
+                std::fill(dots.begin(), dots.end(), 0.0F);
+                for (std::size_t group = 0; group < 4; ++group)
+                  for (std::size_t lt = 0; lt < s.tokens_per_step; ++lt) {
+                    const std::size_t input_group =
+                        compact ? group ^ ((slot >> 1U) & 3U) : group;
+                    const float* xv = staged.data() +
+                                      (token_base + lt) * tile_stride +
+                                      slot * stride + input_group * 4;
+                    for (std::size_t r = 0; r < rows; ++r) {
+                      const std::int8_t* q = decoded[r].q + group * 4;
+                      float& dot = dots[r * s.tokens_per_step + lt];
+                      for (int e = 0; e < 4; ++e)
+                        dot += static_cast<float>(q[e]) * xv[e];
+                    }
+                  }
+                for (std::size_t r = 0; r < rows; ++r)
+                  for (std::size_t lt = 0; lt < s.tokens_per_step; ++lt) {
+                    const std::size_t token = token_base + lt;
+                    const float dot = dots[r * s.tokens_per_step + lt];
+                    if (affine) {
+                      at(wp, ln, phase, r, token) +=
+                          (decoded[r].scale * dot) -
+                          (decoded[r].offset *
+                           sums_x[token * subs_per_tile + slot]);
+                    } else {
+                      const float contribution = decoded[r].scale * dot;
+                      at(wp, ln, phase, r, token) += contribution;
+                    }
+                  }
+              }
+            }
+        }
+      }
+    }
+    // The reduction of every (row, token) of every warp.
+    for (std::size_t wp = 0; wp < warps; ++wp)
+      for (std::size_t r = 0; r < rows; ++r) {
+        const std::size_t row = (block * warps + wp) * rows + r;
+        if (!g.distributed) {
+          for (std::size_t token = 0; token < batch; ++token) {
+            std::vector<float> v(lanes);
+            for (std::size_t ln = 0; ln < lanes; ++ln) {
+              v[ln] = at(wp, ln, 0, r, token);
+              if (phases == 2)
+                v[ln] += at(wp, ln, 1, r, token);
+            }
+            for (std::size_t offset = lanes / 2; offset >= 1; offset /= 2) {
+              std::vector<float> next(lanes);
+              for (std::size_t ln = 0; ln < lanes; ++ln)
+                next[ln] = v[ln] + v[ln ^ offset];
+              v = next;
+            }
+            if (row < m)
+              y[token * m + row] = v[0];
+          }
+          continue;
+        }
+        // ReduceKQuantColumns: the columns halve while the lanes pair up.
+        const std::size_t columns = batch <= 8 ? 8 : 16;
+        std::vector<std::vector<float>> v(lanes,
+                                          std::vector<float>(columns, 0.0F));
+        for (std::size_t ln = 0; ln < lanes; ++ln)
+          for (std::size_t token = 0; token < batch; ++token) {
+            v[ln][token] = at(wp, ln, 0, r, token);
+            if (phases == 2)
+              v[ln][token] += at(wp, ln, 1, r, token);
+          }
+        std::size_t offset = lanes / 2, width = columns;
+        for (; width > 1; width /= 2, offset /= 2) {
+          const std::size_t half = width / 2;
+          auto next = v;
+          for (std::size_t ln = 0; ln < lanes; ++ln) {
+            const bool high = (ln & offset) != 0;
+            const std::size_t partner = ln ^ offset;
+            for (std::size_t j = 0; j < half; ++j) {
+              const float own = high ? v[ln][j + half] : v[ln][j];
+              const float other = high ? v[partner][j + half] : v[partner][j];
+              next[ln][j] = own + other;
+            }
+          }
+          v = next;
+        }
+        for (; offset >= 1; offset /= 2) {
+          auto next = v;
+          for (std::size_t ln = 0; ln < lanes; ++ln)
+            next[ln][0] = v[ln][0] + v[ln ^ offset][0];
+          v = next;
+        }
+        const std::size_t per_token = lanes / columns;
+        for (std::size_t ln = 0; ln < lanes; ln += per_token) {
+          const std::size_t token = ln / per_token;
+          if (token < batch && row < m)
+            y[token * m + row] = v[ln][0];
+        }
+      }
+  }
+  return y;
+}
+
+struct NarrowCase {
+  kq::RowsShapeId id;
+  const char* name;
+  QuantType type;
+  std::size_t width;
+};
+constexpr NarrowCase kNarrowCases[] = {
+    {kq::RowsShapeId::kQ4Width4, "Q4_K width 4", QuantType::kQ4_K, 4},
+    {kq::RowsShapeId::kQ4Width4Down, "Q4_K width 4 down", QuantType::kQ4_K, 4},
+    {kq::RowsShapeId::kQ4Width8, "Q4_K width 8", QuantType::kQ4_K, 8},
+    {kq::RowsShapeId::kQ5Width4, "Q5_K width 4", QuantType::kQ5_K, 4},
+    {kq::RowsShapeId::kQ5Width8, "Q5_K width 8", QuantType::kQ5_K, 8},
+    {kq::RowsShapeId::kQ5Width8Down, "Q5_K width 8 down", QuantType::kQ5_K, 8},
+    {kq::RowsShapeId::kQ6Width4, "Q6_K width 4", QuantType::kQ6_K, 4},
+    {kq::RowsShapeId::kQ6Width8, "Q6_K width 8", QuantType::kQ6_K, 8},
+    {kq::RowsShapeId::kQ6Width8Head, "Q6_K width 8 head", QuantType::kQ6_K, 8},
+    {kq::RowsShapeId::kQ8Width4, "Q8_0 width 4", QuantType::kQ8_0, 4},
+    {kq::RowsShapeId::kQ8Width8, "Q8_0 width 8", QuantType::kQ8_0, 8},
+};
+
+void NarrowOrder() {
+  // The launch width of a call (gguf_plan.hpp, plan section 1.2).
+  namespace plan = gguf_plan;
+  for (std::size_t rows = 1; rows <= 40; ++rows)
+    for (const bool gemv : {false, true})
+      for (const bool narrow : {false, true}) {
+        const auto width = plan::LaunchWidth(rows, gemv, narrow);
+        const auto want = gemv && rows == 1     ? 1
+                          : narrow && rows <= 4 ? 4
+                          : narrow && rows <= 8 ? 8
+                                                : plan::kGroupRows;
+        Expect(width == static_cast<std::size_t>(want),
+               "LaunchWidth(" + std::to_string(rows) + ")");
+        Expect(width == 1 || width >= rows || width == plan::kGroupRows,
+               "a launch holds its rows");
+      }
+  Expect(!plan::kNarrowRowsDefault, "narrow_rows stays off by default");
+  // The shape choice per type and width keeps to that type and width; the
+  // donor's down and head shapes are taken where they apply.
+  const struct {
+    std::size_t m, k;
+  } classes[] = {{19968, 6656}, {6656, 19968}, {4096, 6656},  {6656, 4096},
+                 {256, 6656},   {1024, 6656},  {6656, 33280}, {201818, 6656}};
+  for (const auto& c : classes)
+    for (const auto& n : kNarrowCases) {
+      const auto id = kq::SelectRowsShape(Kernel(n.type), n.width, c.m, c.k);
+      const auto& chosen = kNarrowCases[static_cast<std::size_t>(id)];
+      Expect(
+          chosen.id == id && chosen.type == n.type && chosen.width == n.width,
+          std::string(n.name) + ": shape of another type or width");
+      Expect(kq::Shape(id).RowsPerBlock() > 0 &&
+                 n.width % kq::Shape(id).tokens_per_step == 0,
+             std::string(n.name) + ": token step divides the width");
+    }
+  Expect(kq::SelectRowsShape(kq::GgmlType::kQ6_K, 8, 201818, 6656) ==
+                 kq::RowsShapeId::kQ6Width8Head &&
+             kq::SelectRowsShape(kq::GgmlType::kQ4_K, 4, 6656, 19968) ==
+                 kq::RowsShapeId::kQ4Width4Down &&
+             kq::SelectRowsShape(kq::GgmlType::kQ5_K, 8, 6656, 19968) ==
+                 kq::RowsShapeId::kQ5Width8Down &&
+             kq::SelectRowsShape(kq::GgmlType::kQ4_K, 4, 19968, 6656) ==
+                 kq::RowsShapeId::kQ4Width4,
+         "the down and head shapes");
+
+  // Every shape against the one-output batch mirror, bit for bit.
+  Rng rng{0x2545F4914F6CDD1DULL};
+  const Geometry sixteen{"sixteen-row", {8, 6, 1, 4, 1, 32}, 16, false};
+  for (const auto type : {QuantType::kQ8_0, QuantType::kQ4_K, QuantType::kQ5_K,
+                          QuantType::kQ6_K}) {
+    std::vector<Geometry> shapes{sixteen};
+    for (const auto& n : kNarrowCases)
+      if (n.type == type)
+        shapes.push_back({n.name, kq::Shape(n.id), n.width,
+                          kq::RowsDistributedOutput(Kernel(type), n.width)});
+    for (const std::size_t k : {256, 768, 6656}) {
+      // More than one block of every shape, and a partial last block.
+      const std::size_t m = 67;
+      const auto w = RandomRows(type, m, k, rng, 0);
+      std::vector<float> x(16 * k);
+      for (auto& v : x)
+        v = rng.Uniform();
+      const auto row_bytes = RowBytes(type, k);
+      for (const auto& g : shapes) {
+        const auto y = GeometryMirror(type, w.data(), m, k, x, g);
+        std::size_t differ = 0;
+        for (std::size_t token = 0; token < g.batch; ++token)
+          for (std::size_t row = 0; row < m; ++row)
+            if (!SameBits(y[token * m + row],
+                          BatchMirror(type, w.data() + row * row_bytes,
+                                      x.data() + token * k, k)))
+              ++differ;
+        Expect(differ == 0, g.name + " k=" + std::to_string(k) + ": " +
+                                std::to_string(differ) +
+                                " outputs differ from the sixteen-row order");
+        std::printf(
+            "%-22s k=%5zu: %zu x %2zu outputs, order %s the "
+            "sixteen-row mirror\n",
+            g.name.c_str(), k, m, g.batch, differ ? "DIFFERS from" : "same as");
+      }
+    }
+  }
+}
+// ---- end M4 (verify) ----
+
 void HandBuilt() {
   Rng rng{0x9E3779B97F4A7C15ULL};
   const QuantType types[] = {QuantType::kQ8_0, QuantType::kQ4_K,
@@ -522,6 +821,7 @@ int main(int argc, char** argv) {
         return status;
     } else {
       HandBuilt();
+      NarrowOrder();  // M4 (verify)
     }
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << "\n";

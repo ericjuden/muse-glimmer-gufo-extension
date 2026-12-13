@@ -1,0 +1,85 @@
+// Own work (MIT); see drafter_source.hpp.
+#include "muse_glimmer/gguf/drafter_source.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
+namespace muse_glimmer::gguf {
+
+DrafterSource::DrafterSource(std::unique_ptr<Drafter> drafter, DraftHost* host)
+    : owned_(std::move(drafter)), drafter_(owned_.get()), host_(host) {
+  if (!drafter_ || !host_)
+    throw std::invalid_argument("Muse-Glimmer drafter source without drafter");
+}
+
+DrafterSource::DrafterSource(Drafter& drafter, DraftHost& host)
+    : drafter_(&drafter), host_(&host) {}
+
+std::uint64_t DrafterSource::WantedLayers() const {
+  std::uint64_t mask = 0;
+  for (const auto layer : kDrafterTapLayers)
+    mask |= std::uint64_t{1} << layer;
+  return mask;
+}
+
+void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
+  // Rows of all five layers, [row][layer][hidden].
+  const std::size_t hidden = taps.hidden, rows = taps.rows;
+  if (taps.layers.size() != 5)
+    throw std::logic_error("Muse-Glimmer drafter taps: five layers expected");
+  Flush();
+  std::vector<float> packed(rows * 5 * hidden);
+  for (std::size_t k = 0; k < 5; ++k)
+    for (std::size_t r = 0; r < rows; ++r)
+      std::copy_n(taps.layers[k].values.data() + r * hidden, hidden,
+                  packed.data() + (r * 5 + k) * hidden);
+  if (rows > kHoldRows) {
+    drafter_->AppendContext(packed, static_cast<std::uint32_t>(first_position));
+    return;
+  }
+  held_ = std::move(packed);
+  held_first_ = first_position;
+  held_rows_ = rows;
+  hidden_ = hidden;
+}
+
+void DrafterSource::OnTruncate(std::size_t n) {
+  if (held_rows_ && n >= held_first_) {
+    // Only held positions go: the drafter itself holds n or fewer.
+    const auto keep = std::min(held_rows_, n - held_first_);
+    held_.resize(keep * 5 * hidden_);
+    held_rows_ = keep;
+    return;
+  }
+  held_.clear();
+  held_rows_ = 0;
+  drafter_->Truncate(static_cast<std::uint32_t>(n));
+}
+
+void DrafterSource::Flush() {
+  if (!held_rows_)
+    return;
+  // Cleared first: a failed append must not be retried with the same rows.
+  auto rows = std::move(held_);
+  const auto first = held_first_;
+  held_.clear();
+  held_rows_ = 0;
+  drafter_->AppendContext(rows, static_cast<std::uint32_t>(first));
+}
+
+std::uint32_t DrafterSource::MaxProposals() const {
+  return static_cast<std::uint32_t>(drafter_->BlockSize() - 1);
+}
+
+std::vector<std::int32_t> DrafterSource::Propose(std::int32_t anchor,
+                                                 std::size_t position,
+                                                 std::size_t n) {
+  Flush();
+  const auto ids =
+      drafter_->Propose(anchor, static_cast<std::uint32_t>(position),
+                        static_cast<std::uint32_t>(n), *host_);
+  return std::vector<std::int32_t>(ids.begin(), ids.end());
+}
+
+}  // namespace muse_glimmer::gguf

@@ -13,11 +13,12 @@
 // Numerics: the drafter's matrices stay in their stored Q4_K / Q6_K blocks and
 // every projection runs through the vendored Gufo sixteen-row K-quant kernel
 // (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
-// of sixteen rows, so a row's result does not depend on how many rows a call
-// holds; activations, norms and attention are FP32 with a fixed reduction
-// order per row; the context K/V (and the block's own K/V during a Propose)
-// are stored as binary16, llama.cpp's default cache type, or FP32 as a test
-// option. No hipBLASLt.
+// of sixteen rows, or with narrow_rows (package M4) at the narrow widths 4 and
+// 8, so a row's result does not depend on how many rows a call holds;
+// activations, norms and attention are FP32 with a fixed reduction order per
+// row; the context K/V (and the block's own K/V during a Propose) are stored as
+// binary16, llama.cpp's default cache type, or FP32 as a test option. No
+// hipBLASLt.
 #pragma once
 
 #include <cstddef>
@@ -31,6 +32,8 @@
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/drafter.hpp"
 #include "muse_glimmer/draft/hip/drafter_plan.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
 
 namespace muse_glimmer {
 
@@ -55,6 +58,17 @@ struct HipDrafterOptions {
   // FP32 CPU reference runs both).
   bool kv_fp32 = false;
   DraftEmbedding embedding = DraftEmbedding::kRaw;
+  // ---- M4 (verify) ----
+  // Projections of the block pass (n + 1 rows) and of short context appends
+  // at the vendored narrow widths (one row through the GEMV, 2..4 rows at
+  // width 4, 5..8 at width 8) instead of a padded group of sixteen. The same
+  // switch as GgufEngineOptions::narrow_rows (gguf_plan::kNarrowRowsDefault);
+  // with it off the drafter launches exactly what 0.3.0 launched.
+  bool narrow_rows = gguf_plan::kNarrowRowsDefault;
+  // Stage times of drafted rounds (tests; the provider never sets it): the
+  // block pass and the context appends, while profile->active().
+  RoundProfile* profile = nullptr;
+  // ---- end M4 (verify) ----
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
@@ -96,6 +110,8 @@ public:
   const HipDrafterReport& report() const;
   // Blocks until the device finished all queued work (timing).
   void Synchronize();
+  // Switches HipDrafterOptions::narrow_rows between requests (tests).
+  void SetNarrowRows(bool on);
 
 private:
   struct Impl;

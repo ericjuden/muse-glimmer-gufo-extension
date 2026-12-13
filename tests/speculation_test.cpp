@@ -5,7 +5,9 @@
 // the engine history must equal the undrafted loop's (generation.hpp, Generate
 // on a Session); the counters rounds / drafted / accepted must equal an
 // independent simulation where the drafter makes that possible and satisfy the
-// token-count identity everywhere.
+// token-count identity everywhere. Package M4 (verify): the same with adaptive
+// drafting (SpeculationOptions::adaptive) and with a round profile (one
+// target pass per round).
 #include "muse_glimmer/draft/speculation.hpp"
 
 #include <algorithm>
@@ -286,12 +288,15 @@ Result RunUndrafted(const Case& c) {
 }
 
 Result RunDrafted(const Case& c, Kind kind, std::size_t draft_max,
-                  std::uint32_t seed, bool with_drafter = true) {
+                  std::uint32_t seed, bool with_drafter = true,
+                  bool adaptive = false, RoundProfile* profile = nullptr) {
   ScriptedEngine engine(c.limit);
   ScriptedDrafter drafter(kind, seed);
   NullHost host;
   SpeculationOptions so;
   so.draft_max = draft_max;
+  so.adaptive = adaptive;
+  so.profile = profile;
   so.prefill_chunk = 4;  // chunked prefill, so the drafter sees several calls
   Speculator spec(engine, with_drafter ? &drafter : nullptr,
                   with_drafter ? &host : nullptr, kTapLayers, kStops, so);
@@ -648,9 +653,42 @@ void TestPrefillOverrides() {
 
 }  // namespace
 
+// M4 (verify): adaptive drafting and the round profile.
+void TestAdaptive() {
+  s::SamplingConfig seeded;
+  seeded.temperature = 1.0F;
+  seeded.top_k = 8;
+  seeded.seed = 77;
+  for (const auto& sampling : {s::SamplingConfig{}, seeded})
+    for (const auto kind : {Kind::kRight, Kind::kWrong, Kind::kRandom}) {
+      Case c;
+      c.name = "adaptive";
+      c.sampling = sampling;
+      c.max_tokens = 48;
+      const auto want = RunUndrafted(c);
+      Totals totals;
+      RoundProfile profile;
+      const auto got = RunDrafted(c, kind, 5, 11, true, true, &profile);
+      Compare(c, want, got, "adaptive", totals);
+      Require(profile.rounds == got.counters.rounds && !profile.active(),
+              "adaptive: one profiled target pass per round");
+      std::uint64_t drafted = 0;
+      for (std::size_t rows = 2; rows <= RoundProfile::kMaxRows; ++rows)
+        drafted += profile.pass_rows[rows] * (rows - 1);
+      Require(drafted == got.counters.drafted,
+              "adaptive: the profile counts every drafted row");
+      if (kind == Kind::kWrong)
+        Require(got.counters.drafted <=
+                    5 + 3 * (got.counters.rounds ? got.counters.rounds - 1 : 0),
+                "adaptive: after a rejected round at most 3 drafts");
+    }
+  std::cout << "  adaptive drafting and the round profile\n";
+}
+
 int main() {
   try {
     TestMatrix();
+    TestAdaptive();
     TestOff();
     TestClampsAndRoom();
     TestPrefillOverrides();

@@ -35,6 +35,30 @@ constexpr std::size_t PaddedRows(std::size_t rows) {
   return (rows + kGroupRows - 1) / kGroupRows * kGroupRows;
 }
 
+// ---- M4 (verify): row-proportional projections ----
+// Default of GgufEngineOptions::narrow_rows and HipDrafterOptions::narrow_rows
+// (one switch for the target, the drafter and both heads). Off until
+// muse_glimmer.gpu.q4_kernels prints "narrow bits same" for every class of
+// the three files and D1 passes with it on the device (plan muse-quant-2,
+// section 1.1); the hardware unit flips this constant and nothing else.
+inline constexpr bool kNarrowRowsDefault = false;
+
+// The rows one launch of a projection computes for `rows` real rows (plan
+// muse-quant-2, section 1.2, steps 2 to 4): 1 for a single row through the
+// GEMV (`gemv`); with `narrow`, 4 for 2 to 4 rows and 8 for 5 to 8 rows (and
+// for a single row when `gemv` is off); otherwise whole groups of sixteen.
+// With `narrow` off this is the 0.3.0 route exactly.
+constexpr std::size_t LaunchWidth(std::size_t rows, bool gemv, bool narrow) {
+  if (gemv && rows == 1)
+    return 1;
+  if (narrow && rows <= 4)
+    return 4;
+  if (narrow && rows <= 8)
+    return 8;
+  return kGroupRows;
+}
+// ---- end M4 (verify) ----
+
 struct Chunk {
   std::size_t begin = 0;  // index into the appended ids
   std::size_t rows = 0;

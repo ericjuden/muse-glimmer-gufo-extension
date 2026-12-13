@@ -20,6 +20,7 @@
 #include "third_party/gufo-qwen-kernels/gemv.hpp"
 #include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
 #include "third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hpp"
+#include "third_party/gufo-qwen-kernels/small_batch_rows_wave64.hpp"
 
 namespace muse_glimmer::gguf_ops {
 namespace {
@@ -665,21 +666,28 @@ void ArgmaxRows(const float* values, std::size_t rows, std::size_t width,
   CheckLaunch("argmax");
 }
 
-void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
-                  std::size_t m, std::size_t k, std::size_t rows, bool grouped,
-                  hipStream_t stream) {
+namespace {
+// The shape checks of every K-quant launch (the kernels index in 32 bits).
+void CheckKQuantShape(QuantType type, std::size_t m, std::size_t k) {
   if (!IsBlockType(type))
     throw std::invalid_argument(
         "Muse-Glimmer GGUF: the K-quant product takes block formats only");
-  if (rows % gguf_plan::kGroupRows)
-    throw std::invalid_argument(
-        "Muse-Glimmer GGUF: K-quant product rows must be a multiple of 16");
   const auto row_bytes = RowBytes(type, k);
   constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
   if (!row_bytes || !m || m > limit / row_bytes || m > limit / 64 ||
       k > limit / 64)
     throw std::invalid_argument(
         "Muse-Glimmer GGUF: K-quant product shape outside 32-bit indexing");
+}
+}  // namespace
+
+void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
+                  std::size_t m, std::size_t k, std::size_t rows, bool grouped,
+                  hipStream_t stream) {
+  CheckKQuantShape(type, m, k);
+  if (rows % gguf_plan::kGroupRows)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: K-quant product rows must be a multiple of 16");
   const auto kernel_type = ToKernelType(type);
   std::size_t done = 0;
   while (done < rows) {
@@ -691,6 +699,37 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
     done += groups * gguf_plan::kGroupRows;
   }
 }
+
+// ---- M4 (verify) ----
+void KQuantRows(QuantType type, const void* w, const float* x, float* y,
+                std::size_t m, std::size_t k, std::size_t width,
+                hipStream_t stream) {
+  CheckKQuantShape(type, m, k);
+  if (width != 4 && width != 8)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: the narrow K-quant product takes 4 or 8 rows");
+  kq::LaunchKQuantRowsWave64(ToKernelType(type), w, x, y, m, k, stream, width);
+  CheckLaunch("narrow k-quant product");
+}
+
+void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
+                  std::size_t m, std::size_t k, std::size_t rows,
+                  const MatmulRoute& route, hipStream_t stream) {
+  if (!rows)
+    return;
+  // The K-quant GEMV keeps the batch kernel's order (gguf_kquant_cpu; "GEMV
+  // bits same" on the device); the Q8_0 GEMV reduces per 32-value block, so
+  // one Q8_0 row takes the narrow or the sixteen-row launch.
+  const bool gemv = route.gemv && type != QuantType::kQ8_0;
+  const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow);
+  if (width == 1)
+    return Gemv(type, w, x, y, m, k, stream);
+  if (width < gguf_plan::kGroupRows)
+    return KQuantRows(type, w, x, y, m, k, width, stream);
+  KQuantMatmul(type, w, x, y, m, k, gguf_plan::PaddedRows(rows), route.grouped,
+               stream);
+}
+// ---- end M4 (verify) ----
 
 void Gemv(QuantType type, const void* w, const float* x, float* y,
           std::size_t m, std::size_t k, hipStream_t stream) {

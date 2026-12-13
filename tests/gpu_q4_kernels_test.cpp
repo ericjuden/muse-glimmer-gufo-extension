@@ -23,6 +23,18 @@
 // 64 rows of token_embd: the device dequantization equals the CPU's (K2,
 // relative L2 <= 1e-5; bit equality reported) and the device embedding
 // (dequantization + weightless norm) is within 1e-6 of a double norm.
+//
+// Package M4 (verify), per class and narrow width:
+//   narrow  the route of 2 to 8 rows (gguf_ops::KQuantMatmul with
+//           MatmulRoute{gemv, narrow}: widths 4 and 8, the vendored
+//           small_batch_rows_wave64 kernels) gives the bits of the same rows
+//           of the sixteen-row launch; prints "narrow bits same" per class
+//           and width (the condition for gguf_plan::kNarrowRowsDefault).
+//           output.weight is checked on a 64-row slice (the general shape)
+//           and on its first 65536 rows (the head shape, m >= 65536);
+//   timing  device time of one launch at 1 (GEMV), 4, 8 and 16 rows per
+//           class, and the sum over the model's projections: the expected
+//           time of one target pass per launch width (informational).
 #include <hip/hip_runtime.h>
 
 #include <algorithm>
@@ -36,6 +48,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
@@ -147,8 +160,99 @@ std::vector<std::uint8_t> Read(std::ifstream& input, const GgufTensor& t,
   return bytes;
 }
 
-void Matrix(const std::string& label, const GgufTensor& t,
-            const std::vector<std::uint8_t>& bytes, std::size_t m) {
+// ---- M4 (verify) ----
+// Device milliseconds of one call of `launch` (median of five, after one
+// warm-up).
+template<class F>
+double Milliseconds(const F& launch) {
+  hipEvent_t start = nullptr, stop = nullptr;
+  Hip(hipEventCreate(&start), "hipEventCreate");
+  Hip(hipEventCreate(&stop), "hipEventCreate");
+  launch();
+  std::vector<float> times;
+  for (int i = 0; i < 5; ++i) {
+    Hip(hipEventRecord(start, nullptr), "hipEventRecord");
+    launch();
+    Hip(hipEventRecord(stop, nullptr), "hipEventRecord");
+    Hip(hipEventSynchronize(stop), "hipEventSynchronize");
+    float ms = 0.F;
+    Hip(hipEventElapsedTime(&ms, start, stop), "hipEventElapsedTime");
+    times.push_back(ms);
+  }
+  (void)hipEventDestroy(start);
+  (void)hipEventDestroy(stop);
+  std::sort(times.begin(), times.end());
+  return times[2];
+}
+
+// Launch time per width: 1 (GEMV), 4, 8, 16 rows.
+struct Widths {
+  double ms[4] = {0, 0, 0, 0};
+};
+constexpr std::size_t kWidths[4] = {1, 4, 8, 16};
+
+// Every row count 2..8 of the narrow route against the sixteen-row launch
+// (`group`: its 16 x m outputs for the input in `dx`), then the timings.
+Widths Narrow(const std::string& label, QuantType type, void* w, Device& dx,
+              const std::vector<float>& group, std::size_t m, std::size_t k) {
+  Device y(16 * m * 4);
+  bool same[2] = {true, true};  // widths 4 and 8
+  for (std::size_t rows = 2; rows <= 8; ++rows) {
+    gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, rows,
+                           gguf_ops::MatmulRoute{true, true, false}, nullptr);
+    const auto out = y.Get<float>(rows * m);
+    if (std::memcmp(out.data(), group.data(), rows * m * 4) != 0)
+      same[rows > 4 ? 1 : 0] = false;
+  }
+  for (std::size_t i = 0; i < 2; ++i) {
+    const auto width = i ? 8 : 4;
+    Expect(same[i], label + ": width " + std::to_string(width) +
+                        " gives other bits than the sixteen-row launch");
+    std::printf("%-40s %6zu x %5zu %s width %zu: narrow bits %s\n",
+                label.c_str(), m, k, std::string(QuantTypeName(type)).c_str(),
+                static_cast<std::size_t>(width), same[i] ? "same" : "DIFFER");
+  }
+  Widths t;
+  t.ms[0] = Milliseconds(
+      [&] { gguf_ops::Gemv(type, w, dx.f(), y.f(), m, k, nullptr); });
+  t.ms[1] = Milliseconds(
+      [&] { gguf_ops::KQuantRows(type, w, dx.f(), y.f(), m, k, 4, nullptr); });
+  t.ms[2] = Milliseconds(
+      [&] { gguf_ops::KQuantRows(type, w, dx.f(), y.f(), m, k, 8, nullptr); });
+  t.ms[3] = Milliseconds([&] {
+    gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, 16, false, nullptr);
+  });
+  std::printf(
+      "%-40s timing: 1 row %.3f ms, 4 rows %.3f ms, 8 rows %.3f ms, "
+      "16 rows %.3f ms\n",
+      label.c_str(), t.ms[0], t.ms[1], t.ms[2], t.ms[3]);
+  return t;
+}
+
+// output.weight at the head shape: its first rows (at least 65536, so the
+// narrow launcher picks the head geometry), sixteen-row launch against the
+// narrow route; the time scaled to all rows.
+Widths HeadSlice(const GgufTensor& t, std::ifstream& input) {
+  const std::size_t m = std::min<std::size_t>(t.rows(), 65536);
+  const std::size_t k = t.cols();
+  const auto bytes = Read(input, t, 0, m);
+  Device w(bytes.size()), dx(16 * k * 4), y16(16 * m * 4);
+  w.Put(bytes.data(), bytes.size());
+  const auto x = Input(16, k, 0xC0FFEEULL ^ k);
+  dx.Put(x.data(), x.size() * 4);
+  gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y16.f(), m, k, 16, false,
+                         nullptr);
+  const auto group = y16.Get<float>(16 * m);
+  auto widths = Narrow("output.weight rows 0.." + std::to_string(m - 1), t.type,
+                       w.data(), dx, group, m, k);
+  for (auto& ms : widths.ms)
+    ms *= static_cast<double>(t.rows()) / static_cast<double>(m);
+  return widths;
+}
+// ---- end M4 (verify) ----
+
+Widths Matrix(const std::string& label, const GgufTensor& t,
+              const std::vector<std::uint8_t>& bytes, std::size_t m) {
   const std::size_t k = t.cols();
   const auto row_bytes = t.row_bytes();
   Device w(bytes.size());
@@ -216,6 +320,7 @@ void Matrix(const std::string& label, const GgufTensor& t,
       label.c_str(), m, k, std::string(QuantTypeName(t.type)).c_str(), k2,
       independent ? "yes" : "NO", grouped_same ? "same" : "differ",
       gemv_same ? "same" : "differ");
+  return Narrow(label, t.type, w.data(), dx, got, m, k);  // M4 (verify)
 }
 
 void Embedding(const GgufTextConfig& c, const GgufTensor& t,
@@ -280,22 +385,36 @@ int Main() {
   if (!input)
     throw std::runtime_error("cannot open " + main->string());
   std::map<std::string, const GgufTensor*> classes;
+  std::map<std::string, std::size_t> tensors;  // per class, for the pass time
   for (const auto& t : files.tensors) {
     if (!IsBlockType(t.type) || t.role == GgufRole::kTokenEmbd ||
         t.role == GgufRole::kOutput)
       continue;
-    classes.emplace(std::string(QuantTypeName(t.type)) + " " +
-                        std::to_string(t.cols()) + "x" +
-                        std::to_string(t.rows()),
-                    &t);
+    const auto key = std::string(QuantTypeName(t.type)) + " " +
+                     std::to_string(t.cols()) + "x" + std::to_string(t.rows());
+    classes.emplace(key, &t);
+    ++tensors[key];
+  }
+  double pass[4] = {0, 0, 0, 0};
+  for (const auto& [key, t] : classes) {
+    const auto widths =
+        Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
+    for (std::size_t i = 0; i < 4; ++i)
+      pass[i] += widths.ms[i] * static_cast<double>(tensors[key]);
   }
   std::cout << "classes: " << classes.size() + 2
             << " (type, shape) matrix classes plus output.weight and token_embd\n";
-  for (const auto& [key, t] : classes)
-    Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
   const auto& head = files.Find(GgufRole::kOutput);
   Matrix("output.weight rows 1000..1063", head, Read(input, head, 1000, 64),
          64);
+  // M4 (verify): the head shape, and the expected time of one target pass.
+  const auto head_ms = HeadSlice(head, input);
+  for (std::size_t i = 0; i < 4; ++i)
+    std::printf(
+        "expected target pass at %2zu rows: projections %.1f ms + "
+        "head %.1f ms (sum of single launches; attention, norms and "
+        "taps not included)\n",
+        kWidths[i], pass[i], head_ms.ms[i]);
   const auto& embd = files.Find(GgufRole::kTokenEmbd);
   Embedding(files.config, embd, Read(input, embd, 1000, 64), 1000);
   if (failures) {

@@ -399,6 +399,20 @@
         "muse_glimmer_gguf"
       ],
       "help": "Most draft tokens per round, 0 to 15 (default: the host's draft tokens with --speculative dflash2, else 4 when a drafter is present). 0 turns drafting off. Use 15 for tool-calling turns, 3 to 4 for prose"
+    },
+    {
+      "name": "--muse-draft-adaptive",
+      "type": "boolean",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "After a round that accepted a drafts, draft at most min(--muse-draft-max, 2a + 3) in the next round (default off). The output is the same; only the rows each round computes change"
     }
   ],
   "targets": {

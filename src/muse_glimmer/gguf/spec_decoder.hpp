@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "muse_glimmer/generation.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
 #include "muse_glimmer/session.hpp"
 
 namespace muse_glimmer::gguf {
@@ -66,7 +67,10 @@ public:
   SpecDecoder(Session& session, DraftSource* drafter, StepConfig config);
 
   // Forgets the pending token (a new prompt, a failure, an invalidated slot).
-  void Reset() { pending_.reset(); }
+  void Reset() {
+    pending_.reset();
+    last_accepted_.reset();
+  }
   bool HasPending() const { return pending_.has_value(); }
   // Engine rows plus the pending token: what the host has seen published.
   std::size_t PublishedLength() const;
@@ -81,11 +85,25 @@ public:
   // for callers that continue with the plain select/advance path.
   void Consume(const CancelCheck& cancelled);
 
+  // ---- M4 (verify) ----
+  // --muse-draft-adaptive: after a round that accepted a proposals, the next
+  // round drafts at most AdaptiveDraftLimit(draft_max, a) (draft_options.hpp).
+  // The published tokens are the same either way. Reset() forgets the last
+  // round.
+  void SetAdaptive(bool on) { adaptive_ = on; }
+  // Opens and closes a RoundProfile round around every drafted round (tests
+  // and benches; the provider never sets one). Null: nothing is timed.
+  void SetProfile(RoundProfile* profile) { profile_ = profile; }
+  // ---- end M4 (verify) ----
+
 private:
   Session& session_;
   DraftSource* drafter_;
   StepConfig config_;
   std::optional<std::int32_t> pending_;
+  bool adaptive_ = false;
+  std::optional<std::size_t> last_accepted_;
+  RoundProfile* profile_ = nullptr;
 };
 
 }  // namespace muse_glimmer::gguf

@@ -109,6 +109,31 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows, bool grouped,
                   hipStream_t stream);
 
+// ---- M4 (verify) ----
+// Which launch a projection of `rows` real rows takes (plan muse-quant-2,
+// section 1.2, below the fast prefill route): gguf_plan::LaunchWidth.
+struct MatmulRoute {
+  bool gemv = false;     // one row through the single-row GEMV (not Q8_0)
+  bool narrow = false;   // 2..4 rows at width 4, 5..8 at width 8
+  bool grouped = false;  // full 64-row spans as one four-group launch
+};
+
+// y [rows][m] = x [rows][k] x w^T through the launch MatmulRoute picks. x and
+// y hold at least PaddedRows(rows) rows (the rows past `rows` up to the launch
+// width are computed and ignored). With every field false but `grouped`, this
+// is exactly the sixteen-row call above on PaddedRows(rows).
+void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
+                  std::size_t m, std::size_t k, std::size_t rows,
+                  const MatmulRoute& route, hipStream_t stream);
+
+// One launch of the vendored narrow kernel: `width` (4 or 8) rows of x into
+// `width` rows of y. Each row's bits are meant to equal the sixteen-row
+// launch's (muse_glimmer.gpu.q4_kernels prints "narrow bits same").
+void KQuantRows(QuantType type, const void* w, const float* x, float* y,
+                std::size_t m, std::size_t k, std::size_t width,
+                hipStream_t stream);
+// ---- end M4 (verify) ----
+
 // y [m] = w [m][k] x [k] through the vendored single-row GEMV (tests: the
 // decode route Gufo uses beside the batch kernel).
 void Gemv(QuantType type, const void* w, const float* x, float* y,

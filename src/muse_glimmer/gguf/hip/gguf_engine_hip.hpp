@@ -33,6 +33,7 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
 
 namespace muse_glimmer {
 
@@ -69,6 +70,21 @@ struct GgufEngineOptions {
   // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
   // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
   bool emulate_llama_cpu_attention = false;
+  // ---- M4 (verify) ----
+  // Projections of 2 to 8 rows (verify appends, the verify head, HeadArgmax)
+  // through the vendored narrow kernels of widths 4 and 8 instead of a padded
+  // group of sixteen (gguf_plan::LaunchWidth), and HeadArgmax of one row
+  // through the GEMV. Each row keeps the bits of the sixteen-row launch only
+  // if muse_glimmer.gpu.q4_kernels prints "narrow bits same" for every class;
+  // off by default (gguf_plan::kNarrowRowsDefault) until it has on the device
+  // and D1 has passed with it (plan muse-quant-2, section 1.1). With it off
+  // the engine launches exactly what 0.3.0 launched.
+  bool narrow_rows = gguf_plan::kNarrowRowsDefault;
+  // Stage times of drafted rounds (tests and the probe; the provider never
+  // sets it). The engine adds to it only while profile->active(), and then
+  // synchronises its stream around each stage.
+  RoundProfile* profile = nullptr;
+  // ---- end M4 (verify) ----
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
@@ -133,6 +149,9 @@ public:
   const GgufLoadReport& load_report() const;
   // Blocks until the device finished all queued work (timing).
   void Synchronize();
+  // Switches GgufEngineOptions::narrow_rows between requests (tests compare
+  // both routes on one loaded model).
+  void SetNarrowRows(bool on);
 
 private:
   struct Impl;

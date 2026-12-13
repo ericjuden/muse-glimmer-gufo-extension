@@ -258,8 +258,25 @@ struct HipDrafter::Impl {
 
   void Project(const DeviceTensor& w, const float* in, float* out,
                std::size_t rows) {
-    gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
-                           gguf_plan::PaddedRows(rows), false, stream);
+    if (options.narrow_rows)  // M4: GEMV, width 4 or 8 when rows <= 8
+      gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
+                             rows, gguf_ops::MatmulRoute{true, true, false},
+                             stream);
+    else
+      gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
+                             gguf_plan::PaddedRows(rows), false, stream);
+  }
+
+  // M4: the round profile (HipDrafterOptions::profile).
+  template<class F>
+  void Stage(ProfileStage stage, std::size_t rows, const F& body) {
+    ProfiledStage(
+        options.profile, stage, rows,
+        [this] {
+          Check(hipStreamSynchronize(stream),
+                "wait for Muse-Glimmer DFlash stream");
+        },
+        body);
   }
 
   // Per-head K norm and NEOX RoPE of `rows` keys at positions start.., then
@@ -286,6 +303,12 @@ struct HipDrafter::Impl {
     const std::size_t rows = rows_in.size() / FW();
     if (length + rows > context)
       throw std::length_error("DFlash AppendContext: context limit");
+    Stage(ProfileStage::kContextAppend, rows, [&] { AppendChunks(rows_in); });
+    length += rows;
+  }
+
+  void AppendChunks(std::span<const float> rows_in) {
+    const std::size_t rows = rows_in.size() / FW();
     for (std::size_t at = 0; at < rows; at += plan::kChunkRows) {
       const auto n = std::min(plan::kChunkRows, rows - at);
       Check(hipMemcpyAsync(features.data(), rows_in.data() + at * FW(),
@@ -304,7 +327,6 @@ struct HipDrafter::Impl {
       Check(hipStreamSynchronize(stream),
             "wait for Muse-Glimmer DFlash context");
     }
-    length += rows;
   }
 
   void Truncate(std::uint32_t n) {
@@ -339,6 +361,20 @@ struct HipDrafter::Impl {
     if (input.size() != rows * H())
       throw std::runtime_error(
           "DFlash Propose: EmbedRows returned the wrong size");
+    Stage(ProfileStage::kDraftForward, rows,
+          [&] { BlockPass(input, position, n); });
+    auto proposals = host.HeadArgmax(last_hidden, n);
+    if (proposals.size() != n)
+      throw std::runtime_error(
+          "DFlash Propose: HeadArgmax returned the wrong size");
+    return proposals;
+  }
+
+  // The device half of Propose: the block's layers and output_norm; the
+  // normed rows 1..n end in last_hidden.
+  void BlockPass(const std::vector<float>& input, std::uint32_t position,
+                 std::uint32_t n) {
+    const std::size_t rows = std::size_t{n} + 1;
     // The residual lives in `fused` and the normed rows in `normed`: the
     // context pass is not running (one stream, one caller).
     Check(hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
@@ -386,11 +422,6 @@ struct HipDrafter::Impl {
                          hipMemcpyDeviceToHost, stream),
           "read Muse-Glimmer DFlash block rows");
     Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer DFlash block");
-    auto proposals = host.HeadArgmax(last_hidden, n);
-    if (proposals.size() != n)
-      throw std::runtime_error(
-          "DFlash Propose: HeadArgmax returned the wrong size");
-    return proposals;
   }
 };
 
@@ -438,6 +469,9 @@ const HipDrafterReport& HipDrafter::report() const {
 void HipDrafter::Synchronize() {
   Check(hipStreamSynchronize(impl_->stream),
         "wait for Muse-Glimmer DFlash stream");
+}
+void HipDrafter::SetNarrowRows(bool on) {
+  impl_->options.narrow_rows = on;
 }
 
 std::unique_ptr<Drafter> CreateHipDrafter(const DflashFiles& files,
