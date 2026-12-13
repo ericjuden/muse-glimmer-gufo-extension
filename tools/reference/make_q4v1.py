@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Inputs, tokenizer check (Q-T1) and capture.json for the llama.cpp reference capture "q4v1".
 
-Standard library only (run with python3 -I). Three steps, driven by tools/dev/payloads/muse-q4-ref.sh:
+Standard library only (run with python3 -I). Four steps, driven by tools/dev/payloads/muse-q4-ref.sh and muse-q2-ref.sh (merge: joins capture parts of disjoint cases):
 
   make_q4v1.py prepare   --v1 DIR --out DIR
       Writes <case>.i32 (the int32 ids stored in the v1 capture) and <case>.txt (the bridge-rendered
@@ -111,7 +111,7 @@ def finish(args):
     cases = sorted({k.split(".", 1)[1] for k in tensors if k.startswith("greedy.")})
     model = Path(args.model)
     meta = {
-        "schema": "muse-glimmer-reference-capture-q4v1",
+        "schema": "muse-glimmer-reference-capture-" + args.label,
         "created_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "reference": {
             "implementation": "llama.cpp",
@@ -140,12 +140,45 @@ def finish(args):
     (out / "capture.json").write_text(json.dumps(meta, indent=1) + "\n")
     expected_taps = [c for c in cases if "taps." + c in tensors]
     if len(cases) == 8 and tok.get("Q-T1") == "pass":
-        (out / "DONE").write_text("q4v1 8 prompts, Q-T1 pass, taps for %d cases\n" % len(expected_taps))
+        (out / "DONE").write_text("%s 8 prompts, Q-T1 pass, taps for %d cases\n" % (args.label, len(expected_taps)))
         print("DONE written")
     else:
         print("no DONE: %d cases, Q-T1 %s" % (len(cases), tok.get("Q-T1")))
         return 1
     return 0
+
+
+def write_safetensors(path, tensors):
+    """tensors: name -> (dtype, shape, bytes), written in dict order."""
+    header, off = {}, 0
+    for name, (dtype, shape, data) in tensors.items():
+        header[name] = {"dtype": dtype, "shape": shape, "data_offsets": [off, off + len(data)]}
+        off += len(data)
+    blob = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    blob += b" " * ((8 - len(blob) % 8) % 8)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(blob)))
+        f.write(blob)
+        for dtype, shape, data in tensors.values():
+            f.write(data)
+
+
+def merge(args):
+    """Join the capture parts (disjoint cases, same tool run settings) into one safetensors and one tool meta."""
+    merged = {}
+    for part in args.parts:
+        for name, t in read_safetensors(part).items():
+            if name in merged:
+                sys.exit("tensor %s appears in two parts" % name)
+            merged[name] = t
+    write_safetensors(args.out, merged)
+    metas = [json.loads(Path(m).read_text()) for m in args.meta]
+    meta = dict(metas[0])
+    meta["cases"] = {}
+    for m in metas:
+        meta["cases"].update(m["cases"])
+    Path(args.out_meta).write_text(json.dumps(meta) + "\n")
+    print("merged %d parts, %d tensors, cases %s" % (len(args.parts), len(merged), ",".join(meta["cases"])))
 
 
 def main():
@@ -155,6 +188,11 @@ def main():
     p.add_argument("--v1", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--prompts", default=str(Path(__file__).with_name("prompts.json")))
+    g = sub.add_parser("merge")
+    g.add_argument("--parts", nargs="+", required=True)
+    g.add_argument("--meta", nargs="+", required=True)
+    g.add_argument("--out", required=True)
+    g.add_argument("--out-meta", required=True)
     t = sub.add_parser("tokcheck")
     t.add_argument("--llama-tokenize", required=True)
     t.add_argument("--model", required=True)
@@ -168,10 +206,11 @@ def main():
     f.add_argument("--model", required=True)
     f.add_argument("--model-sha256")
     f.add_argument("--llama-commit", required=True)
+    f.add_argument("--label", default="q4v1", help="capture name (q4v1, q5v1, q6v1)")
     f.add_argument("--v1", required=True)
     f.add_argument("--prompts", default=str(Path(__file__).with_name("prompts.json")))
     args = ap.parse_args()
-    sys.exit({"prepare": prepare, "tokcheck": tokcheck, "finish": finish}[args.cmd](args) or 0)
+    sys.exit({"prepare": prepare, "tokcheck": tokcheck, "finish": finish, "merge": merge}[args.cmd](args) or 0)
 
 
 if __name__ == "__main__":
