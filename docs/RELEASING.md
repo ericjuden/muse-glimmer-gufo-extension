@@ -51,6 +51,16 @@ stays empty and the manifest's `speculative` entry and `--muse-dflash` stay as
 a documented option that is off by default). If the lens filing is not yet
 public when this is read, 0.3.0 carries the lens too (it is in the tree).
 
+### Release 0.3.1 as one commit on public v0.3.0
+
+0.3.1 adds the UD-Q6_K_XL model id and the Q8_0 one-row kernel fix (dev branch `q2/ladder`, which starts from the
+tree of public `v0.3.0`). The steps are those of 0.3.0, with `v0.3.0` as the parent and these settings:
+
+- The URL smoke step is `muse-q2-url-smoke` with `QUANT=q6`.
+- The registry entry gets `quantization` `["BF16", "UD-Q4_K_XL", "UD-Q6_K_XL"]`.
+- Make a fresh registry worktree from the fork head of the pull request branch. Never reuse an old one.
+- Before pushing, `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address.
+
 ## Checks before tagging
 
 1. `tools/dev/check.sh lint` is clean; new and changed C++ is formatted with

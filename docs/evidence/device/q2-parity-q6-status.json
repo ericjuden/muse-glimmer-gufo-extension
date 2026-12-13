@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-parity",
+ "rc": 0,
+ "started": "2026-12-13T10:56:06Z",
+ "ended": "2026-12-13T11:01:30Z",
+ "peak_gtt": 28931211264,
+ "min_avail_kib": 94812712,
+ "contention": false,
+ "note": "payload finished"
+}

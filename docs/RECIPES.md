@@ -402,8 +402,67 @@ step alone (its output directory is new each time).
 
 ### Other model files
 
-UD-Q5_K_XL and UD-Q6_K_XL (`gufoext-muse-glimmer-30b-unsloth-q5`, `-q6` in the
-library) open and decode on the CPU side (every tensor type is in the engine's
-accepted set) and need `need_GiB` 28 and 32. This release declares no model id
-for them; to try one, point `--model` at its file with the same drafter and
-projector, and say in the notes that the id served is still the Q4 one.
+UD-Q6_K_XL has its own model id and kit payloads: section 9 ("UD-Q6_K_XL").
+
+## 9. UD-Q6_K_XL: the ladder (release 0.3.1, branch `q2/ladder`, unit `muse-q2-ladder`)
+
+Every step below ran on the device for release 0.3.1 (kit directories in
+docs/STATUS.md, "Device round (unit U1, release 0.3.1)"). Model ids:
+`muse-glimmer-30b-ud-q4-k-xl` and `muse-glimmer-30b-ud-q6-k-xl` (provider
+`muse_glimmer_gguf`). The id a loaded
+file is served under follows from its tensor types (`ModelIdFor` in
+`gguf/components.cpp`).
+
+### Files and variables
+
+Weights directories in the library (never written or linked into):
+`gufoext-muse-glimmer-30b-unsloth-q4` (main file, `dflash-kquant.gguf`,
+`mmproj-kquant.gguf`) and `-q6` (the one main file). The tests read
+
+| Variable | Meaning |
+| --- | --- |
+| `GUFO_MUSE_GLIMMER_GGUF_FILE` | the main GGUF (either file) |
+| `GUFO_MUSE_GLIMMER_DFLASH` | the drafter, `dflash-kquant.gguf` (the same file for both) |
+| `GUFO_MUSE_GLIMMER_MMPROJ` | the projector, `mmproj-kquant.gguf` |
+| `GUFO_MUSE_GLIMMER_GGUF` | the 0.3.0 directory variable, still honoured |
+| `GUFO_MUSE_GLIMMER_Q4_REFERENCE` or `--ref-dir` | the llama.cpp capture of the same file (`q4v1`, `q6v1`); `gpu.q4_parity` and `gpu.dflash` take `--ref-dir` |
+
+A file variable wins over the directory variable. Without a drafter or projector
+variable they are looked up in the directory variable, then beside the main file.
+
+### Build and CPU tests with each file
+
+```sh
+W=<work root> NAME=muse-q2-ladder sh tools/dev/build.sh                # under build.lock
+for q in q4 q6; do
+  W=<work root> NAME=muse-q2-ladder \
+  GUFO_MUSE_GLIMMER_GGUF_FILE=<LIB>/gufoext-muse-glimmer-30b-unsloth-$q/Muse-Glimmer-30B-UD-${q^^}_K_XL.gguf \
+  GUFO_MUSE_GLIMMER_DFLASH=<LIB>/gufoext-muse-glimmer-30b-unsloth-q4/dflash-kquant.gguf \
+  sh tools/dev/cpu-tests.sh -R '^muse_glimmer\.(gguf_files_real|gguf_kquant_cpu_real|dflash_plan_real)$' -V   # under ref.lock
+done
+W=<work root> NAME=muse-q2-ladder sh tools/dev/sdk-install.sh        # prints the store dir
+```
+
+### Kit jobs (`QUANT=q4|q6` in the `env`, with `MUSE_LIBRARY=<LIB>`)
+
+Payloads share `_q2.inc`. Order of the unit: kernels, parity (q6), ladder (q6, then q4 if wanted; idle host; rerun a
+job that has `overlap`), serve (q6), then filing.
+
+| Step | Payload | max_s | need_GiB (q4/q6) | What it does and decides |
+| --- | --- | ---: | --- | --- |
+| `muse-q2-kernels` | `muse-q2-kernels.sh` | 900 | 4 | `gpu.q4_kernels` on the file: K2 (rel L2 <= 1e-5) for every (type, shape) class in the sixteen-row route, and grouped and GEMV bits equal to the single launches (and GEMV K2). The plan names 22/28/32; the test loads one tensor at a time (under 1 GB of device memory), so the real peak is declared (Deviations in the plan). |
+| `muse-q2-parity` | `muse-q2-parity.sh` | 2400 | 22 / 32 | load smoke; `gpu.q4_parity --ref-dir <REF>`; `compare_reference.py --gates L-T2,L-T3` (L-T2: 100% where llama.cpp's margin >= 1.0 and >= 97% overall; L-T3: 32 greedy ids, identical or the first difference at llama.cpp margin < 0.5); the residual distance (L-T5) and the drift against v1 reported, not gated; D1 (`gpu.dflash --ref-dir <REF>`, `--d2 report` for q5 and q6). Needs `$REF/DONE` (package M2 makes `q5v1`, `q6v1`). |
+| `muse-q2-ladder` | `muse-q2-ladder.sh` | 1500 | 22 / 32 | load time; decode tokens/s without the drafter (128 greedy tokens, single-row GEMV); prefill at 512 tokens; `gpu.dflash --bench` (prose and tool turn at maxima 0, 3, 4, 8, 15); peak GTT. `python3 -I tools/ladder_table.py --q4 <dir> --q6 <dir>` builds the markdown table with the article's llama.cpp decode figures (11.65 / 7.30, in the order q4, q6) beside. |
+| `muse-q2-serve` | `muse-q2-serve.sh` | 1800 | 27 / 33 (37 with an image) | `gufo serve llm` from the SDK-route install (`MUSE_MODULES=<store dir>`): `serving_check.py` with the drafter off, then at the maxima of `MUSE_Q2_DRAFTS` (default `4`) against the undrafted texts; `gufo prompt` once; `MUSE_Q2_SERVE_BENCH=1` and `MUSE_IMAGE=<png>` add the bench and an image request. |
+| `muse-q2-url-smoke` | `muse-q2-url-smoke.sh` | 900 | 22 / 32 | serve from the module installed by URL from the tagged public commit (`MUSE_MODULES=<dir>`), drafter at 4, `serving_check.py`. |
+
+Launch each as in section 2, in the background. Exit 3 means a precondition is
+missing, 4 a skipped test; neither is a pass. Warm the weights outside the lane
+(`cat <file> > /dev/null`).
+
+### Tools
+
+- `tools/gguf_types.py FILE`: the tensor-type table of a file from its header (`docs/artifacts/gguf-types-q{4,5,6}.md`).
+- `tools/compare_reference.py --gates L-T2,L-T3`: the llama.cpp gates; `tools/test_compare_reference.py` checks the rules on synthetic captures.
+- `tools/ladder_table.py`: the ladder table (above).
+- `serving_check.py` and `bench_decode.py` take `--mmproj FILE` (`--muse-mmproj`): the q6 directory holds no projector.

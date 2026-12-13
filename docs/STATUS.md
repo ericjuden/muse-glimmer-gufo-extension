@@ -8,6 +8,62 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Device round (unit U1, release 0.3.1, 2026-12-13): measured
+
+The setup was gfx1151, Linux 7.4.0-rc6 and Gufo 0.41.0, with the tree `q2/ladder`. Every device step ran as a job
+of the shared GPU kit. "Kit" names the job's output directory under the kit's `out/`; `overlap` means a CPU-only job
+of another unit ran beside it. Logs are in `docs/evidence/device/q2-*`, with host paths replaced. No GPU reset, ring
+timeout or page fault appeared in any job's `kernel.txt`.
+
+UD-Q5_K_XL is not part of the release. Its model id and lock entry were removed before release.
+
+| Step | Result | Kit |
+| --- | --- | --- |
+| `gpu.q4_kernels` (K2) on UD-Q6_K_XL, first run | measured, **fail**: every class within 1.15e-7 to 1.51e-7 (gate 1e-5) and grouped bits the same, but the one-row GEMV bits differed from the sixteen-row kernel on all 5 Q8_0 classes (accumulation order) | `muse-q2-kernels-20261213T104708Z` |
+| The fix | the one-row Q8_0 product takes the K-quants' sixteen-element route (`gemv_quant.hip`, `Q8_0Sub16GEMVKernel`), and the CPU mirror test holds Q8_0 to bit equality (`gguf_kquant_cpu` and `_real`, Q6 file: pass) | cpu-tested, then measured below |
+| `gpu.q4_kernels` after the fix | measured, pass. Q6: 7 classes plus 64 head and 64 embedding rows, 1.15e-7 to 1.51e-7; Q4: 8 classes plus head and embedding rows, 2.47e-7 to 2.95e-7. Grouped and GEMV bits are the same for every class of both files; embedding rows are bit-equal | `muse-q2-kernels-20261213T105027Z` (Q6), `muse-q2-kernels-20261213T105058Z` (Q4) |
+| `muse-q2-parity`, Q6: load smoke, `gpu.q4_parity`, `compare_reference.py --gates L-T2,L-T3`, L-T5 and drift reported, `gpu.dflash` D1 (D2 reported) | measured, every gate passes. L-T2: 98.17% overall, 401 of 401 confident. L-T3: 8 of 8 identical. D1: 8 of 8 at maxima 4 and 15. D2: 6.47 per round. L-T5 worst 0.156. Claim 26.728 GB, measured 27.177 GB; weights 26.25 GB uploaded in 4.58 s. Peak GTT 28.93 GB | `muse-q2-parity-20261213T105606Z` (overlap; parity unaffected) |
+| `muse-q2-ladder`, Q6 | measured, clean: load 5.02 to 5.42 s. Decode without the drafter: 8.11 tokens/s (128 tokens, GEMV). Prefill: 100.4 tokens/s at 512 tokens. Prose at maxima 0/3/4/8/15: 7.77, 12.77, 14.09, 14.92, 16.99 tokens/s. Tool-calling turn at the same maxima: 6.71, 11.45, 12.43, 15.22, 20.37 tokens/s. Every drafted run's ids equal the undrafted ones. Peak GTT 28.93 GB | `muse-q2-ladder-20261213T110234Z` |
+| `muse-q2-serve`, Q6, from an SDK-route install of this tree | measured, pass. Drafter off: 16 of 16 serving checks; with the drafter at 4: 18 of 18, greedy texts equal to the run without it. 7.48 and 13.24 tokens/s end to end; 1,925-token prompt in 31.8 s to the first token. `gufo prompt` answered. Peak GTT 29.12 GB | `muse-q2-serve-20261213T112122Z` |
+
+The Q4 row of the ladder is the clean 0.3.0 speed job, `muse-q4-speed-20261213T084832Z`. The Q4 arithmetic is
+unchanged in 0.3.1.
+
+## Package M1 (ladder: model ids, pins, tests, payloads; branch `q2/ladder`, on `q4-int` 4d65e12)
+
+Labels as above. The version is 0.3.1. The Q5 id that this package first added was removed before release.
+
+| Item | State |
+| --- | --- |
+| Model id `muse-glimmer-30b-ud-q6-k-xl` (provider `muse_glimmer_gguf`, `model_ids` extended). Its components are as for the Q4 model: the one main GGUF, the same `dflash-kquant.gguf` and `mmproj-kquant.gguf`, and the tokenizer | written, measured (above) |
+| `models.lock.json`: the id with size and sha256 of every component (Q6 26,265,362,976 B, fb5f80d1...2739; drafter, projector and tokenizer as for Q4) | written |
+| Extension and Q4 model descriptions corrected (they said text only while images are served); `--muse-mmproj` help corrected | written |
+| Runner: the served model id follows from the file's tensor types (`ModelIdFor`). A file with Q5_K and no Q4_K gets the neutral id. The weight bytes of the claim and of the runner's accounting are the sum of the file's tensors | written, compiled |
+| Tests read the main file from `GUFO_MUSE_GLIMMER_GGUF_FILE`, the drafter from `GUFO_MUSE_GLIMMER_DFLASH` and the projector from `GUFO_MUSE_GLIMMER_MMPROJ` (`tests/support/muse_files_env.hpp`). The 0.3.0 directory variable keeps working. `gpu.q4_parity` and `gpu.dflash` take `--ref-dir`; `gpu.dflash` takes `--d2 gate|report` | compiled, measured |
+| `gpu.q4_kernels`: every (type, shape) class of the given file in the sixteen-row, grouped and GEMV routes. Grouped bits, GEMV bits and GEMV K2 are now gates (they were information) | measured (above) |
+| `tools/compare_reference.py --gates L-T2,L-T3` (plan 1.1); `tools/test_compare_reference.py` | cpu-tested (synthetic captures), used on the device dumps |
+| Payloads `tools/dev/payloads/muse-q2-{kernels,parity,ladder,serve,url-smoke}.sh` with `_q2.inc`, `QUANT=q4|q6`; `tools/ladder_table.py` | measured (kit jobs above) |
+| `tools/gguf_types.py` and `docs/artifacts/gguf-types-q{4,6}.md` | read from the headers |
+
+### Package M1: build and tests
+
+All on the compute host, in-tree build under `build.lock` (`tools/dev/build.sh`, `-j24`, MemoryMax 32G), CPU tests under
+`ref.lock` through `runtime-test` with no device visible.
+
+| Check | Result | Label |
+| --- | --- | --- |
+| In-tree build of every manifest target | exit 0 | compiled |
+| SDK-route install (`tools/dev/sdk-install.sh`, empty store and HOME) | exit 0; installed muse_glimmer 0.3.0 | compiled |
+| `gufo diagnose --section extensions` from that install | provider `muse_glimmer_gguf` of extension `muse_glimmer` listed, available; the diagnose output carries no model ids, so the ids (`muse-glimmer-30b-ud-q4-k-xl`, `-q6-k-xl`) were read from the installed `extension.json` provider entry | measured on the host CLI (no device) |
+| All CPU tests, Q4 file variables set | 30 of 30 passed or skipped for lack of inputs (6 skipped: BF16 model, tokenizer, lens and chat-template inputs), none failed | cpu-tested |
+| `gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_files_real`, `dflash_plan_real` with the Q4 file | all pass: 731 tensors, claim 16.341 GB at 8192, 8 (type, shape) classes | cpu-tested (`docs/evidence/ctest-m1-real-q4.log`) |
+| the same with the Q6 file | all pass: F32 313, Q8_0 314, Q6_K 104, 26,252,249,088 weight bytes, claim 26.728 GB, 6 classes | cpu-tested (`ctest-m1-real-q6.log`) |
+| `muse_glimmer.gguf_session` (model id from the tensor types), `speculation` | pass | cpu-tested |
+| `tools/dev/check.sh lint` | ok (448 files) | cpu |
+
+`gpu.q4_kernels`, `gpu.q4_parity`, `gpu.dflash` and `gpu.q4_vision` compile with the new variables and options and
+were not executed.
+
 ## Device round (unit muse-q4, release 0.3.0, 2026-12-13): measured
 
 gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0. Every device step ran as a job of the

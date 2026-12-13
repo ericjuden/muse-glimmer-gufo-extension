@@ -137,6 +137,8 @@ def start_server(args, draft_max: int, port: int, out: Path):
                "--muse-draft-max", str(draft_max)]
     if args.draft_model:
         command += ["--muse-dflash", str(args.draft_model)]
+    if args.mmproj:
+        command += ["--muse-mmproj", str(args.mmproj)]
     if args.tokenizer_dir:
         command += ["--muse-tokenizer", str(args.tokenizer_dir)]
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
@@ -170,6 +172,7 @@ def main() -> int:
     parser.add_argument("--extensions-dir", type=Path)
     parser.add_argument("--model-dir", type=Path)
     parser.add_argument("--draft-model", type=Path)
+    parser.add_argument("--mmproj", type=Path, help="pass --muse-mmproj FILE (the Q6 weights directory holds no projector)")
     parser.add_argument("--tokenizer-dir", type=Path)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--load-timeout", type=float, default=1800)

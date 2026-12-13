@@ -22,8 +22,9 @@
 //   gguf_kquant_cpu_test           hand-built blocks (random and edge cases)
 //   gguf_kquant_cpu_test --real    bytes of every (type, shape) class of the
 //                                  real GGUF, 64 rows of token_embd and of
-//                                  output.weight; exit 77 when
-//                                  GUFO_MUSE_GLIMMER_GGUF is unset
+//                                  output.weight; exit 77 when neither
+//                                  GUFO_MUSE_GLIMMER_GGUF_FILE (the file) nor
+//                                  GUFO_MUSE_GLIMMER_GGUF (a directory) is set
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -39,6 +40,7 @@
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
+#include "tests/support/muse_files_env.hpp"
 #include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 #include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
 
@@ -253,30 +255,11 @@ float BatchMirror(QuantType type, const std::uint8_t* row, const float* x,
   return lanes[0];
 }
 
-// Mirror of QuantWarpSub16Dot (the K-quant GEMV) and of the Q8_0 branch of
-// QuantWarpBlockDot.
+// Mirror of QuantWarpSub16Dot, the GEMV of every format (Q8_0 included since
+// 0.3.1: gemv_quant.hip Q8_0Sub16GEMVKernel).
 float GemvMirror(QuantType type, const std::uint8_t* row, const float* x,
                  std::size_t k) {
   float lanes[32] = {};
-  if (type == QuantType::kQ8_0) {
-    float sum = 0.0F;
-    for (std::size_t b = 0; b < k / 32; ++b) {
-      const float d = spec::Half(spec::U16(row + b * 34));
-      float dots[32];
-      for (int lane = 0; lane < 32; ++lane)
-        dots[lane] = static_cast<float>(
-                         static_cast<std::int8_t>(row[b * 34 + 2 + lane])) *
-                     x[b * 32 + lane];
-      for (int offset = 16; offset >= 1; offset /= 2) {
-        float next[32];
-        for (int lane = 0; lane < 32; ++lane)
-          next[lane] = dots[lane] + dots[lane ^ offset];
-        std::memcpy(dots, next, sizeof dots);
-      }
-      sum += d * dots[0];
-    }
-    return sum;
-  }
   const auto t = Kernel(type);
   for (std::size_t lane = 0; lane < 32; ++lane)
     for (std::size_t sb = lane; sb < k / 16; sb += 32) {
@@ -385,8 +368,7 @@ void CheckRows(const std::string& label, QuantType type,
     }
     const float batch = BatchMirror(type, row, x.data(), k);
     const float gemv = GemvMirror(type, row, x.data(), k);
-    if (type != QuantType::kQ8_0)
-      orders_agree = orders_agree && SameBits(batch, gemv);
+    orders_agree = orders_agree && SameBits(batch, gemv);
     double scale = 0.0;
     for (std::size_t i = 0; i < k; ++i)
       scale += std::fabs(static_cast<double>(want[i]) * x[i]);
@@ -458,12 +440,15 @@ void HandBuilt() {
 }
 
 int Real() {
-  const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-  if (!dir || !*dir)
+  if (!muse_test::AnyMainConfigured())
     return 77;
-  const auto main = FindMainGguf(dir);
+  auto main = muse_test::MainFileVariable();
+  if (!main)
+    main = FindMainGguf(*muse_test::DirectoryVariable());
   if (!main) {
-    Expect(false, "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+    Expect(false,
+           "no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF_FILE or "
+           "GUFO_MUSE_GLIMMER_GGUF");
     return 1;
   }
   const auto files = OpenGgufFiles(*main);

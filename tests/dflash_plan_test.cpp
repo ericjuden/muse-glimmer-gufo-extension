@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "tests/support/muse_files_env.hpp"
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/drafter_plan.hpp"
 
@@ -33,14 +34,14 @@ int main(int argc, char** argv) {
   try {
     std::uint64_t weights = kReleasedTensorBytes;
     if (argc > 1 && std::strcmp(argv[1], "--real") == 0) {
-      const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-      if (!dir || !*dir) {
-        std::cout << "GUFO_MUSE_GLIMMER_GGUF unset; skipped\n";
+      const auto drafter = muse_test::DflashFile();
+      if (!drafter) {
+        std::cout << "GUFO_MUSE_GLIMMER_DFLASH (or GUFO_MUSE_GLIMMER_GGUF) "
+                     "unset; skipped\n";
         return 77;
       }
       std::string error;
-      const auto files = DflashFiles::Open(
-          std::filesystem::path(dir) / "dflash-kquant.gguf", &error);
+      const auto files = DflashFiles::Open(*drafter, &error);
       Require(files != nullptr, "drafter file: " + error);
       weights = files->tensor_bytes();
       Require(weights == kReleasedTensorBytes,

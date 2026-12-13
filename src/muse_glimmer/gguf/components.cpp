@@ -157,6 +157,13 @@ bool ProbeDirectory(std::string_view directory) {
   return false;
 }
 
+const char* ModelIdFor(const QuantCensus& census) {
+  if (census.q4_k) return kModelIdQ4;
+  if (census.q5_k) return kModelIdOther;
+  if (census.q6_k) return kModelIdQ6;
+  return kModelIdOther;
+}
+
 ModelInfo ReadModelInfo(const fs::path& file) {
   std::string error;
   const auto reader = Open(file, &error);
@@ -172,8 +179,23 @@ ModelInfo ReadModelInfo(const fs::path& file) {
         "')");
   ModelInfo info;
   info.path = file;
-  for (const auto& tensor : reader->GetTensors())
+  for (const auto& tensor : reader->GetTensors()) {
     info.tensor_bytes += tensor.size_bytes;
+    switch (static_cast<std::uint32_t>(tensor.type)) {
+      case 12:
+        ++info.census.q4_k;
+        break;
+      case 13:
+        ++info.census.q5_k;
+        break;
+      case 14:
+        ++info.census.q6_k;
+        break;
+      default:
+        break;
+    }
+  }
+  info.model_id = ModelIdFor(info.census);
   info.tensor_count = reader->GetTensors().size();
   info.vocabulary =
       reader->GetMetadataStringArray("tokenizer.ggml.tokens").size();
