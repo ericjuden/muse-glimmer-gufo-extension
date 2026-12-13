@@ -19,6 +19,13 @@ rc=0
 ct q4_prefill '^muse_glimmer\.gpu\.q4_prefill$' $(files_env) GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
   GUFO_MUSE_GLIMMER_DUMP="$OUT/prefill-dump"; [ $CTRC -eq 0 ] || rc=$CTRC
 IDS=$("$PY" -I -c 'print(",".join(str(1000 + (i * 37) % 50000) for i in range(1925)))')
+# S1: the exact route at 512 ids by stage (all new options off), then the fast route at 512
+IDS512=$("$PY" -I -c 'print(",".join(str(1000 + (i * 37) % 50000) for i in range(512)))')
+for r in exact fast; do
+  "$PROBE" --gguf "$GGUF" --ids "$IDS512" --taps none --greedy 1 --context 8192 --prefill "$r" --profile \
+    --out "$OUT/probe512-$r.safetensors" > "$OUT/probe512-$r.log" 2>&1
+  x=$?; echo "probe rc=$x" >> "$OUT/probe512-$r.log"; [ $x -eq 0 ] || rc=$x
+done
 for spec in "exact 1024" "fast 1024" "fast 2048"; do
   set -- $spec
   "$PROBE" --gguf "$GGUF" --ids "$IDS" --taps none --greedy 2 --context 8192 --prefill "$1" --fast-chunk "$2" \
