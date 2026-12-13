@@ -94,7 +94,7 @@ lint() {
     grep -n -F 'gufo/ext/experimental/' "$f" | while IFS= read -r line; do
       case "$f:$line" in
         # experimental headers are listed here, with docs/HEADERS.md, when used
-        NONE:*) ;;
+        src/muse_glimmer/hip/device_model.hip:*'#include <gufo/ext/experimental/weight_upload.hpp>'*) ;;
         *)
           echo "lint: $f: experimental header not allowed here: $line" >&2
           echo x

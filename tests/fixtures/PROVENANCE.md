@@ -63,3 +63,33 @@ not committed). Regenerate with:
 `reference/synthetic-448.png` is `tools/reference/synthetic_image.py --write`
 output (`pattern_v1(448)`); the SHA-256 of its raw RGB bytes is
 `4a008388ce9bf03a3a527d15399de9bf9bb5d82d740de330cabd6025709f82a6`.
+
+## Engine numerics tables (`engine_tables.safetensors`), added by package P4
+
+Generated, not downloaded, on the compute host on the CPU (no device), from
+the committed `config.json`:
+
+    python -I tools/reference/capture_engine_tables.py \
+        --config tests/fixtures/config.json \
+        --out tests/fixtures/engine_tables.safetensors
+
+Environment: torch 2.14.1 (CPU), transformers 5.17.0
+(`modeling_muse_glimmer.py` SHA-256
+`e69eb21d6efd815a48499d4d0e4180afda2f443beb441a734d50efc2cf83f975`, recorded
+in the file's metadata), safetensors 0.8.0; random samples seeded with
+20261213. Contents: `softcap`, `silu`, `sigmoid` (BF16 result bits for each
+of the 65,536 BF16 inputs, computed with the model's own torch operations),
+`rope.*` (inverse frequencies and BF16 cos/sin of
+`MuseGlimmerTextRotaryEmbedding` for head_dim 128 and 8 at 18 positions),
+`round.*` (FP32 to BF16 casts, including exact ties) and `rsqrt.*`,
+`pow_half.output` (`torch.rsqrt` and `torch.pow(x, -0.5)`). Read by
+`muse_glimmer.engine_numerics` (host) and `muse_glimmer.gpu.tiny` G7 (device).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `engine_tables.safetensors` (504,438 bytes) | `56f70392011e280975f09f7cb2afb1fd422b66cdccf7f6ab4ed3bcc7fb161df1` |
+| `tools/reference/capture_engine_tables.py` (generator) | `47df5291d61744793743ae4df1aeb363da7dbd0876164c587a9c885635c388ff` |
+
+CPU torch's vectorised transcendental functions can differ by one FP32 ulp
+across builds; the tests count such differences separately ("explained") and
+cap them.

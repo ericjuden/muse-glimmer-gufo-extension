@@ -119,6 +119,90 @@ endif()
 # ---- end P3 ----------------------------------------------------------------
 
 # ---- P4: HIP text engine (sources, probe and GPU tests added by P4) --------
+# The device code is compiled with FP contraction off (no fused multiply-add
+# the CPU torch graph does not have) and correctly rounded FP32 division and
+# square root, so the norms and the elementwise BF16 steps round as the
+# reference does (docs/HARDWARE.md, "Numerics").
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/hip/upload_plan.cpp")
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES
+      src/muse_glimmer/hip/native_ops.hip
+      src/muse_glimmer/hip/device_model.hip
+      src/muse_glimmer/hip/engine_hip.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+  # The runner's engine factory (P5) calls CreateHipEngine (hip/hip_engine.hpp)
+  # when this is defined.
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_HAVE_HIP_ENGINE=1)
+endif()
+
+# CPU: upload plan, memory table, key ranges, chunking, cache arithmetic and
+# the BF16 rounding points against CPU torch tables. No HIP header, no device.
+gufo_extension_target(
+  NAME muse_glimmer_engine_cpu_test
+  SOURCES
+    tests/engine_cpu_test.cpp
+    src/muse_glimmer/hip/upload_plan.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_engine_cpu_test)
+  target_include_directories(muse_glimmer_engine_cpu_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.engine_plan COMMAND muse_glimmer_engine_cpu_test
+    plan "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.engine_plan PROPERTIES
+    LABELS "muse_glimmer;cpu;engine-plan")
+  add_test(NAME muse_glimmer.engine_numerics COMMAND muse_glimmer_engine_cpu_test
+    numerics "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.engine_numerics PROPERTIES
+    LABELS "muse_glimmer;cpu;numerics")
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_gpu_tiny_test
+  SOURCES tests/gpu_tiny_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_tiny_test)
+  target_include_directories(muse_glimmer_gpu_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.gpu.tiny COMMAND muse_glimmer_gpu_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures")
+  set_tests_properties(muse_glimmer.gpu.tiny PROPERTIES
+    LABELS "muse_glimmer;gpu;engine;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_parity_test
+  SOURCES tests/gpu_parity_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_parity_test)
+  target_include_directories(muse_glimmer_gpu_parity_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_MODEL and GUFO_MUSE_GLIMMER_REFERENCE; exit 77
+  # (skipped) when either is unset.
+  add_test(NAME muse_glimmer.gpu.parity COMMAND muse_glimmer_gpu_parity_test)
+  set_tests_properties(muse_glimmer.gpu.parity PROPERTIES
+    LABELS "muse_glimmer;gpu;parity;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_probe
+  SOURCES tools/muse_glimmer_probe.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_probe)
+  target_include_directories(muse_glimmer_probe PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+endif()
 # ---- end P4 ----------------------------------------------------------------
 
 # ---- P5: provider, runner and session (added by P5) ------------------------
