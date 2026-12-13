@@ -85,8 +85,11 @@ def score(ref, dev, gates):
                 worst = max(worst, err)
                 per_case[c] = {"positions_margin_ge_1": int(keep.sum()), "agree": int(same.sum()), "logits_rel_l2": err}
             frac = agree / max(total, 1)
-            ok = frac >= T2_AGREE and worst <= REL_L2 and total > 0
-            put("T2", "pass" if ok else "fail", agreement=frac, positions=total, worst_logits_rel_l2=worst, per_case=per_case)
+            if total == 0:
+                put("T2", "not run", reason="no position has a reference margin >= %.1f" % T2_MARGIN)
+            else:
+                ok = frac >= T2_AGREE and worst <= REL_L2
+                put("T2", "pass" if ok else "fail", agreement=frac, positions=total, worst_logits_rel_l2=worst, per_case=per_case)
 
     if "T3" in gates:
         if not (chat and have("greedy", chat)):

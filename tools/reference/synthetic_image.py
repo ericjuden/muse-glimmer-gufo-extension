@@ -35,6 +35,22 @@ def rgb_sha256(image: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(image).tobytes()).hexdigest()
 
 
+def write_png(path: str, image: np.ndarray) -> None:
+    """Minimal RGB8 PNG writer (zlib + struct), so no imaging library is needed."""
+    import struct
+    import zlib
+    height, width, _ = image.shape
+    raw = b"".join(b"\x00" + image[row].tobytes() for row in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--size", type=int, default=448)
@@ -42,8 +58,7 @@ def main() -> None:
     args = parser.parse_args()
     image = pattern_v1(args.size)
     if args.write:
-        from PIL import Image
-        Image.fromarray(image, "RGB").save(args.write, optimize=False)
+        write_png(args.write, image)
     print(rgb_sha256(image))
 
 

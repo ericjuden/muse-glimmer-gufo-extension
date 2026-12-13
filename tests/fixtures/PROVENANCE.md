@@ -22,3 +22,20 @@ parses them against the real file sizes, so tiling and shapes are checked
 without the weights.
 
 The four JSON files equal the hashes pinned in `models.lock.json`.
+
+## Tokenizer and chat-template goldens (P2)
+
+`tokenizer_goldens.json` and `chat_goldens.json` are written by
+`tools/reference/capture_tokenizer.py` from `tools/reference/prompts.json`
+(frozen on 2026-12-13 before any model output), run with transformers 5.17.0 and
+tokenizers 0.23.2 (Python) on the model's small files at the pinned revision.
+Their `reference.inputs` blocks hold the SHA-256 of each input file; all five
+equal the values pinned in `models.lock.json` (`tokenizer.json` is 28 MB and is
+not committed). Regenerate with:
+
+    python3 -I tools/reference/capture_tokenizer.py --model-dir MODEL_DIR \
+        --prompts tools/reference/prompts.json --out-dir tests/fixtures
+
+`reference/synthetic-448.png` is `tools/reference/synthetic_image.py --write`
+output (`pattern_v1(448)`); the SHA-256 of its raw RGB bytes is
+`4a008388ce9bf03a3a527d15399de9bf9bb5d82d740de330cabd6025709f82a6`.

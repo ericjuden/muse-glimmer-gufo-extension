@@ -114,6 +114,64 @@ fn tojson(value: Value, indent: Option<usize>) -> Result<String, TemplateError> 
     Ok(python_json(&json, indent, 0))
 }
 
+// MiniJinja 2.12 parses a keyword argument's value without the inline
+// `a if c else b` form, which Python Jinja accepts and Muse's template uses in
+// `namespace(name=tcid if tcid else '')`. Parenthesising such a value changes
+// the parse only, never the meaning. Only `namespace(...)` calls are touched;
+// every other construct reaches MiniJinja unchanged, and anything it still
+// rejects fails loudly when the template is compiled.
+fn parenthesise_namespace_kwargs(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &source[i..];
+        let at_call = rest.starts_with("namespace(") && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
+        if !at_call {
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        out.push_str("namespace(");
+        i += "namespace(".len();
+        // Split the call's arguments at depth-0 commas up to the matching `)`.
+        let (mut depth, mut quote, mut arg) = (0usize, None::<char>, String::new());
+        let mut args: Vec<String> = Vec::new();
+        let mut closed = false;
+        while i < bytes.len() {
+            let ch = source[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+            if let Some(q) = quote {
+                arg.push(ch);
+                if ch == '\\' { if let Some(next) = source[i..].chars().next() { arg.push(next); i += next.len_utf8(); } }
+                else if ch == q { quote = None; }
+                continue;
+            }
+            match ch {
+                '\'' | '"' => { quote = Some(ch); arg.push(ch); }
+                '(' | '[' | '{' => { depth += 1; arg.push(ch); }
+                ')' | ']' | '}' if depth > 0 => { depth -= 1; arg.push(ch); }
+                ')' => { closed = true; break; }
+                ',' if depth == 0 => { args.push(std::mem::take(&mut arg)); }
+                _ => arg.push(ch),
+            }
+        }
+        args.push(arg);
+        let fixed: Vec<String> = args.into_iter().map(|a| {
+            let Some((name, value)) = a.split_once('=') else { return a };
+            let simple = !name.trim().is_empty() && name.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let value = value.trim();
+            if simple && !value.starts_with('=') && value.contains(" if ") && !(value.starts_with('(') && value.ends_with(')')) {
+                format!("{}=({})", name.trim(), value)
+            } else { a }
+        }).collect();
+        out.push_str(&fixed.join(", "));
+        if closed { out.push(')'); }
+    }
+    out
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, error: *mut MuseGlimmerBytes) -> *mut MuseGlimmerTokenizerHandle {
     let mut result = ptr::null_mut();
@@ -172,7 +230,7 @@ pub unsafe extern "C" fn muse_glimmer_tokenizer_open(p: *const u8, len: usize, e
         templates.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
         templates.add_filter("tojson", tojson);
         templates.add_function("raise_exception", |message: String| -> Result<String, TemplateError> { Err(TemplateError::new(ErrorKind::InvalidOperation, message)) });
-        templates.add_template_owned("chat", source).map_err(|e| e.to_string())?;
+        templates.add_template_owned("chat", parenthesise_namespace_kwargs(&source)).map_err(|e| e.to_string())?;
         result = Box::into_raw(Box::new(MuseGlimmerTokenizerHandle { tokenizer, templates, vocab_size, added, stops, byte_decoder: byte_decoder(), bos_token, eos_token }));
         Ok(())
     });
