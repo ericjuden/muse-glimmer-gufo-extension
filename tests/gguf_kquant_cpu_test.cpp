@@ -186,8 +186,7 @@ void Row(QuantType type, const std::uint8_t* x, float* y, std::size_t k) {
 
 }  // namespace spec
 
-void OracleRow(QuantType type, const std::uint8_t* x, float* y,
-               std::size_t k) {
+void OracleRow(QuantType type, const std::uint8_t* x, float* y, std::size_t k) {
   switch (type) {
     case QuantType::kQ8_0:
       return oracle::DequantizeQ8_0(x, y, k);
@@ -265,8 +264,8 @@ float GemvMirror(QuantType type, const std::uint8_t* row, const float* x,
       const float d = spec::Half(spec::U16(row + b * 34));
       float dots[32];
       for (int lane = 0; lane < 32; ++lane)
-        dots[lane] = static_cast<float>(static_cast<std::int8_t>(
-                         row[b * 34 + 2 + lane])) *
+        dots[lane] = static_cast<float>(
+                         static_cast<std::int8_t>(row[b * 34 + 2 + lane])) *
                      x[b * 32 + lane];
       for (int offset = 16; offset >= 1; offset /= 2) {
         float next[32];
@@ -309,9 +308,8 @@ struct Rng {
     return s;
   }
   float Uniform() {  // [-1, 1)
-    return static_cast<float>(static_cast<double>(Next() >> 11) /
-                                  9007199254740992.0 * 2.0 -
-                              1.0);
+    return static_cast<float>(
+        static_cast<double>(Next() >> 11) / 9007199254740992.0 * 2.0 - 1.0);
   }
 };
 
@@ -393,8 +391,7 @@ void CheckRows(const std::string& label, QuantType type,
     for (std::size_t i = 0; i < k; ++i)
       scale += std::fabs(static_cast<double>(want[i]) * x[i]);
     if (scale > 0.0) {
-      worst_batch =
-          std::max(worst_batch, std::fabs(batch - reference) / scale);
+      worst_batch = std::max(worst_batch, std::fabs(batch - reference) / scale);
       worst_gemv = std::max(worst_gemv, std::fabs(gemv - reference) / scale);
     }
   }
@@ -407,10 +404,11 @@ void CheckRows(const std::string& label, QuantType type,
          label + ": mirror dot off the double product (" +
              std::to_string(worst_batch) + ", " + std::to_string(worst_gemv) +
              ")");
-  std::printf("%-34s %4zu rows x %6zu: decode bit-exact %s, mirror error "
-              "batch %.2e gemv %.2e (of sum |w x|)\n",
-              label.c_str(), rows, k, mismatches ? "NO" : "yes", worst_batch,
-              worst_gemv);
+  std::printf(
+      "%-34s %4zu rows x %6zu: decode bit-exact %s, mirror error "
+      "batch %.2e gemv %.2e (of sum |w x|)\n",
+      label.c_str(), rows, k, mismatches ? "NO" : "yes", worst_batch,
+      worst_gemv);
 }
 
 void HandBuilt() {
@@ -422,9 +420,10 @@ void HandBuilt() {
     for (int pattern = 0; pattern < 3; ++pattern) {
       for (const std::size_t k : {256, 768, 6656}) {
         const auto rows = RandomRows(type, 8, k, rng, pattern);
-        CheckRows(name + (pattern == 0   ? " random"
-                          : pattern == 1 ? " all-ones"
-                                         : " all-zero") +
+        CheckRows(name +
+                      (pattern == 0   ? " random"
+                       : pattern == 1 ? " all-ones"
+                                      : " all-zero") +
                       " k=" + std::to_string(k),
                   type, rows.data(), 8, k, rng);
       }
@@ -440,11 +439,11 @@ void HandBuilt() {
   block[4 + 4] = 2;                  // m[0]
   // sub-block 5: sc = (scales[9] & 15) | (scales[1] >> 6) << 4,
   //              m  = (scales[9] >> 4) | (scales[5] >> 6) << 4.
-  block[4 + 9] = 0x41;  // sc low 1, m low 4
-  block[4 + 1] = 0x80;  // sc high bits 2 -> sc = 0x21
-  block[4 + 5] = 0xC0;  // m high bits 3 -> m = 0x34
-  block[16 + 0] = 0x9A;  // element 0: low nibble 10; element 32: high 9
-  block[16 + 64] = 0x07;  // element 128 (sub-block 4, low): 7
+  block[4 + 9] = 0x41;        // sc low 1, m low 4
+  block[4 + 1] = 0x80;        // sc high bits 2 -> sc = 0x21
+  block[4 + 5] = 0xC0;        // m high bits 3 -> m = 0x34
+  block[16 + 0] = 0x9A;       // element 0: low nibble 10; element 32: high 9
+  block[16 + 64] = 0x07;      // element 128 (sub-block 4, low): 7
   block[16 + 64 + 1] = 0x50;  // element 161 (sub-block 5, high): 5
   const auto e = [&](std::size_t i) {
     return kq::QuantBlockElement(kq::GgmlType::kQ4_K, block.data(), i);

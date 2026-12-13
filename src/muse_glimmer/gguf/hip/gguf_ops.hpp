@@ -37,9 +37,8 @@ void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
 
 // out = (x * 1/sqrtf(mean(x^2) + eps)) * weight per row; weight may be null
 // (weightless); out may alias in.
-void RmsNorm(const float* in, const float* weight, float* out,
-             std::size_t rows, std::size_t width, float eps,
-             hipStream_t stream);
+void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
+             std::size_t width, float eps, hipStream_t stream);
 
 // The same per head of `dim` values, in place: values[row][head][dim] with
 // `row_stride` floats between rows; weight [dim].
@@ -57,8 +56,8 @@ void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
 // Stores rows of k and v ([rows][width]) at positions start.. of the caches
 // (binary16, round to nearest even, or FP32).
 void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
-             std::size_t rows, std::size_t width, std::size_t start,
-             bool fp32, hipStream_t stream);
+             std::size_t rows, std::size_t width, std::size_t start, bool fp32,
+             hipStream_t stream);
 
 // Causal attention of q [rows][q_heads][dim] at positions start.. over the
 // cache (keys FirstKey(p, window)..p), scores scaled by `scale`, FP32

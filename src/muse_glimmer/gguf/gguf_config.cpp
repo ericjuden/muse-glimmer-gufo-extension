@@ -72,8 +72,8 @@ private:
     return text;
   }
   void SkipValue(std::uint32_t type, int depth) {
-    static constexpr std::size_t kWidth[] = {1, 1, 2, 2, 4, 4, 4, 1,
-                                             0, 0, 8, 8, 8};
+    static constexpr std::size_t kWidth[] = {1, 1, 2, 2, 4, 4, 4,
+                                             1, 0, 0, 8, 8, 8};
     if (type == 8) {  // string
       const auto length = U64();
       Need(length);
@@ -395,7 +395,8 @@ GgufTextConfig ParseGgufConfig(const GgufReader& reader) {
       rot && *rot != c.head_dim)
     Fail("rope.dimension_count " + std::to_string(*rot) +
          " differs from the head size (partial RoPE is not implemented)");
-  c.rms_eps = RequireFloat(reader, Prefixed("attention.layer_norm_rms_epsilon"));
+  c.rms_eps =
+      RequireFloat(reader, Prefixed("attention.layer_norm_rms_epsilon"));
   if (!(c.rms_eps > 0.0F && c.rms_eps < 1e-2F))
     Fail("attention.layer_norm_rms_epsilon out of range");
   c.window = RequireUnsigned(reader, Prefixed("attention.sliding_window"));
@@ -453,9 +454,11 @@ void RequireOfficialConfig(const GgufTextConfig& c) {
   check(c.heads == 32, "attention.head_count " + std::to_string(c.heads));
   check(c.kv_heads == 2,
         "attention.head_count_kv " + std::to_string(c.kv_heads));
-  check(c.head_dim == 128, "attention.key_length " + std::to_string(c.head_dim));
+  check(c.head_dim == 128,
+        "attention.key_length " + std::to_string(c.head_dim));
   check(c.vocab == 202048, "vocabulary size " + std::to_string(c.vocab));
-  check(c.window == 2048, "attention.sliding_window " + std::to_string(c.window));
+  check(c.window == 2048,
+        "attention.sliding_window " + std::to_string(c.window));
   check(c.train_context == 131072,
         "context_length " + std::to_string(c.train_context));
   check(c.rms_eps == 1e-5F, "attention.layer_norm_rms_epsilon");

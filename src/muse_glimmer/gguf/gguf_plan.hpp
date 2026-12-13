@@ -55,11 +55,11 @@ constexpr std::size_t FirstKey(std::size_t position, std::size_t window) {
 
 struct MemoryPlan {
   std::uint64_t weights = 0;
-  std::uint64_t kv_cache = 0;      // keys and values, every layer
-  std::uint64_t rope_tables = 0;   // FP32 cos and sin for every position
-  std::uint64_t activations = 0;   // one chunk of every intermediate
-  std::uint64_t head = 0;          // head input and output batches
-  std::uint64_t kept_rows = 0;     // residual rows kept for logits
+  std::uint64_t kv_cache = 0;     // keys and values, every layer
+  std::uint64_t rope_tables = 0;  // FP32 cos and sin for every position
+  std::uint64_t activations = 0;  // one chunk of every intermediate
+  std::uint64_t head = 0;         // head input and output batches
+  std::uint64_t kept_rows = 0;    // residual rows kept for logits
   std::uint64_t Total() const {
     return weights + kv_cache + rope_tables + activations + head + kept_rows;
   }

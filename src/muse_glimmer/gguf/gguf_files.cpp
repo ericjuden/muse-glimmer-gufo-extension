@@ -15,8 +15,8 @@ namespace {
 
 [[noreturn]] void Fail(const std::filesystem::path& file,
                        const std::string& message) {
-  throw std::invalid_argument("Muse-Glimmer GGUF " +
-                              file.filename().string() + ": " + message);
+  throw std::invalid_argument("Muse-Glimmer GGUF " + file.filename().string() +
+                              ": " + message);
 }
 
 const char* RoleSuffix(GgufRole role) {

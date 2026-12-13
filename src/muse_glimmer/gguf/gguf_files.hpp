@@ -43,11 +43,11 @@ enum class GgufRole : std::uint8_t {
 };
 
 inline constexpr GgufRole kGgufLayerRoles[] = {
-    GgufRole::kAttnNorm,     GgufRole::kAttnQ,     GgufRole::kAttnK,
-    GgufRole::kAttnV,        GgufRole::kAttnGate,  GgufRole::kAttnOutput,
-    GgufRole::kAttnQNorm,    GgufRole::kAttnKNorm, GgufRole::kPostAttnNorm,
-    GgufRole::kFfnNorm,      GgufRole::kFfnGate,   GgufRole::kFfnUp,
-    GgufRole::kFfnDown,      GgufRole::kPostFfwNorm};
+    GgufRole::kAttnNorm,  GgufRole::kAttnQ,      GgufRole::kAttnK,
+    GgufRole::kAttnV,     GgufRole::kAttnGate,   GgufRole::kAttnOutput,
+    GgufRole::kAttnQNorm, GgufRole::kAttnKNorm,  GgufRole::kPostAttnNorm,
+    GgufRole::kFfnNorm,   GgufRole::kFfnGate,    GgufRole::kFfnUp,
+    GgufRole::kFfnDown,   GgufRole::kPostFfwNorm};
 inline constexpr std::size_t kGgufTensorsPerLayer =
     sizeof(kGgufLayerRoles) / sizeof(kGgufLayerRoles[0]);
 
@@ -80,7 +80,7 @@ struct GgufFiles {
   GgufTextConfig config;
   // token_embd, layers 0..L-1 in kGgufLayerRoles order, output_norm, output.
   std::vector<GgufTensor> tensors;
-  std::string chat_template;  // tokenizer.chat_template ("" when absent)
+  std::string chat_template;    // tokenizer.chat_template ("" when absent)
   std::uint32_t file_type = 0;  // general.file_type (llama.cpp ftype)
   std::uint64_t weight_bytes = 0;
 

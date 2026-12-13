@@ -27,9 +27,9 @@ public:
     const auto size = gufo::platform::FileSizeBytes(file_);
     if (!size || *size != files.file_size) {
       gufo::platform::CloseFile(file_);
-      throw std::runtime_error("Muse-Glimmer GGUF: " +
-                               files.model.filename().string() +
-                               " changed size since it was validated");
+      throw std::runtime_error(
+          "Muse-Glimmer GGUF: " + files.model.filename().string() +
+          " changed size since it was validated");
     }
     region_ = {.data = nullptr,
                .size = static_cast<std::size_t>(*size),
@@ -112,8 +112,8 @@ GgufDeviceModel::GgufDeviceModel(const GgufFiles& files, const Log& log)
   }
   if (log)
     log("Muse-Glimmer GGUF: allocated " + std::to_string(resident_) +
-        " device bytes for " + std::to_string(count) +
-        " tensors as stored (" + files.TypeSummary() + "); uploading");
+        " device bytes for " + std::to_string(count) + " tensors as stored (" +
+        files.TypeSummary() + "); uploading");
   const auto begin = std::chrono::steady_clock::now();
   OpenGguf gguf(files);
   std::string error;

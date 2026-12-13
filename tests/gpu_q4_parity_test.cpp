@@ -146,8 +146,7 @@ int Main() {
       "%zu of %zu bytes\n",
       Seconds(open_start), report.load_seconds,
       static_cast<unsigned long long>(report.claim.Total()),
-      report.device_free_before, report.device_free_after,
-      report.device_total);
+      report.device_free_before, report.device_free_after, report.device_total);
   const auto& t = engine->config();
 
   SafetensorsWriter writer;

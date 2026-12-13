@@ -11,11 +11,10 @@ namespace muse_glimmer::gguf_plan {
 std::vector<Chunk> SplitAppend(std::size_t length, std::size_t count,
                                std::size_t context) {
   if (length > context || count > context - length)
-    throw std::length_error("Muse-Glimmer GGUF engine: " +
-                            std::to_string(length) + " + " +
-                            std::to_string(count) +
-                            " positions exceed the context of " +
-                            std::to_string(context));
+    throw std::length_error(
+        "Muse-Glimmer GGUF engine: " + std::to_string(length) + " + " +
+        std::to_string(count) + " positions exceed the context of " +
+        std::to_string(context));
   std::vector<Chunk> chunks;
   for (std::size_t begin = 0; begin < count; begin += kChunkRows) {
     const auto rows = std::min(kChunkRows, count - begin);
@@ -60,8 +59,8 @@ std::string DescribeMemory(const MemoryPlan& p, std::size_t context,
          gb(p.weights) + ", K/V cache " + gb(p.kv_cache) + " (" +
          std::to_string(context) + " positions, " +
          (kv_fp32 ? "FP32" : "binary16") + "), RoPE tables " +
-         gb(p.rope_tables) + ", activations " + gb(p.activations) +
-         ", head " + gb(p.head) + ", kept rows " + gb(p.kept_rows);
+         gb(p.rope_tables) + ", activations " + gb(p.activations) + ", head " +
+         gb(p.head) + ", kept rows " + gb(p.kept_rows);
 }
 
 void RopeTables(float base, std::size_t dim, std::size_t positions,

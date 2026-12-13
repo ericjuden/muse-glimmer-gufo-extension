@@ -9,6 +9,8 @@
 //
 //   gguf_files_test [--real]   --real: only the real-file part; exit 77
 //                              when GUFO_MUSE_GLIMMER_GGUF is unset
+#include "muse_glimmer/gguf/gguf_files.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +22,6 @@
 #include <vector>
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
-#include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "tests/support/gguf_builder.hpp"
 
@@ -78,10 +79,8 @@ void TinyModel() {
              c.sliding[2] && !c.sliding[3],
          "pattern 4: layers 0-2 sliding, 3 full");
   Expect(c.UsesRope(0) && !c.UsesRope(3), "RoPE on sliding layers only");
-  Expect(c.bos == 30 && c.eos == 31 && c.eot == -1 && c.add_bos,
-         "special ids");
-  Expect(files.tensors.size() == 3 + 4 * kGgufTensorsPerLayer,
-         "tensor count");
+  Expect(c.bos == 30 && c.eos == 31 && c.eot == -1 && c.add_bos, "special ids");
+  Expect(files.tensors.size() == 3 + 4 * kGgufTensorsPerLayer, "tensor count");
   Expect(files.chat_template == "{{ messages }}", "chat template");
   Expect(files.Find(GgufRole::kOutput).type == QuantType::kQ5_K &&
              files.Find(GgufRole::kAttnV, 0).type == QuantType::kQ8_0 &&
@@ -94,12 +93,11 @@ void TinyModel() {
   Expect(o.cols() == 256 && o.rows() == 256 && o.row_bytes() == 144,
          "attn_output is [q width -> hidden]");
   const auto& down = files.Find(GgufRole::kFfnDown, 1);
-  Expect(down.cols() == 512 && down.rows() == 256 &&
-             down.row_bytes() == 2 * 144,
-         "ffn_down is [mlp -> hidden]");
+  Expect(
+      down.cols() == 512 && down.rows() == 256 && down.row_bytes() == 2 * 144,
+      "ffn_down is [mlp -> hidden]");
   const auto& embd = files.Find(GgufRole::kTokenEmbd);
-  Expect(embd.cols() == 256 && embd.rows() == 32 &&
-             embd.bytes == 32 * 144,
+  Expect(embd.cols() == 256 && embd.rows() == 32 && embd.bytes == 32 * 144,
          "token_embd [hidden x vocab]");
   Expect(GgufTensorName(GgufRole::kAttnGate, 7) == "blk.7.attn_gate.weight" &&
              GgufTensorName(GgufRole::kPostFfwNorm, 0) ==
@@ -123,9 +121,9 @@ void TinyModel() {
   auto swa = TinyGguf();
   swa.F32("muse-glimmer.rope.freq_base_swa", 10000.0F);
   const auto swa_config = Parse(swa).config;
-  Expect(swa_config.RopeTheta(0) == 10000.0F &&
-             swa_config.rope_theta == 500000.0F,
-         "rope.freq_base_swa on sliding layers");
+  Expect(
+      swa_config.RopeTheta(0) == 10000.0F && swa_config.rope_theta == 500000.0F,
+      "rope.freq_base_swa on sliding layers");
   try {
     (void)Parse(TinyGguf(), true);
     Expect(false, "tiny accepted as the official model");
@@ -135,64 +133,86 @@ void TinyModel() {
 
 void Refusals() {
   const std::string a = "muse-glimmer.";
-  ExpectRefused("unknown model key", [&](GgufBuilder& b) {
-    b.U32(a + "attention.new_thing", 1);
-  }, "attention.new_thing");
-  ExpectRefused("foreign key prefix", [](GgufBuilder& b) {
-    b.U32("llama.block_count", 4);
-  }, "llama.block_count");
-  ExpectRefused("architecture", [](GgufBuilder& b) {
-    b.Str("general.architecture", "llama");
-  }, "general.architecture");
+  ExpectRefused(
+      "unknown model key",
+      [&](GgufBuilder& b) { b.U32(a + "attention.new_thing", 1); },
+      "attention.new_thing");
+  ExpectRefused(
+      "foreign key prefix",
+      [](GgufBuilder& b) { b.U32("llama.block_count", 4); },
+      "llama.block_count");
+  ExpectRefused(
+      "architecture",
+      [](GgufBuilder& b) { b.Str("general.architecture", "llama"); },
+      "general.architecture");
   ExpectRefused("quantization version", [](GgufBuilder& b) {
     b.U32("general.quantization_version", 1);
   });
-  ExpectRefused("missing head count", [&](GgufBuilder& b) {
-    b.Remove(a + "attention.head_count");
-  }, "head_count");
+  ExpectRefused(
+      "missing head count",
+      [&](GgufBuilder& b) { b.Remove(a + "attention.head_count"); },
+      "head_count");
   ExpectRefused("kv heads do not divide", [&](GgufBuilder& b) {
     b.U32(a + "attention.head_count_kv", 3);
   });
-  ExpectRefused("partial RoPE", [&](GgufBuilder& b) {
-    b.U32(a + "rope.dimension_count", 64);
-  }, "rope.dimension_count");
+  ExpectRefused(
+      "partial RoPE",
+      [&](GgufBuilder& b) { b.U32(a + "rope.dimension_count", 64); },
+      "rope.dimension_count");
   ExpectRefused("value length", [&](GgufBuilder& b) {
     b.U32(a + "attention.value_length", 64);
   });
-  ExpectRefused("tokenizer model", [](GgufBuilder& b) {
-    b.Str("tokenizer.ggml.model", "llama");
-  }, "tokenizer.ggml.model");
+  ExpectRefused(
+      "tokenizer model",
+      [](GgufBuilder& b) { b.Str("tokenizer.ggml.model", "llama"); },
+      "tokenizer.ggml.model");
   ExpectRefused("bos outside vocabulary", [](GgufBuilder& b) {
     b.U32("tokenizer.ggml.bos_token_id", 32);
   });
   ExpectRefused("pattern array too short", [&](GgufBuilder& b) {
     b.BoolArray(a + "attention.sliding_window_pattern", {true, false});
   });
-  ExpectRefused("Q4_0 matrix", [](GgufBuilder& b) {
-    b.Tensor("blk.1.attn_q.weight", {256, 256}, 2,
-             std::vector<std::byte>(256 * 8 * 18));
-  }, "blk.1.attn_q.weight");
-  ExpectRefused("F32 matrix", [](GgufBuilder& b) {
-    b.Tensor("blk.1.attn_q.weight", {256, 256}, 0,
-             std::vector<std::byte>(256 * 256 * 4));
-  }, "blk.1.attn_q.weight");
-  ExpectRefused("quantized norm", [](GgufBuilder& b) {
-    b.Tensor("blk.2.ffn_norm.weight", {256}, 12, std::vector<std::byte>(144));
-  }, "blk.2.ffn_norm.weight");
-  ExpectRefused("transposed matrix", [](GgufBuilder& b) {
-    b.Tensor("blk.1.ffn_up.weight", {512, 256}, 12,
-             std::vector<std::byte>(256 * 2 * 144));
-  }, "blk.1.ffn_up.weight");
+  ExpectRefused(
+      "Q4_0 matrix",
+      [](GgufBuilder& b) {
+        b.Tensor("blk.1.attn_q.weight", {256, 256}, 2,
+                 std::vector<std::byte>(256 * 8 * 18));
+      },
+      "blk.1.attn_q.weight");
+  ExpectRefused(
+      "F32 matrix",
+      [](GgufBuilder& b) {
+        b.Tensor("blk.1.attn_q.weight", {256, 256}, 0,
+                 std::vector<std::byte>(256 * 256 * 4));
+      },
+      "blk.1.attn_q.weight");
+  ExpectRefused(
+      "quantized norm",
+      [](GgufBuilder& b) {
+        b.Tensor("blk.2.ffn_norm.weight", {256}, 12,
+                 std::vector<std::byte>(144));
+      },
+      "blk.2.ffn_norm.weight");
+  ExpectRefused(
+      "transposed matrix",
+      [](GgufBuilder& b) {
+        b.Tensor("blk.1.ffn_up.weight", {512, 256}, 12,
+                 std::vector<std::byte>(256 * 2 * 144));
+      },
+      "blk.1.ffn_up.weight");
   ExpectRefused("missing tensor", [](GgufBuilder& b) {
     b.RemoveTensor("blk.3.post_ffw_norm.weight");
   });
   ExpectRefused("extra tensor", [](GgufBuilder& b) {
     b.Tensor("blk.0.extra.weight", {256}, 0, std::vector<std::byte>(1024));
   });
-  ExpectRefused("q norm of the hidden width", [](GgufBuilder& b) {
-    b.Tensor("blk.0.attn_q_norm.weight", {256}, 0,
-             std::vector<std::byte>(1024));
-  }, "blk.0.attn_q_norm.weight");
+  ExpectRefused(
+      "q norm of the hidden width",
+      [](GgufBuilder& b) {
+        b.Tensor("blk.0.attn_q_norm.weight", {256}, 0,
+                 std::vector<std::byte>(1024));
+      },
+      "blk.0.attn_q_norm.weight");
   // A truncated image: the last tensor's bytes are missing.
   try {
     auto image = TinyGguf().Build();

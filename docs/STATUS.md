@@ -196,6 +196,36 @@ the compute host's CPU with no device visible.
 `tools/dev/check.sh lint`: ok (53 files). The experimental `WeightUpload`
 header is allow-listed for `hip/device_model.hip` only.
 
+## Package Q2 (GGUF K-quant engine, release 0.3.0)
+
+Branch `q4/engine`. No HIP code of this engine has run. "compiled" means
+built for gfx1151 in the in-tree build (every manifest target, 24 jobs,
+32 GiB cap) and, for the provider module, through the SDK route
+(`gufo extension install` into an empty store and HOME, no GPU visible).
+"cpu-tested" means it ran on the compute host's CPU with no device visible.
+Details: [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "GGUF graph",
+[HARDWARE.md](HARDWARE.md) "Q4", `third_party/gufo-qwen-kernels/README.md`.
+
+| Item | State |
+| --- | --- |
+| `gguf/gguf_config.*`, `gguf/gguf_files.*`: every `muse-glimmer.*` key checked or refused, all 731 tensors by name, shape, type and size; accepted types F32, Q8_0, Q4_K, Q5_K, Q6_K; sliding pattern scalar or array | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: tiny GGUF images built in the test, 18 refused mutations and a truncated file; @@FILES_REAL@@) |
+| `gguf/gguf_plan.*`: 64-row chunks in 16-row groups, sliding first key, FP32 RoPE tables, memory claim | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: chunks, `FirstKey` against llama.cpp's STANDARD mask (window 8, positions 0-39; window 2048 end points), RoPE recurrence, memory numbers) |
+| Memory claim (computed): Q4 file 16.340 GB at 8192, 17.662 GB at 32768; Q5 file 22.252 GB, Q6 file 26.727 GB at 8192; logged before any allocation | written, cpu-tested (arithmetic) |
+| `third_party/gufo-qwen-kernels/` (Gufo v0.41.0 `06aea4c`, MIT): block decode, sixteen-row exact K-quant GEMM (wave64, the donor's options), quant and dense GEMV; test-only `ggml_dequant` | written, compiled, cpu-tested (`muse_glimmer.gguf_kquant_cpu`: the vendored decode equals the llama.cpp transcription and the vendored CPU dequantizer bit for bit on random, all-0xFF and all-zero blocks of Q4_K, Q5_K, Q6_K and Q8_0; CPU mirrors of the kernel's accumulation within 2e-6 of a double product; @@KQUANT_REAL@@) |
+| `gguf/hip/gguf_ops.*`: embedding decode and norm, RMS and per-head norms, RoPE (NORM), K/V write (binary16 or FP32), attention (per row and head, FP32 online softmax, 64-key tiles), gate, SwiGLU, soft-cap, softmax, argmax, `KQuantMatmul` | written, compiled |
+| `gguf/hip/gguf_device_model.*`: 731 tensors allocated first, the claim printed, then uploaded as stored through `WeightUpload` (descriptor only, no mapping); drain on failure | written, compiled |
+| `gguf/hip/gguf_engine_hip.*` (`GgufEngine : Engine, DraftHost`, `CreateGgufEngine`): llama.cpp b11719 graph, FP32 residual, binary16 K/V with truncate, 52-bit taps, overrides, `HeadReadout`, `AllLogits` for appends up to 64 rows, `EmbedRows` (normed), `RawEmbedRows` (drafter input), `HeadArgmax` (no norm, scale or cap), context 1..32768 (default 8192) | written, compiled |
+| G-inv (one instantiation, 16-row groups, per-row attention and norms) | written, compiled; checked on the device by `gpu.q4_tiny` and `gpu.q4_kernels` (not run) |
+| `muse_glimmer_q4_probe` | written, compiled |
+| `muse_glimmer.gpu.q4_tiny` (K1 1e-4 with greedy equal, G-inv 1/5/16/24/mixed, truncate, DraftHost checks) | written, compiled; exits 77 without Q3's tiny GGUF fixture |
+| `muse_glimmer.gpu.q4_kernels` (K2 1e-5 per class, row independence; grouped and GEMV bits reported) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_GGUF` |
+| `muse_glimmer.gpu.q4_parity` (dump for `compare_reference.py`, Q-T4 checked in the test) | written, compiled; exits 77 without the GGUF and the q4v1 capture |
+| UD-Q5_K_XL and UD-Q6_K_XL headers: only accepted types (Q5: F32 313, Q5_K 104, Q6_K 150, Q8_0 164; Q6: F32 313, Q6_K 104, Q8_0 314) | read on the compute host (header only); @@Q56_REAL@@ |
+| In-tree build of every manifest target | compiled (no warning from the new files) |
+| SDK-route install (provider module with the GGUF engine and the vendored kernels) | compiled |
+| `tools/dev/check.sh lint`, clang-format 21 on the new files | clean |
+| Device timing, memory actually used, K1, K2, G-inv, Q-T1 to Q-T5 | not run |
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV

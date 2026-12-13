@@ -110,9 +110,8 @@ std::vector<float> Input(std::size_t rows, std::size_t k, std::uint64_t seed) {
     s ^= s >> 7;
     s ^= s << 17;
     // Roughly the scale of a normed activation.
-    v = static_cast<float>(static_cast<double>(s >> 11) /
-                               9007199254740992.0 * 4.0 -
-                           2.0);
+    v = static_cast<float>(
+        static_cast<double>(s >> 11) / 9007199254740992.0 * 4.0 - 2.0);
   }
   return x;
 }
@@ -150,9 +149,8 @@ void Matrix(const std::string& label, const GgufTensor& t,
   Device w(bytes.size());
   w.Put(bytes.data(), bytes.size());
   const auto x = Input(64, k, 0x5DEECE66DULL ^ k ^ m);
-  Device dx(x.size() * 4), y16(16 * m * 4), y64(64 * m * 4),
-      y64g(64 * m * 4), moved_x(16 * k * 4), moved_y(16 * m * 4),
-      gemv_y(m * 4);
+  Device dx(x.size() * 4), y16(16 * m * 4), y64(64 * m * 4), y64g(64 * m * 4),
+      moved_x(16 * k * 4), moved_y(16 * m * 4), gemv_y(m * 4);
   dx.Put(x.data(), x.size() * 4);
   // K2: the first 16 rows, one group.
   gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y16.f(), m, k, 16, false,
@@ -192,8 +190,9 @@ void Matrix(const std::string& label, const GgufTensor& t,
   const auto grouped = y64g.Get<float>(64 * m);
   const bool first_group =
       std::memcmp(single.data(), got.data(), 16 * m * 4) == 0;
-  Expect(first_group, label + ": the same group gives different bits in a "
-                              "64-row call");
+  Expect(first_group, label +
+                          ": the same group gives different bits in a "
+                          "64-row call");
   // Info: the single-row GEMV against row 0 of the batch kernel.
   gguf_ops::Gemv(t.type, w.data(), dx.f(), gemv_y.f(), m, k, nullptr);
   const auto gemv = gemv_y.Get<float>(m);
@@ -280,12 +279,11 @@ int Main() {
   const auto& embd = files.Find(GgufRole::kTokenEmbd);
   Embedding(files.config, embd, Read(input, embd, 1000, 64), 1000);
   if (failures) {
-    std::cout << "muse_glimmer.gpu.q4_kernels: " << failures
-              << " failure(s)\n";
+    std::cout << "muse_glimmer.gpu.q4_kernels: " << failures << " failure(s)\n";
     return 1;
   }
-  std::cout << "muse_glimmer.gpu.q4_kernels: K2 pass ("
-            << classes.size() + 2 << " classes)\n";
+  std::cout << "muse_glimmer.gpu.q4_kernels: K2 pass (" << classes.size() + 2
+            << " classes)\n";
   return 0;
 }
 

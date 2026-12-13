@@ -17,10 +17,10 @@
 //   trunc  Truncate then re-append gives the bits of a fresh run; after
 //          Truncate(n) inside the last append, LastLogits is row n - 1
 //   host   EmbedRows equals the CPU dequantization + weightless norm within
-//          1e-6; RawEmbedRows equals the CPU dequantization bitwise; EmbedRows rows given back as embedding overrides give the
-//          bits of the plain run; HeadArgmax matches the CPU head argmax on
-//          rows with a clear CPU margin; HeadReadout agrees with a host
-//          softmax of LastLogits
+//          1e-6; RawEmbedRows equals the CPU dequantization bitwise; EmbedRows
+//          rows given back as embedding overrides give the bits of the plain
+//          run; HeadArgmax matches the CPU head argmax on rows with a clear CPU
+//          margin; HeadReadout agrees with a host softmax of LastLogits
 //
 //   gpu_q4_tiny_test <tiny fixture directory>
 #include <algorithm>
@@ -114,10 +114,10 @@ K1Result K1(GgufEngine& engine, const Case& c, const Safetensors& capture) {
   const auto want_taps = capture.Floats("taps." + c.name);
   const auto per_layer = c.ids.size() * t.hidden;
   for (const auto& layer : taps.layers) {
-    const double e = RelL2(
-        layer.values,
-        std::span<const float>(want_taps.data() + layer.layer * per_layer,
-                               per_layer));
+    const double e =
+        RelL2(layer.values,
+              std::span<const float>(want_taps.data() + layer.layer * per_layer,
+                                     per_layer));
     if (!(e <= result.worst)) {
       result.worst = e;
       result.where = c.name + " tap " + std::to_string(layer.layer);
@@ -206,19 +206,17 @@ void Truncation(GgufEngine& engine, const Case& c) {
   engine.Append(c.ids, {}, nullptr);
   engine.Truncate(20);
   const auto kept = engine.LastLogits();
-  Expect(SameBits(kept, std::span<const float>(fresh.logits.data() +
-                                                   19 * t.vocab,
-                                               t.vocab)),
+  Expect(SameBits(kept, std::span<const float>(
+                            fresh.logits.data() + 19 * t.vocab, t.vocab)),
          "LastLogits after Truncate(20) is not row 19");
   // Truncate then re-append the dropped ids.
   engine.Truncate(10);
   engine.Append(std::span(c.ids).subspan(10), {}, nullptr);
   const auto again = engine.AllLogits();
-  Expect(SameBits(again, std::span<const float>(fresh.logits.data() +
-                                                    10 * t.vocab,
-                                                (c.ids.size() - 10) *
-                                                    t.vocab)),
-         "Truncate(10) + re-append differs from a fresh run");
+  Expect(
+      SameBits(again, std::span<const float>(fresh.logits.data() + 10 * t.vocab,
+                                             (c.ids.size() - 10) * t.vocab)),
+      "Truncate(10) + re-append differs from a fresh run");
   // Deeper: back to 3, different ids, then the original ids again.
   engine.Truncate(3);
   std::vector<std::int32_t> other(c.ids.begin() + 3, c.ids.end());
@@ -226,10 +224,10 @@ void Truncation(GgufEngine& engine, const Case& c) {
   engine.Append(other, {}, nullptr);
   engine.Truncate(3);
   engine.Append(std::span(c.ids).subspan(3), {}, nullptr);
-  Expect(SameBits(engine.LastLogits(),
-                  std::span<const float>(fresh.logits.data() +
-                                             (c.ids.size() - 1) * t.vocab,
-                                         t.vocab)),
+  Expect(SameBits(
+             engine.LastLogits(),
+             std::span<const float>(
+                 fresh.logits.data() + (c.ids.size() - 1) * t.vocab, t.vocab)),
          "overwritten positions leak into the re-appended run");
   bool threw = false;
   try {
@@ -274,8 +272,8 @@ void Host(GgufEngine& engine, const GgufFiles& files,
   std::vector<float> want(rows.size());
   for (std::size_t r = 0; r < c.ids.size(); ++r) {
     const auto w = DequantizeRow(
-        embd.type,
-        image.data() + embd.offset + c.ids[r] * embd.row_bytes(), t.hidden);
+        embd.type, image.data() + embd.offset + c.ids[r] * embd.row_bytes(),
+        t.hidden);
     double sum = 0.0;
     for (const auto v : w)
       sum += static_cast<double>(v) * v;
@@ -316,8 +314,7 @@ void Host(GgufEngine& engine, const GgufFiles& files,
   std::vector<std::vector<float>> head_rows(head.rows());
   for (std::size_t v = 0; v < head.rows(); ++v)
     head_rows[v] = DequantizeRow(
-        head.type, image.data() + head.offset + v * head.row_bytes(),
-        t.hidden);
+        head.type, image.data() + head.offset + v * head.row_bytes(), t.hidden);
   for (std::size_t r = 0; r < c.ids.size(); ++r) {
     double best = -INFINITY, second = -INFINITY;
     std::int32_t arg = -1;
@@ -361,9 +358,10 @@ void Host(GgufEngine& engine, const GgufFiles& files,
   }
   readout = readout && top[0].id == nm::ArgmaxLowest(logits);
   Expect(readout, "HeadReadout disagrees with the host softmax");
-  std::printf("host: EmbedRows %.2e, HeadArgmax %zu/%zu clear rows, "
-              "HeadReadout %s\n",
-              embed_error, agree, clear, readout ? "ok" : "DIFFERENT");
+  std::printf(
+      "host: EmbedRows %.2e, HeadArgmax %zu/%zu clear rows, "
+      "HeadReadout %s\n",
+      embed_error, agree, clear, readout ? "ok" : "DIFFERENT");
 }
 
 int Main(int argc, char** argv) {

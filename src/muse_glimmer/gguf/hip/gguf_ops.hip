@@ -85,9 +85,8 @@ __device__ void DecodeSixteen(QuantType type, const void* row, std::size_t sub,
 }
 
 __global__ void EmbedRowsKernel(QuantType type, const char* table,
-                                std::size_t row_bytes,
-                                const std::uint32_t* ids, float* out,
-                                std::size_t width, float eps) {
+                                std::size_t row_bytes, const std::uint32_t* ids,
+                                float* out, std::size_t width, float eps) {
   __shared__ double scratch[kRowThreads];
   const std::size_t r = blockIdx.x;
   const char* row = table + static_cast<std::size_t>(ids[r]) * row_bytes;
@@ -195,10 +194,10 @@ __global__ void RopeNormKernel(float* values, std::size_t heads,
 __global__ void WriteKvKernel(const float* k, const float* v, void* k_cache,
                               void* v_cache, std::size_t count,
                               std::size_t offset, bool fp32) {
-  const std::size_t i = (static_cast<std::size_t>(blockIdx.y) * gridDim.x +
-                         blockIdx.x) *
-                            blockDim.x +
-                        threadIdx.x;
+  const std::size_t i =
+      (static_cast<std::size_t>(blockIdx.y) * gridDim.x + blockIdx.x) *
+          blockDim.x +
+      threadIdx.x;
   if (i >= count)
     return;
   if (fp32) {
@@ -228,9 +227,9 @@ __global__ void AttentionKernel(const float* q, const void* k_cache,
                                 std::size_t kv_heads, std::size_t dim,
                                 std::size_t window, float scale) {
   extern __shared__ float lds[];
-  const std::size_t stride = dim + 1;  // padded key rows
-  float* qs = lds;                     // [dim]
-  float* keys = qs + dim;              // [kTile][dim + 1]
+  const std::size_t stride = dim + 1;            // padded key rows
+  float* qs = lds;                               // [dim]
+  float* keys = qs + dim;                        // [kTile][dim + 1]
   float* probabilities = keys + kTile * stride;  // [kTile]
   float* reduce = probabilities + kTile;         // [kTile]
   const std::size_t r = blockIdx.x;
@@ -444,9 +443,8 @@ void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
   CheckLaunch("dequantize");
 }
 
-void RmsNorm(const float* in, const float* weight, float* out,
-             std::size_t rows, std::size_t width, float eps,
-             hipStream_t stream) {
+void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
+             std::size_t width, float eps, hipStream_t stream) {
   if (!rows)
     return;
   RmsNormKernel<<<rows, kRowThreads, 0, stream>>>(in, weight, out, width, eps);
@@ -580,8 +578,8 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   while (done < rows) {
     const bool four = grouped && rows - done >= 4 * gguf_plan::kGroupRows;
     const std::size_t groups = four ? 4 : 1;
-    kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m,
-                                  m, k, stream, groups);
+    kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m, m,
+                                  k, stream, groups);
     CheckLaunch("k-quant product");
     done += groups * gguf_plan::kGroupRows;
   }

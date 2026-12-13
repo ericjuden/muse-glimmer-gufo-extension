@@ -140,8 +140,8 @@ struct GgufEngine::Impl {
         values[l].Resize(cache_bytes);
       }
       std::vector<float> cosines, sines;
-      plan::RopeTables(theta != 0.F ? theta : t.rope_theta, t.head_dim,
-                       context, cosines, sines);
+      plan::RopeTables(theta != 0.F ? theta : t.rope_theta, t.head_dim, context,
+                       cosines, sines);
       cos_table.Upload(std::as_bytes(std::span(cosines)));
       sin_table.Upload(std::as_bytes(std::span(sines)));
       Reserve();
@@ -194,8 +194,8 @@ struct GgufEngine::Impl {
 
   void Project(const GgufDeviceTensor& w, const float* in, float* out,
                std::size_t padded_rows) {
-    gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
-                           padded_rows, options.grouped, stream);
+    gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols, padded_rows,
+                           options.grouped, stream);
   }
 
   void Layer(std::size_t l, const plan::Chunk& c) {
@@ -402,10 +402,10 @@ struct GgufEngine::Impl {
   }
 
   void ReadHead(float* destination, std::size_t rows) {
-    Check(hipMemcpyAsync(destination, F(head_out),
-                         rows * t.vocab * sizeof(float), hipMemcpyDeviceToHost,
-                         stream),
-          "read Muse-Glimmer GGUF logits");
+    Check(
+        hipMemcpyAsync(destination, F(head_out), rows * t.vocab * sizeof(float),
+                       hipMemcpyDeviceToHost, stream),
+        "read Muse-Glimmer GGUF logits");
     Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF logits");
   }
 
@@ -431,8 +431,7 @@ struct GgufEngine::Impl {
           "Muse-Glimmer GGUF AllLogits: the last append had more than 64 "
           "rows; open the engine with keep_all_rows");
     std::vector<float> result(kept_count * t.vocab);
-    for (std::size_t first = 0; first < kept_count;
-         first += plan::kHeadRows) {
+    for (std::size_t first = 0; first < kept_count; first += plan::kHeadRows) {
       const auto rows = std::min(plan::kHeadRows, kept_count - first);
       Head(F(kept, first * H()), rows);
       ReadHead(result.data() + first * t.vocab, rows);
@@ -461,8 +460,7 @@ struct GgufEngine::Impl {
       ReadHead(probabilities.data(), n);
       for (std::size_t r = 0; r < n; ++r)
         result.push_back(TopLowest(
-            std::span<const float>(probabilities.data() + r * t.vocab,
-                                   t.vocab),
+            std::span<const float>(probabilities.data() + r * t.vocab, t.vocab),
             top));
     }
     return result;
@@ -513,8 +511,7 @@ struct GgufEngine::Impl {
                              out.rows, out.cols, plan::kHeadRows, false,
                              stream);
       gguf_ops::ArgmaxRows(F(head_out), n, t.vocab,
-                           static_cast<std::int32_t*>(head_ids.data()),
-                           stream);
+                           static_cast<std::int32_t*>(head_ids.data()), stream);
       Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
                            hipMemcpyDeviceToHost, stream),
             "read Muse-Glimmer HeadArgmax ids");
