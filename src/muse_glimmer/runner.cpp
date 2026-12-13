@@ -35,6 +35,8 @@ using Token = e::TextRunnerToken;
 constexpr const char* kStateAbi = "muse-glimmer-bf16-v1";
 constexpr std::size_t kStateBytesPerToken =
     kLayerCount * 2 * 2 * 128 * sizeof(std::uint16_t);  // K and V, 2 heads
+// The RAM prompt-cache claim: never filled (see ResourceClaim).
+constexpr std::size_t kRamCacheFloor = std::size_t{16} << 20U;
 
 std::vector<std::int32_t> CheckedIds(std::span<const Token> tokens,
                                      std::size_t vocabulary) {
@@ -259,12 +261,18 @@ public:
             Role::kPostFfNorm})
         weights += files_->Find(role, static_cast<int>(layer)).bytes;
     const auto state = context_ * kStateBytesPerToken;
+    // Nothing is ever captured (prefix_reuse is false, every transfer is
+    // refused), so the RAM prompt cache holds nothing. With a zero claim,
+    // Gufo 0.41.0 refuses the load whenever its RAM cache is on: `gufo serve
+    // llm` without `--cache-ram-bytes off`, and always `gufo prompt` and
+    // `gufo chat`, which have no such option. A small fixed claim keeps that
+    // admission satisfied at the cost of kRamCacheFloor of host memory.
     return {.resident_weights_bytes = weights,
             .state_capacity_bytes = std::nullopt,
             .per_request_state_bytes = state,
             .temporary_scratch_bytes = std::size_t{1} << 30U,
-            .retained_snapshot_capacity_bytes = 0,
-            .retained_snapshot_ceiling_bytes = 0,
+            .retained_snapshot_capacity_bytes = kRamCacheFloor,
+            .retained_snapshot_ceiling_bytes = kRamCacheFloor,
             .requires_device_runtime_lock = true,
             .prompt_state_bytes_per_token = kStateBytesPerToken,
             .prompt_admission_budget_bytes = std::nullopt,

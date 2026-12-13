@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # U1 step 3, on failure only: one probe job dumping all 52 taps for one prompt (case from the capture),
 # to bisect the first layer over 5e-2. Env MUSE_CASE: space-separated cases (default the two lens cases).
-# kit: max_s 1800, need_GiB 70. $1 = kit output dir.
+# kit: max_s 1800, need_GiB 60. $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_common.inc"

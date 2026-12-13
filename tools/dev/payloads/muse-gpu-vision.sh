@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # U1 step 5: the device vision tower (V1, V2) and V3 through the text engine, on the real weights
 # and the v1 capture's image part. Only after step 3 passed.
-# kit: max_s 1500, need_GiB 72. $1 = kit output dir.
+# kit: max_s 1500, need_GiB 64. $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_common.inc"
