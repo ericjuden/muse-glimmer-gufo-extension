@@ -1,0 +1,33 @@
+{
+ "schema": "muse-glimmer-image-llama-v1",
+ "runner": "llama-server b11719 CPU, mmproj-kquant.gguf",
+ "tokens": [
+  328,
+  19669,
+  200023,
+  51212,
+  544,
+  3371,
+  310,
+  1085,
+  17705,
+  1574,
+  954,
+  3371,
+  5689,
+  262,
+  77414,
+  86958
+ ],
+ "text": " to=self<|message|>Describe this image in one sentence.\n\nThe image shows a colorful checker",
+ "finish_reason": "length",
+ "reasoning_content": null,
+ "usage": {
+  "completion_tokens": 16,
+  "prompt_tokens": 321,
+  "total_tokens": 337,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  }
+ }
+}

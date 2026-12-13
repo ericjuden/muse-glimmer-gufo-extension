@@ -12,6 +12,7 @@
 # (exit 75/76: lane busy or production loaded a model: retry in 5 minutes.)
 # Layout from this file's own location: <kit> is $W/gpu-kit. Variables:
 #   W    work root (derived)           LIB  weights root (default $W/weights-local)
+#   MUSE_Q4_ONLY=draft|image  rerun only that information step (capture untouched)
 #   MUSE_Q4_SRC  source tree (default $W/muse-q4-ref)   MUSE_Q4_THREADS  threads (default 16)
 # Result: $W/muse-q4.ref/q4v1/{capture.safetensors,capture.json,DONE} and, beside it,
 # draft_llama.json and image_llama.json when the extras ran.
@@ -34,7 +35,9 @@ unset HF_TOKEN
 export HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= GGML_VK_VISIBLE_DEVICES=
 
 # Idempotent: a finished capture is kept unless MUSE_Q4_FORCE is set.
-if [ -f "$REF/q4v1/DONE" ] && [ -z "${MUSE_Q4_FORCE:-}" ]; then
+ONLY=${MUSE_Q4_ONLY:-}   # draft | image: rerun only that information step on a finished capture
+rc=0
+if [ -f "$REF/q4v1/DONE" ] && [ -z "${MUSE_Q4_FORCE:-}" ] && [ -z "$ONLY" ]; then
   echo "q4v1 already present (DONE marker); set MUSE_Q4_FORCE=1 to redo it" | tee "$OUT/skipped.txt"
   cp "$REF/q4v1/capture.json" "$OUT/" 2>/dev/null
   exit 0
@@ -51,6 +54,7 @@ for b in llama-tokenize llama-server llama-mtmd-cli llama-cli; do
 done
 [ -f "$V1/DONE" ] || { echo "v1 capture missing: $V1" | tee "$OUT/not-ready.txt"; exit 3; }
 
+if [ -z "$ONLY" ]; then
 # The capture tool: built against the CPU-only tree; rebuilt when the source is newer.
 if [ ! -x "$BIN/llama_capture" ] || [ "$SRC/tools/reference/llama_capture.cpp" -nt "$BIN/llama_capture" ]; then
   flock -w 3600 "$W/locks/build.lock" nix develop "$W/sdk/checked-profile" --command \
@@ -81,15 +85,20 @@ if [ $rc -eq 0 ] && [ -f "$REF/q4v1.partial/DONE" ]; then
   rm -rf "$REF/q4v1"; mv "$REF/q4v1.partial" "$REF/q4v1"
   cp "$REF/q4v1/capture.json" "$OUT/"; sha256sum "$REF/q4v1/capture.safetensors" > "$OUT/capture.sha256"
 fi
+fi  # ONLY
 
 # Information runs, never fatal: drafted run on the two draft prompts, image run for gate V-Q.
+if [ -z "$ONLY" ] || [ "$ONLY" = draft ]; then
 "$PY" -I "$SRC/tools/reference/llama_extras.py" draft --llama-server "$BIN/llama-server" --model "$GGUF" \
   --draft "$GDIR/dflash-kquant.gguf" --prompts "$SRC/tools/reference/prompts_draft.json" --threads "$THREADS" \
   --draft-max 15 --out "$OUT/draft_llama.json" > "$OUT/draft.log" 2>&1
 echo "draft rc=$?" | tee -a "$OUT/job-steps.txt"
+fi
+if [ -z "$ONLY" ] || [ "$ONLY" = image ]; then
 "$PY" -I "$SRC/tools/reference/llama_extras.py" image --llama-server "$BIN/llama-server" --model "$GGUF" \
   --mmproj "$GDIR/mmproj-kquant.gguf" --image "$SRC/tests/fixtures/reference/synthetic-448.png" --threads "$THREADS" \
   --out "$OUT/image_llama.json" > "$OUT/image.log" 2>&1
 echo "image rc=$?" | tee -a "$OUT/job-steps.txt"
+fi
 for f in draft_llama.json image_llama.json; do [ -f "$OUT/$f" ] && cp "$OUT/$f" "$REF/q4v1/" 2>/dev/null; done
 exit $rc

@@ -119,13 +119,14 @@ def image(a):
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": "Describe this image in one sentence."},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}}]}],
-            "max_tokens": 16, "temperature": 0, "top_k": 1, "seed": 1, "return_tokens": True, "cache_prompt": False})
+            "max_tokens": 16, "temperature": 0, "top_k": 1, "seed": 1, "cache_prompt": False,
+            "logprobs": True, "top_logprobs": 1, "reasoning_format": "none"})
     finally:
         srv.close()
     choice = r["choices"][0]
     out = {"schema": "muse-glimmer-image-llama-v1", "runner": "llama-server b11719 CPU, mmproj-kquant.gguf",
-           "tokens": choice.get("tokens"), "text": choice["message"].get("content"),
-           "finish_reason": choice.get("finish_reason"), "usage": r.get("usage")}
+           "tokens": [e.get("id") for e in (choice.get("logprobs") or {}).get("content", [])], "text": choice["message"].get("content"),
+           "finish_reason": choice.get("finish_reason"), "reasoning_content": choice["message"].get("reasoning_content"), "usage": r.get("usage")}
     Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
 
 
