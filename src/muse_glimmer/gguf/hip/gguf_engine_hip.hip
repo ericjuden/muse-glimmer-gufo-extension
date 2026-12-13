@@ -4,7 +4,8 @@
 // repository's hip/engine_hip.hip; the graph is llama.cpp b11719
 // src/models/muse-glimmer.cpp (docs/MODEL-CONTRACTS.md, "GGUF graph"); the
 // projections run through the vendored Gufo K-quant kernels
-// (third_party/gufo-qwen-kernels) via gguf_ops.
+// (third_party/gufo-qwen-kernels) via gguf_ops; with the fast prefill on,
+// the chunks of long appends through prefill_fast (BF16, hipBLASLt).
 #pragma STDC FP_CONTRACT OFF
 #pragma clang fp contract(off)
 
@@ -22,12 +23,14 @@
 #include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/gguf/hip/prefill_fast.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
 
 namespace muse_glimmer {
 namespace {
 using native::Check;
 namespace plan = gguf_plan;
+using S = GgufStage;
 
 float* F(native::DeviceBuffer& buffer, std::size_t offset_floats = 0) {
   return static_cast<float*>(buffer.data()) + offset_floats;
@@ -72,6 +75,12 @@ struct GgufEngine::Impl {
       attention, mlp_gate, mlp_up;
   native::DeviceBuffer kept, head_in, head_norm, head_out, head_ids;
   native::DeviceBuffer q8k_input;  // emulate_q8k_activations only
+  // Fast prefill (options.prefill == kFast only): its plan, scratch and
+  // hipBLASLt route, and whether the chunk being computed takes it.
+  plan::FastPrefillPlan fast_plan;
+  std::unique_ptr<prefill_fast::FastPrefill> fast;
+  bool fast_chunk = false;
+  GgufProfiler profiler;
   std::size_t length = 0;
   // Kept residual rows (after the last layer, before the final norm) of the
   // last Append: positions kept_first .. kept_first + kept_count - 1.
@@ -123,6 +132,21 @@ struct GgufEngine::Impl {
     scale = 1.0F / std::sqrt(static_cast<float>(t.head_dim));
     report.claim = plan::PlanMemory(t, files.weight_bytes, context,
                                     options.kv_fp32, options.keep_all_rows);
+    if (options.prefill == PrefillRoute::kFast) {
+      if (options.emulate_q8k_activations)
+        throw std::invalid_argument(
+            "Muse-Glimmer GGUF: the Q8_K activation emulation is for the "
+            "exact route only");
+      if (!options.fast_min_rows ||
+          options.fast_min_rows > options.fast_chunk_rows)
+        throw std::invalid_argument(
+            "Muse-Glimmer GGUF fast prefill: the minimum rows must be "
+            "1..chunk rows");
+      fast_plan = plan::PlanFastPrefill(t, options.fast_chunk_rows);
+      report.claim.fast_prefill = fast_plan.Total();
+      Log(plan::DescribeFastPrefill(fast_plan) + "; appends of at least " +
+          std::to_string(options.fast_min_rows) + " rows");
+    }
     Log(plan::DescribeMemory(report.claim, context, options.kv_fp32));
     Check(hipMemGetInfo(&report.device_free_before, &report.device_total),
           "query Muse-Glimmer device memory");
@@ -130,6 +154,9 @@ struct GgufEngine::Impl {
         std::to_string(report.device_free_before) + " free of " +
         std::to_string(report.device_total) + " bytes before loading");
     Check(hipStreamCreate(&stream), "create Muse-Glimmer GGUF stream");
+    profiler = GgufProfiler(options.stage_timers, [this] {
+      Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF stage");
+    });
     try {
       model = std::make_unique<GgufDeviceModel>(files, options.log);
       report.resident_weight_bytes = model->ResidentBytes();
@@ -168,10 +195,84 @@ struct GgufEngine::Impl {
       (void)hipStreamDestroy(stream);
       stream = nullptr;
     }
+    for (auto event : events)
+      (void)hipEventDestroy(event);
+    events.clear();
   }
 
+  // ---- M4 (verify): the round profile (GgufEngineOptions::profile) ----
+  // Events around the projections and the attention of a profiled verify
+  // append; nothing is recorded otherwise.
+  struct Span {
+    std::size_t begin = 0;  // index into events; end is begin + 1
+    bool attention = false;
+  };
+  std::vector<hipEvent_t> events;
+  std::vector<Span> spans;
+  bool spans_on = false;
+
+  bool Profiling() const {
+    return options.profile && options.profile->active();
+  }
+  void Sync() {
+    Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF stream");
+  }
+  hipEvent_t Event(std::size_t i) {
+    while (events.size() <= i) {
+      hipEvent_t event = nullptr;
+      Check(hipEventCreate(&event), "create Muse-Glimmer profile event");
+      events.push_back(event);
+    }
+    return events[i];
+  }
+  template<class F>
+  void Timed(bool attention, const F& body) {
+    if (!spans_on) {
+      body();
+      return;
+    }
+    const auto at = spans.size() * 2;
+    Check(hipEventRecord(Event(at), stream), "record Muse-Glimmer event");
+    body();
+    Check(hipEventRecord(Event(at + 1), stream), "record Muse-Glimmer event");
+    spans.push_back({at, attention});
+  }
+  RoundProfile::Clock::time_point ForwardStart() {
+    Sync();
+    spans.clear();
+    spans_on = true;
+    return RoundProfile::Clock::now();
+  }
+  void ForwardEnd(RoundProfile::Clock::time_point start, std::size_t rows) {
+    Sync();
+    spans_on = false;
+    auto& p = *options.profile;
+    p.Add(ProfileStage::kTargetForward,
+          std::chrono::duration<double>(RoundProfile::Clock::now() - start)
+              .count(),
+          rows);
+    p.AddWidth(
+        plan::LaunchWidth(rows, options.gemv_decode, options.narrow_rows));
+    for (const auto& span : spans) {
+      float ms = 0.F;
+      Check(
+          hipEventElapsedTime(&ms, events[span.begin], events[span.begin + 1]),
+          "read Muse-Glimmer profile event");
+      (span.attention ? p.attention_seconds : p.projection_seconds) +=
+          1e-3 * static_cast<double>(ms);
+    }
+    spans.clear();
+  }
+  template<class F>
+  void Stage(ProfileStage stage, std::size_t rows, const F& body) {
+    ProfiledStage(options.profile, stage, rows, [this] { Sync(); }, body);
+  }
+  // ---- end M4 (verify) ----
+
   void Reserve() {
-    const auto r = plan::kChunkRows;
+    // The fast route's chunks use the same buffers, sized for its chunk.
+    const auto r =
+        fast_plan.chunk_rows ? fast_plan.chunk_rows : plan::kChunkRows;
     const auto f = sizeof(float);
     ids.Resize(r * 4);
     x.Resize(r * H() * f);
@@ -198,6 +299,15 @@ struct GgufEngine::Impl {
          {&x, &norm, &branch, &q, &gate, &attention, &k, &v, &mlp_gate, &mlp_up,
           &kept, &head_in, &head_norm, &q8k_input})
       Zero(*buffer);
+    if (fast_plan.chunk_rows) {
+      fast = std::make_unique<prefill_fast::FastPrefill>(
+          t, fast_plan, options.fast_float_output, options.log);
+      report.fast_output =
+          fast->output_mode() == prefill_fast::OutputMode::kFloat
+              ? "fp32"
+              : "bf16-widened";
+      report.fast_allocated_bytes = fast->AllocatedBytes();
+    }
   }
 
   // A one-row product goes through the single-row GEMV when gemv_decode is
@@ -205,6 +315,12 @@ struct GgufEngine::Impl {
   // every product is a padded sixteen-row launch.
   void Project(const GgufDeviceTensor& w, const float* in, float* out,
                std::size_t rows, std::size_t padded_rows) {
+    // (1) Fast prefill: a chunk of a long append under PrefillRoute::kFast
+    // (plans/muse-quant-2.md section 1.2, dispatch order).
+    if (fast_chunk) {
+      fast->Project(w, in, out, rows, stream, profiler);
+      return;
+    }
     if (options.emulate_q8k_activations) {
       gguf_ops::Q8KRoundTrip(in, F(q8k_input), rows, w.cols, stream);
       in = F(q8k_input);
@@ -213,8 +329,24 @@ struct GgufEngine::Impl {
       gguf_ops::Gemv(w.type, w.data, in, out, w.rows, w.cols, stream);
       return;
     }
-    gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols, padded_rows,
-                           options.grouped, stream);
+    // M4: with narrow_rows, 2 to 8 rows at the narrow widths (plan
+    // muse-quant-2, section 1.2, step 3); otherwise the 0.3.0 launch.
+    Timed(false, [&] {
+      if (options.narrow_rows)
+        gguf_ops::KQuantMatmul(
+            w.type, w.data, in, out, w.rows, w.cols, rows,
+            gguf_ops::MatmulRoute{false, true, options.grouped}, stream);
+      else
+        gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
+                               padded_rows, options.grouped, stream);
+    });
+  }
+
+  // A projection timed as its matrix kind (the stage timers only).
+  void ProjectAs(S stage, const GgufDeviceTensor& w, const float* in,
+                 float* out, std::size_t rows, std::size_t padded_rows) {
+    auto timed = profiler.Time(stage);
+    Project(w, in, out, rows, padded_rows);
   }
 
   void Layer(std::size_t l, const plan::Chunk& c) {
@@ -227,53 +359,98 @@ struct GgufEngine::Impl {
     // muse-glimmer.cpp:91-139: attn_norm, q/k/v and the gate from the same
     // normed rows, RMS q/k norms with their weights, RoPE on sliding layers,
     // attention, sigmoid gate, output projection.
-    gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows,
-                      H(), eps, stream);
-    Project(m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows, padded);
-    Project(m.Get(GgufRole::kAttnK, L), F(norm), F(k), rows, padded);
-    Project(m.Get(GgufRole::kAttnV, L), F(norm), F(v), rows, padded);
-    Project(m.Get(GgufRole::kAttnGate, L), F(norm), F(gate), rows, padded);
-    gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
-                          t.heads, t.head_dim, QW(), eps, stream);
-    gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
-                          t.kv_heads, t.head_dim, KW(), eps, stream);
-    if (t.UsesRope(l))
+    {
+      auto timed = profiler.Time(S::kNorms);
+      gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm),
+                        rows, H(), eps, stream);
+    }
+    ProjectAs(S::kProductQ, m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows,
+              padded);
+    ProjectAs(S::kProductK, m.Get(GgufRole::kAttnK, L), F(norm), F(k), rows,
+              padded);
+    ProjectAs(S::kProductV, m.Get(GgufRole::kAttnV, L), F(norm), F(v), rows,
+              padded);
+    ProjectAs(S::kProductGate, m.Get(GgufRole::kAttnGate, L), F(norm), F(gate),
+              rows, padded);
+    {
+      auto timed = profiler.Time(S::kNorms);
+      gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
+                            t.heads, t.head_dim, QW(), eps, stream);
+      gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
+                            t.kv_heads, t.head_dim, KW(), eps, stream);
+    }
+    if (t.UsesRope(l)) {
+      auto timed = profiler.Time(S::kRope);
       gguf_ops::RopeNorm(F(q), F(k), rows, t.heads, t.kv_heads, t.head_dim,
                          c.start, F(cos_table), F(sin_table), stream);
-    gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
-                      c.start, options.kv_fp32, stream);
-    if (options.emulate_llama_cpu_attention)
-      gguf_ops::AttentionLlamaCpuF16(
-          F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
-          t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
-          stream);
-    else
-      gguf_ops::Attention(F(q), keys[l].data(), values[l].data(), F(attention),
-                          rows, c.start, t.heads, t.kv_heads, t.head_dim,
-                          t.Sliding(l) ? t.window : 0, scale, options.kv_fp32,
-                          stream);
-    gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
-    Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), rows,
-            padded);
+    }
+    {
+      auto timed = profiler.Time(S::kKvWrite);
+      gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
+                        KW(), c.start, options.kv_fp32, stream);
+    }
+    {
+      auto timed = profiler.Time(S::kAttention);
+      if (options.emulate_llama_cpu_attention)
+        gguf_ops::AttentionLlamaCpuF16(
+            F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
+            t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
+            stream);
+      else
+        Timed(true, [&] {
+          gguf_ops::Attention(F(q), keys[l].data(), values[l].data(),
+                              F(attention), rows, c.start, t.heads, t.kv_heads,
+                              t.head_dim, t.Sliding(l) ? t.window : 0, scale,
+                              options.kv_fp32, stream);
+        });
+    }
+    {
+      auto timed = profiler.Time(S::kElementwise);
+      gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
+    }
+    ProjectAs(S::kProductAttnOut, m.Get(GgufRole::kAttnOutput, L), F(attention),
+              F(branch), rows, padded);
     // :141-150 post-attention norm (eps 1e-8), residual add.
-    gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
-                      F(branch), rows, H(), post, stream);
-    gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+    {
+      auto timed = profiler.Time(S::kNorms);
+      gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
+                        F(branch), rows, H(), post, stream);
+    }
+    {
+      auto timed = profiler.Time(S::kElementwise);
+      gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+    }
     // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
-    gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
-                      H(), eps, stream);
-    Project(m.Get(GgufRole::kFfnGate, L), F(norm), F(mlp_gate), rows, padded);
-    Project(m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up), rows, padded);
-    gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
-    Project(m.Get(GgufRole::kFfnDown, L), F(mlp_gate), F(branch), rows, padded);
-    gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
-                      F(branch), rows, H(), post, stream);
-    gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+    {
+      auto timed = profiler.Time(S::kNorms);
+      gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
+                        H(), eps, stream);
+    }
+    ProjectAs(S::kProductFfnGate, m.Get(GgufRole::kFfnGate, L), F(norm),
+              F(mlp_gate), rows, padded);
+    ProjectAs(S::kProductFfnUp, m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up),
+              rows, padded);
+    {
+      auto timed = profiler.Time(S::kElementwise);
+      gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
+    }
+    ProjectAs(S::kProductFfnDown, m.Get(GgufRole::kFfnDown, L), F(mlp_gate),
+              F(branch), rows, padded);
+    {
+      auto timed = profiler.Time(S::kNorms);
+      gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
+                        F(branch), rows, H(), post, stream);
+    }
+    {
+      auto timed = profiler.Time(S::kElementwise);
+      gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+    }
   }
 
   // FP32 copy of tapped rows to the host; the only synchronisation inside a
   // forward.
   void Tap(float* destination, std::size_t first_row, std::size_t rows) {
+    auto timed = profiler.Time(S::kTaps);
     Check(hipMemcpyAsync(destination, F(x, first_row * H()),
                          rows * H() * sizeof(float), hipMemcpyDeviceToHost,
                          stream),
@@ -309,7 +486,12 @@ struct GgufEngine::Impl {
 
   void Append(std::span<const std::int32_t> tokens, const AppendOptions& opts,
               TapOutput* taps) {
-    const auto chunks = plan::SplitAppend(length, tokens.size(), context);
+    const auto chunks =
+        options.prefill == PrefillRoute::kFast
+            ? plan::SplitFastAppend(length, tokens.size(), context,
+                                    options.fast_chunk_rows,
+                                    options.fast_min_rows)
+            : plan::SplitAppend(length, tokens.size(), context);
     CheckIds(tokens);
     const auto n = tokens.size();
     std::vector<std::size_t> override_index;
@@ -332,6 +514,9 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer taps requested without output");
     if (!n)
       return;
+    const bool profiled = Profiling();  // M4: the verify forward's time
+    const auto profile_start =
+        profiled ? ForwardStart() : RoundProfile::Clock::time_point{};
     UploadIds(tokens);
     if (!opts.overrides.empty()) {
       std::vector<float> host(opts.overrides.size() * H());
@@ -358,18 +543,24 @@ struct GgufEngine::Impl {
     const auto keep_begin = n - keep;  // append-relative
     if (keep > KeepCapacity())
       throw std::logic_error("Muse-Glimmer GGUF: kept rows exceed capacity");
+    if (fast && chunks.front().fast)
+      fast->BeginAppend(stream);
     for (std::size_t ci = 0; ci < chunks.size(); ++ci) {
       const auto& c = chunks[ci];
       const bool last_chunk = ci + 1 == chunks.size();
-      Embed(c.begin, c.rows, F(x));
-      for (std::size_t j = 0; j < opts.overrides.size(); ++j) {
-        const auto index = opts.overrides[j].index;
-        if (index < c.begin || index >= c.begin + c.rows)
-          continue;
-        Check(hipMemcpyAsync(F(x, (index - c.begin) * H()),
-                             F(overrides, j * H()), H() * sizeof(float),
-                             hipMemcpyDeviceToDevice, stream),
-              "place Muse-Glimmer embedding override");
+      fast_chunk = c.fast;
+      {
+        auto timed = profiler.Time(S::kEmbed);
+        Embed(c.begin, c.rows, F(x));
+        for (std::size_t j = 0; j < opts.overrides.size(); ++j) {
+          const auto index = opts.overrides[j].index;
+          if (index < c.begin || index >= c.begin + c.rows)
+            continue;
+          Check(hipMemcpyAsync(F(x, (index - c.begin) * H()),
+                               F(overrides, j * H()), H() * sizeof(float),
+                               hipMemcpyDeviceToDevice, stream),
+                "place Muse-Glimmer embedding override");
+        }
       }
       std::size_t tap_index = 0;
       for (std::size_t l = 0; l < t.layers; ++l) {
@@ -384,19 +575,47 @@ struct GgufEngine::Impl {
       }
       const auto from = std::max(c.begin, keep_begin);
       const auto to = c.begin + c.rows;
-      if (from < to)
+      if (from < to) {
+        auto timed = profiler.Time(S::kKeep);
         Check(hipMemcpyAsync(F(kept, (from - keep_begin) * H()),
                              F(x, (from - c.begin) * H()),
                              (to - from) * H() * sizeof(float),
                              hipMemcpyDeviceToDevice, stream),
               "keep Muse-Glimmer GGUF rows");
+      }
     }
+    fast_chunk = false;
     kept_first = length + keep_begin;
     kept_count = keep;
     length += n;
     append_rows = n;
     last_row = length - 1;
     rows_valid = true;
+    if (profiled)
+      ForwardEnd(profile_start, n);
+  }
+
+  // Diagnostic (package M6): decoder layer `l` alone on `input` (rows x
+  // hidden FP32, positions 0..rows-1, the engine empty), the output rows back
+  // to the host. Only layer l's K/V are written; the caller resets the engine
+  // before any other use.
+  std::vector<float> ReplayLayer(std::size_t l, std::span<const float> input,
+                                 std::size_t rows) {
+    if (length != 0)
+      throw std::logic_error("Muse-Glimmer replay needs an empty engine");
+    if (l >= t.layers || input.size() != rows * H())
+      throw std::invalid_argument("Muse-Glimmer replay: bad layer or rows");
+    std::vector<float> out(rows * H());
+    for (const auto& c : plan::SplitAppend(0, rows, context)) {
+      Check(hipMemcpy(F(x), input.data() + c.begin * H(),
+                      c.rows * H() * sizeof(float), hipMemcpyHostToDevice),
+            "upload Muse-Glimmer replay rows");
+      Layer(l, c);
+      Tap(out.data() + c.begin * H(), 0, c.rows);
+    }
+    rows_valid = false;
+    logits_cached = false;
+    return out;
   }
 
   void Truncate(std::size_t n) {
@@ -426,6 +645,10 @@ struct GgufEngine::Impl {
     if (options.gemv_decode && rows == 1)
       gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
                      out.cols, stream);
+    else if (options.narrow_rows)  // M4: the verify head at 4 or 8 rows
+      gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
+                             out.rows, out.cols, rows,
+                             gguf_ops::MatmulRoute{false, true, false}, stream);
     else
       gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                              out.rows, out.cols, plan::kHeadRows, false,
@@ -447,9 +670,12 @@ struct GgufEngine::Impl {
       throw std::logic_error(
           "Muse-Glimmer logits are not available: append first");
     if (!logits_cached) {
+      auto timed = profiler.Time(S::kHead);
       last_logits.resize(t.vocab);
-      Head(F(kept, (last_row - kept_first) * H()), 1);
-      ReadHead(last_logits.data(), 1);
+      Stage(ProfileStage::kTargetHead, 1, [&] {
+        Head(F(kept, (last_row - kept_first) * H()), 1);
+        ReadHead(last_logits.data(), 1);
+      });
       logits_cached = true;
     }
     return last_logits;
@@ -463,12 +689,16 @@ struct GgufEngine::Impl {
       throw std::logic_error(
           "Muse-Glimmer GGUF AllLogits: the last append had more than 64 "
           "rows; open the engine with keep_all_rows");
+    auto timed = profiler.Time(S::kHead);
     std::vector<float> result(kept_count * t.vocab);
-    for (std::size_t first = 0; first < kept_count; first += plan::kHeadRows) {
-      const auto rows = std::min(plan::kHeadRows, kept_count - first);
-      Head(F(kept, first * H()), rows);
-      ReadHead(result.data() + first * t.vocab, rows);
-    }
+    Stage(ProfileStage::kTargetHead, kept_count, [&] {
+      for (std::size_t first = 0; first < kept_count;
+           first += plan::kHeadRows) {
+        const auto rows = std::min(plan::kHeadRows, kept_count - first);
+        Head(F(kept, first * H()), rows);
+        ReadHead(result.data() + first * t.vocab, rows);
+      }
+    });
     return result;
   }
 
@@ -480,6 +710,7 @@ struct GgufEngine::Impl {
           "Muse-Glimmer readout rows have the wrong size");
     if (!top || top > t.vocab)
       throw std::invalid_argument("Muse-Glimmer readout k out of range");
+    auto timed = profiler.Time(S::kHead);
     std::vector<std::vector<TopEntry>> result;
     result.reserve(count);
     std::vector<float> probabilities(plan::kHeadRows * t.vocab);
@@ -504,6 +735,13 @@ struct GgufEngine::Impl {
     std::vector<float> result(tokens.size() * H());
     if (tokens.empty())
       return result;
+    Stage(ProfileStage::kDraftEmbed, tokens.size(),
+          [&] { EmbedInto(tokens, normed, result); });
+    return result;
+  }
+
+  void EmbedInto(std::span<const TokenId> tokens, bool normed,
+                 std::vector<float>& result) {
     UploadIds(tokens);
     const auto& e = model->Get(GgufRole::kTokenEmbd);
     for (std::size_t first = 0; first < tokens.size();
@@ -523,7 +761,6 @@ struct GgufEngine::Impl {
       Check(hipStreamSynchronize(stream),
             "wait for Muse-Glimmer GGUF embedding rows");
     }
-    return result;
   }
 
   // output.weight only (muse-glimmer.cpp:185): no final norm, no logit scale
@@ -533,23 +770,32 @@ struct GgufEngine::Impl {
     if (rows.size() != count * H())
       throw std::invalid_argument(
           "Muse-Glimmer HeadArgmax rows have the wrong size");
+    auto timed = profiler.Time(S::kHead);
     const auto& out = model->Get(GgufRole::kOutput);
     std::vector<TokenId> result(count);
-    for (std::size_t first = 0; first < count; first += plan::kHeadRows) {
-      const auto n = std::min(plan::kHeadRows, count - first);
-      Check(hipMemcpy(head_norm.data(), rows.data() + first * H(),
-                      n * H() * sizeof(float), hipMemcpyHostToDevice),
-            "upload Muse-Glimmer HeadArgmax rows");
-      gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
-                             out.rows, out.cols, plan::kHeadRows, false,
+    Stage(ProfileStage::kDraftHead, count, [&] {
+      for (std::size_t first = 0; first < count; first += plan::kHeadRows) {
+        const auto n = std::min(plan::kHeadRows, count - first);
+        Check(hipMemcpy(head_norm.data(), rows.data() + first * H(),
+                        n * H() * sizeof(float), hipMemcpyHostToDevice),
+              "upload Muse-Glimmer HeadArgmax rows");
+        if (options.narrow_rows)  // M4: GEMV for one row, else 4 or 8 rows
+          gguf_ops::KQuantMatmul(
+              out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
+              n, gguf_ops::MatmulRoute{true, true, false}, stream);
+        else
+          gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
+                                 out.rows, out.cols, plan::kHeadRows, false,
+                                 stream);
+        gguf_ops::ArgmaxRows(F(head_out), n, t.vocab,
+                             static_cast<std::int32_t*>(head_ids.data()),
                              stream);
-      gguf_ops::ArgmaxRows(F(head_out), n, t.vocab,
-                           static_cast<std::int32_t*>(head_ids.data()), stream);
-      Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
-                           hipMemcpyDeviceToHost, stream),
-            "read Muse-Glimmer HeadArgmax ids");
-      Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer HeadArgmax");
-    }
+        Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
+                             hipMemcpyDeviceToHost, stream),
+              "read Muse-Glimmer HeadArgmax ids");
+        Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer HeadArgmax");
+      }
+    });
     return result;
   }
 };
@@ -575,6 +821,11 @@ void GgufEngine::Append(std::span<const std::int32_t> ids,
 }
 void GgufEngine::Truncate(std::size_t n) {
   impl_->Truncate(n);
+}
+std::vector<float> GgufEngine::ReplayLayer(std::size_t layer,
+                                           std::span<const float> input,
+                                           std::size_t rows) {
+  return impl_->ReplayLayer(layer, input, rows);
 }
 std::vector<float> GgufEngine::LastLogits() {
   return impl_->LastLogits();
@@ -616,19 +867,40 @@ void GgufEngine::Synchronize() {
   Check(hipStreamSynchronize(impl_->stream),
         "wait for Muse-Glimmer GGUF stream");
 }
+void GgufEngine::SetNarrowRows(bool on) {
+  impl_->options.narrow_rows = on;
+}
+GgufProfile GgufEngine::Profile() {
+  return impl_->profiler.Read();
+}
+void GgufEngine::ResetProfile() {
+  impl_->profiler.Reset();
+}
 
 std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
                                          std::uint32_t context,
                                          std::string* error) {
+  return CreateGgufEngine(files, context, PrefillRoute::kExact, error);
+}
+
+std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
+                                         std::uint32_t context,
+                                         PrefillRoute prefill,
+                                         std::string* error,
+                                         std::uint64_t* fast_bytes) {
   try {
     GgufEngineOptions options;
     options.context = context ? context : gguf_plan::kDefaultContext;
+    options.prefill = prefill;
     // The device memory claim goes to the server log before any allocation.
     options.log = [](std::string_view line) {
       std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),
                    line.data());
     };
-    return GgufEngine::Open(files, options);
+    auto engine = GgufEngine::Open(files, options);
+    if (fast_bytes)
+      *fast_bytes = engine->load_report().claim.fast_prefill;
+    return engine;
   } catch (const std::exception& failure) {
     if (error)
       *error = failure.what();

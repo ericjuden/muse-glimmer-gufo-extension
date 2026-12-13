@@ -16,8 +16,7 @@
 namespace muse_glimmer::gufo_kernels {
 
 // y[M] = A[M][K] x[K] for a block-quantized A (Q8_0, Q4_K, Q5_K, Q6_K),
-// one warp per row, every format in the sixteen-row batch kernel's order
-// (Q8_0 through the sixteen-element route since 0.3.1; see gemv_quant.hip).
+// one warp per row (two rows per warp for Q8_0 with an even M).
 void LaunchQ8KBlockGEMV(const void* A, core::GgmlType type, const float* x,
                         float* y, std::size_t M, std::size_t K,
                         hipStream_t stream);

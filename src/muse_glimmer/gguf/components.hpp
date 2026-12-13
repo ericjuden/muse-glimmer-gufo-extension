@@ -18,14 +18,15 @@ inline constexpr const char* kProjectorArchitecture = "clip";
 inline constexpr const char* kProjectorType = "muse-glimmer";
 // Model ids of the two released unsloth files (extension.json); the id a file
 // is served under follows from its tensor types (ModelIdFor), not from its
-// name or from a fixed choice. A file of neither kind gets kModelIdOther.
+// name or from a fixed choice. UD-Q5_K_XL is not released: a file of that
+// kind is served under the neutral id.
 inline constexpr const char* kModelIdQ4 = "muse-glimmer-30b-ud-q4-k-xl";
 inline constexpr const char* kModelIdQ6 = "muse-glimmer-30b-ud-q6-k-xl";
 inline constexpr const char* kModelIdOther = "muse-glimmer-30b-gguf";
 
 // "Q4_K 410, Q5_K 8" style census input: how many tensors of each K-quant type
-// the file holds. UD-Q4_K_XL holds Q4_K (and Q5_K); UD-Q6_K_XL holds Q6_K
-// without Q4_K or Q5_K. A file with Q5_K but no Q4_K is not a released file.
+// the file holds. UD-Q4_K_XL holds Q4_K (and Q5_K), UD-Q5_K_XL holds Q5_K and
+// Q6_K without Q4_K, UD-Q6_K_XL holds Q6_K without Q4_K or Q5_K.
 struct QuantCensus {
   std::size_t q4_k = 0;
   std::size_t q5_k = 0;

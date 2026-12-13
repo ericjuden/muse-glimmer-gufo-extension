@@ -3,7 +3,7 @@
 # of the file in the sixteen-row, grouped and GEMV routes. QUANT=q4|q6 picks the file.
 # kit: max_s 900, need_GiB 4. The plan names 22/28/32 for this step, but the test uploads one tensor at a
 # time (under 1 GB of device memory and a few hundred MB of host memory; the file is only read), so the
-# real peak is declared instead (docs/RECIPES.md, section 9). $1 = kit output dir.
+# real peak is declared instead (docs/RECIPES.md, "Q6"). $1 = kit output dir.
 #   QUANT=q6 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-kernels $KIT/payloads/muse-q2-kernels.sh 900 4
 set -uo pipefail
 OUT=${1:?out dir}

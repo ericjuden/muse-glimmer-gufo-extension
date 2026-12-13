@@ -16,6 +16,9 @@
 //          more greedy steps
 //   trunc  Truncate then re-append gives the bits of a fresh run; after
 //          Truncate(n) inside the last append, LastLogits is row n - 1
+//   narrow (package M4) G-inv and trunc again with narrow_rows on, against
+//          the single-token appends of the 0.3.0 route, with appends of 1,
+//          2, 3, 4 and 8 rows added (the widths 4 and 8 and their padding)
 //   host   EmbedRows equals the CPU dequantization + weightless norm within
 //          1e-6; RawEmbedRows equals the CPU dequantization bitwise; EmbedRows
 //          rows given back as embedding overrides give the bits of the plain
@@ -177,25 +180,39 @@ Trace Run(GgufEngine& engine, const std::vector<std::int32_t>& ids,
   return trace;
 }
 
-void GInv(GgufEngine& engine, const Case& c) {
+// `narrow`: the reference stays the 0.3.0 route (narrow_rows off); the other
+// runs take the narrow widths (M4), with more append sizes.
+void GInv(GgufEngine& engine, const Case& c, bool narrow = false) {
+  engine.SetNarrowRows(false);
   const auto single = Run(engine, c.ids, {1}, 4);
-  const struct {
+  engine.SetNarrowRows(narrow);
+  struct Mode {
     const char* label;
     std::vector<std::size_t> sizes;
-  } modes[] = {{"appends of 5", {5}},
-               {"appends of 16", {16}},
-               {"one append", {c.ids.size()}},
-               {"1, 16, 5, 2", {1, 16, 5, 2}}};
+  };
+  std::vector<Mode> modes = {{"appends of 5", {5}},
+                             {"appends of 16", {16}},
+                             {"one append", {c.ids.size()}},
+                             {"1, 16, 5, 2", {1, 16, 5, 2}}};
+  if (narrow)
+    modes.insert(modes.end(), {{"appends of 1", {1}},
+                               {"appends of 2", {2}},
+                               {"appends of 3", {3}},
+                               {"appends of 4", {4}},
+                               {"appends of 8", {8}},
+                               {"8, 3, 1, 4", {8, 3, 1, 4}}});
+  const char* route = narrow ? "narrow " : "";
   for (const auto& mode : modes) {
     const auto other = Run(engine, c.ids, mode.sizes, 4);
     const bool same = SameBits(single.logits, other.logits) &&
                       SameBits(single.taps, other.taps) &&
                       single.greedy == other.greedy;
-    Expect(same, std::string("G-inv: ") + mode.label +
+    Expect(same, std::string("G-inv: ") + route + mode.label +
                      " differ from single-token appends");
-    std::printf("G-inv %-14s: %s\n", mode.label,
+    std::printf("G-inv %s%-14s: %s\n", route, mode.label,
                 same ? "bit-identical" : "DIFFERENT");
   }
+  engine.SetNarrowRows(false);
 }
 
 void Truncation(GgufEngine& engine, const Case& c) {
@@ -416,6 +433,16 @@ int Main(int argc, char** argv) {
     Truncation(*engine, cases[1]);
   }
   Host(*f16, files, image, cases[1]);
+  // M4 (verify): the same gates on the narrow route.
+  for (auto* engine : {f16.get(), fp32.get()}) {
+    GInv(*engine, cases[1], true);
+    engine->SetNarrowRows(true);
+    Truncation(*engine, cases[1]);
+    engine->SetNarrowRows(false);
+  }
+  f16->SetNarrowRows(true);
+  Host(*f16, files, image, cases[1]);
+  f16->SetNarrowRows(false);
   if (failures) {
     std::cout << "muse_glimmer.gpu.q4_tiny: " << failures << " failure(s)\n";
     return 1;

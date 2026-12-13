@@ -1,0 +1,55 @@
+Muse-Glimmer-30B-UD-Q4_K_XL.gguf: 731 tensors (F32 313, Q4_K 410, Q5_K 8)
+options: kv f16, grouped 1, gemv_decode 1, prefill fast (chunk 2048, minimum 96 rows, output fp32), profile 1
+Muse-Glimmer GGUF fast prefill: chunks of up to 2048 rows, claim 1.143 GB (1143086848 bytes): BF16 weight scratch 0.266 GB, BF16 chunk input 0.082 GB, BF16 chunk output 0.082 GB (allocated only without FP32 output), chunk activations 0.630 GB, hipBLASLt workspace 0.084 GB; appends of at least 96 rows
+Muse-Glimmer GGUF engine: device memory claim 17.484 GB (17483974720 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB, fast prefill 1.143 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.819671 s
+Muse-Glimmer GGUF fast prefill: hipBLASLt BF16 x BF16 -> FP32 output (probed on every projection shape at the full chunk); 431489024 bytes allocated
+Muse-Glimmer GGUF: device reports 112522862592 bytes free after weights, caches and scratch
+load: 3.17 s total, weights 2.82 s (5.63 GB/s), 15865108480 weight bytes resident
+device memory: 130586374144 free of 137438953472 before loading, 112522862592 free after (claim 17483974720 bytes, measured 18063511552)
+fast prefill: product output fp32, 431489024 bytes allocated
+profile: prefill of case probe (1925 rows, route fast, with the last-row head)
+  embed                0.0019 s     0.0%  (1)
+  norms                0.1731 s     0.5%  (260)
+  rope                 0.0196 s     0.1%  (39)
+  kv_write             0.0023 s     0.0%  (52)
+  attention           15.8736 s    46.1%  (52)
+  elementwise          0.2082 s     0.6%  (208)
+  product_q            1.0000 s     2.9%  (52)
+  product_k            0.0656 s     0.2%  (52)
+  product_v            0.0655 s     0.2%  (52)
+  product_gate         0.9975 s     2.9%  (52)
+  product_attn_out     0.9988 s     2.9%  (52)
+  product_ffn_gate     4.8452 s    14.1%  (52)
+  product_ffn_up       4.8465 s    14.1%  (52)
+  product_ffn_down     4.8518 s    14.1%  (52)
+  dequant              0.2773 s     0.8%  (416)
+  convert              0.1931 s     0.6%  (416)
+  keep                 0.0000 s     0.0%  (1)
+  head                 0.0053 s     0.0%  (1)
+  other                0.0004 s     0.0%  (0)
+  sum                 34.4260 s  (wall 34.4260 s)
+profile: one decode step of case probe (one row, with the head)
+  embed                0.0000 s     0.0%  (1)
+  norms                0.0081 s     5.2%  (260)
+  rope                 0.0004 s     0.3%  (39)
+  kv_write             0.0005 s     0.3%  (52)
+  attention            0.0655 s    42.3%  (52)
+  elementwise          0.0029 s     1.9%  (208)
+  product_q            0.0047 s     3.0%  (52)
+  product_k            0.0015 s     0.9%  (52)
+  product_v            0.0009 s     0.6%  (52)
+  product_gate         0.0047 s     3.0%  (52)
+  product_attn_out     0.0048 s     3.1%  (52)
+  product_ffn_gate     0.0186 s    12.0%  (52)
+  product_ffn_up       0.0191 s    12.3%  (52)
+  product_ffn_down     0.0191 s    12.3%  (52)
+  keep                 0.0000 s     0.0%  (1)
+  head                 0.0041 s     2.6%  (1)
+  other                0.0003 s     0.2%  (0)
+  sum                  0.1551 s  (wall 0.1551 s)
+case probe: 1925 tokens prefill 34.421 s (55.9 tok/s); 2 greedy in 0.155 s (6.44 tok/s)
+wrote <work>/gpu-kit/out/muse-q2-prefill-20261213T111645Z/probe-fast-2048.safetensors
+probe rc=0

@@ -468,3 +468,112 @@ before and after.
 | D2 below 4 (real file) | in order: (1) the input rows (rerun `--embed normed`); (2) the tap convention (`target_layers` are layer inputs, taps `index - 1`; an off-by-one gives plausible but weak drafts); (3) RoPE type (NEOX for the drafter, NORM for the target); (4) the anchor position (the next free target position) | the bench prose and tool rows; llama.cpp reached about 5.7 per round on the tool prompt |
 | D2 passes but drafted tokens/s is not above undrafted | the 16-row verification is compute-bound in the sixteen-row kernel, or the drafter's five host round trips per round dominate | compare maxima 3, 4 and 8 in the bench; the GEMV decode route of Q2 for the undrafted baseline |
 | amdgpu reset or page fault in a drafter kernel | a cache position past `context + 16` or a head slice past the vocabulary | the kit's `kernel.txt`; do not create STOP |
+
+## Drafted rounds: narrow widths and the round profile (package M4)
+
+### What changes, and what does not
+
+- `GgufEngineOptions::narrow_rows` and `HipDrafterOptions::narrow_rows`
+  (one switch, `gguf_plan::kNarrowRowsDefault`, **on since 0.4.0**, after the
+  device steps below passed) send products of 2
+  to 4 rows to a width-4 launch and 5 to 8 rows to a width-8 launch of the
+  same vendored kernel (`third_party/gufo-qwen-kernels/small_batch_rows_wave64.*`)
+  instead of a padded group of sixteen; nine rows or more keep the sixteen-row
+  groups. The engine's verify append and verify head, `HeadArgmax` and every
+  drafter projection (block pass and context rows) use it; with it on,
+  `HeadArgmax` and the drafter also send one row of a K-quant format to the
+  GEMV (whose order is the batch kernel's; one Q8_0 row takes width 4, since
+  the Q8_0 GEMV reduced per 32-value block when this was written; since 0.4.0 it
+  follows the sixteen-row order, below). With it off, every launch is the one
+  0.3.0 made.
+- Every block shape of the kernel keeps an output's accumulation order (a lane
+  walks sub-blocks l, l + 32, ...; the same descending butterfly), so the
+  narrow widths should give the sixteen-row bits. The CPU mirror
+  (`muse_glimmer.gguf_kquant_cpu`) shows it for the order; the device shows it
+  for the compiled code (contraction, scheduling) only through
+  `muse_glimmer.gpu.q4_kernels`.
+- The drafter seam of the served loop (`gguf/drafter_source.*`) now holds a
+  short append (up to 16 rows) until the next `Propose` and trims it on a
+  truncation, so the drafter never computes a verify row the round rejects.
+  Each position's K/V is computed on its own row, so the drafter's state at
+  every `Propose` has the bits it had before.
+
+### Ordered device steps (for the GPU lane)
+
+1. `muse_glimmer.gpu.q4_kernels` on every model file: one line "narrow bits
+   same" per (type, shape) class and width, for output.weight on a 64-row
+   slice and on its first 65,536 rows (the head shape). Then the timing lines
+   per class (1, 4, 8, 16 rows) and "expected target pass at N rows".
+2. `muse_glimmer.gpu.q4_tiny`: the "G-inv narrow ..." lines (appends of 1, 2,
+   3, 4, 5, 8, 16, 24 rows on the narrow route against single-token appends
+   of the 0.3.0 route) must all read bit-identical.
+3. `muse_glimmer.gpu.dflash` (default `--narrow both`): D1 and D2 per route,
+   every drafted run against the undrafted ids of the off route.
+4. If 1 to 3 pass, set `gguf_plan::kNarrowRowsDefault = true` (one line) and
+   rebuild. If any class or width differs, leave it off and report the class.
+5. `muse_glimmer_gpu_dflash_test --bench --profile --narrow both` (and
+   `--loop served` once, the provider's own loop): the round profile per run.
+   `--adaptive` once at maximum 15 on prose and tool: adaptive drafting
+   (`--muse-draft-adaptive`) is worth turning on by default only if both
+   prompts are at least as fast.
+
+### Measured on the device (0.4.0)
+
+All on gfx1151, the UD-Q4_K_XL file, through the GPU kit. Logs: `docs/evidence/device/q2-040-*`.
+
+- **Steps 1 to 3 passed**: "narrow bits same" for every class and both widths on every file. The tiny G-inv
+  narrow lines are bit-identical. D1 holds with narrow on at maxima 4 and 15. The kit runs are
+  `muse-q2-kernels-20261213T104858Z` and `-105118Z`, `muse-q2-narrow-20261213T105618Z` and
+  `muse-q2-parity-20261213T111613Z`. The switch is on (`kNarrowRowsDefault = true`), and D1 passed again on the
+  rebuilt tree (`muse-q2-parity-20261213T113602Z`).
+- **Q8_0 one-row order.** Step 1 first showed that the one-row GEMV and the sixteen-row kernel gave different bits
+  for every Q8_0 class (the Q6 file), with values equal to 1.5e-7. The GEMV reduced each 32-value Q8_0 block across
+  the warp, while the sixteen-row kernel sums sixteen-value halves per lane. Q8_0 now uses
+  `QuantWarpSub16SymmetricDot` (`third_party/gufo-qwen-kernels/quant_ops.hpp`). Lane l owns sub-blocks l, l + 32,
+  and so on; each sixteen-term dot is scaled and rounded before it is added; then the same butterfly. One row per
+  warp (`gemv_quant.hip`). The CPU mirror test holds Q8_0 to bit equality, like the other types.
+- **Round profile, tool prompt at maximum 3** (4 rows per verify pass, context about 1,900; `bench-profile.log`,
+  the run had an `overlap` file):
+
+| Stage, ms per round | narrow off (width 16) | narrow on (width 4) |
+| --- | ---: | ---: |
+| verify forward | 202.1 | 146.1 |
+| of which projections | 122.8 | 70.1 |
+| of which attention | 71.3 | 68.3 |
+| propose forward (drafter) | 19.9 | 15.1 |
+| verify head, propose head, appends, host | 19.3 | 14.2 |
+| round, wall | 241.4 | 175.4 |
+
+  The projections at 4 rows now cost about what the expected-pass line of step 1 says (64.8 ms plus the head). The
+  launch width does not touch **attention, which is now half of a verify pass on a long prompt**. On this prompt it
+  costs about the same for 1, 4 or 16 rows: 65.6 of 155 ms in a one-row decode step at context 1,925
+  (`muse-q2-prefill-20261213T111645Z`). Reading 1,925 positions of binary16 K/V for 52 layers is about 0.1 GB, so
+  the kernel is far from its memory bound. The attention kernel is the next thing to speed up. Prompt reading shows
+  the same: attention is 57% of the exact route's 31.1 s profile at 1,925 tokens.
+- **Where narrow helps.** Rounds of 2 to 8 rows (maxima 1 to 7) gain the most. Maxima 8 and 15 verify 9 and 16
+  rows, so they keep the sixteen-row launch and gain only in the drafter. The bench figures are in
+  [QUALITY.md](QUALITY.md) and the README.
+
+### Reading the round profile
+
+`--profile` prints, per drafted run, milliseconds per round for: the verify
+forward (with the time of its K-quant projections and of its attention from
+device events), the verify head (logits to the host), the drafter's input
+rows, block pass and head, the context appends, and "host and other" (the
+round's wall time minus the stages: sampling, tap packing, the loop). It
+also counts the target passes per round by rows and their launch width.
+Every stage synchronises its stream when profiling, so a profiled run is
+slower than an unprofiled one; compare stages, not tokens/s.
+
+Expected target pass from the speed model (projections only, the Q4 file):
+about 81 ms at one row (GEMV, memory-bound at about 186 GB/s), about 81 to
+85 ms at 4 rows, 85 to 95 ms at 8 rows, about 135 ms at 16 rows (the
+sixteen-row kernel is compute-bound at about 8.4 ms per row). A 0.3.0 round of
+2 to 16 rows always paid the 16-row figure.
+
+| Symptom | Most likely cause | First check |
+| --- | --- | --- |
+| "narrow bits DIFFER" for one class | the narrow instantiation contracts or schedules that class differently from the sixteen-row file (the order is the same: the CPU mirror passes) | leave `narrow_rows` off; report the class and width |
+| narrow on, D1 fails, kernels and tiny pass | a launch reads or writes past the rows the buffers hold (a width above the padded rows) | the engine's chunk and head buffers hold at least 16 rows; the route never launches more than 8 |
+| profile: one round shows two verify-forward calls | a second target pass per round; the loops are written to make exactly one | the profile's "calls" column against "rounds" |
+| profile: "host and other" above 20% | the logits copy of every verify row (201,818 floats a row) and host sampling | the verify head stage includes the copy; a device argmax for greedy rows is the next lever |

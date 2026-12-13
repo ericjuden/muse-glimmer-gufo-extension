@@ -3,9 +3,11 @@
 #   load time (probe), decode tokens/s without the drafter (single-row GEMV, 128 greedy tokens),
 #   prefill at 512 tokens (tokens/s), the drafted table (gpu.dflash --bench: prose and tool turn at maxima
 #   0, 3, 4, 8, 15, 256 tokens) and the peak GTT. tools/ladder_table.py turns the output directories of the
-#   files into the markdown table.
+#   three files into the markdown table.
 # The bench prompts are the rendered draft prompts of the q4v1 capture (the chat template is the same in
-# every file); bench mode never reads the capture's ids.
+# all three files); bench mode never reads the capture's ids.
+# MUSE_Q2_NARROW=off|on picks the launch widths of the drafted table (default off; set it to the shipped
+# kNarrowRowsDefault so the table measures the shipped route: gpu.dflash --bench does not read that default).
 # kit: max_s 1500, need_GiB 22 (q4), 32 (q6). Rerun a job that has an `overlap` file.
 #   QUANT=q6 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-ladder $KIT/payloads/muse-q2-ladder.sh 1500 32
 set -uo pipefail
@@ -29,7 +31,7 @@ r=$?; echo "probe rc=$r" >> "$OUT/probe-decode128.log"; [ $r -eq 0 ] || rc=$r
 r=$?; echo "probe rc=$r" >> "$OUT/probe-prefill512.log"; [ $r -eq 0 ] || rc=$r
 # the drafted table (prose and tool turn at maxima 0/3/4/8/15); D2 printed, not gated
 GUFO_MUSE_GLIMMER_GGUF_FILE="$GGUF" GUFO_MUSE_GLIMMER_DFLASH="$DFLASH" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
-  "$TEST" --bench --ref-dir "$REF_Q4" > "$OUT/bench.log" 2>&1
+  "$TEST" --bench --narrow "${MUSE_Q2_NARROW:-off}" --ref-dir "$REF_Q4" > "$OUT/bench.log" 2>&1
 r=$?; echo "gpu.dflash --bench rc=$r" >> "$OUT/bench.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
 if [ -e "$OUT/overlap" ] || [ -e "$OUT/../overlap" ]; then
   echo "overlap: the other lane was busy; rerun this step alone before quoting speeds" >> "$OUT/speed-note.txt"

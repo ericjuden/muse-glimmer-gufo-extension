@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "api_version": ">= 0.3.76",
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
@@ -340,6 +340,20 @@
         "muse_glimmer_gguf"
       ],
       "help": "Most draft tokens per round, 0 to 15 (default: the host's draft tokens with --speculative dflash2, else 4 when a drafter is present). 0 turns drafting off. Use 15 for tool-calling turns, 3 to 4 for prose"
+    },
+    {
+      "name": "--muse-draft-adaptive",
+      "type": "boolean",
+      "commands": [
+        "serve",
+        "prompt",
+        "chat",
+        "bench"
+      ],
+      "providers": [
+        "muse_glimmer_gguf"
+      ],
+      "help": "After a round that accepted a drafts, draft at most min(--muse-draft-max, 2a + 3) in the next round (default off). The output is the same; only the rows each round computes change"
     }
   ],
   "targets": {
@@ -374,6 +388,13 @@
       "role": "test"
     },
     "muse_glimmer_gguf_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_exact_layers": {
       "requires": [
         "linux",
         "testing"
@@ -572,6 +593,21 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_session_reuse_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_reuse_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "muse_glimmer_gguf_session_test": {
       "requires": [
         "linux",
@@ -601,6 +637,21 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_prefill_fast_cpu_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_prefill_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -619,6 +670,10 @@
     {
       "target": "muse_glimmer_gguf_reference_tiny_test",
       "ctest": "muse_glimmer\\.gguf_reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_exact_layers",
+      "ctest": "muse_glimmer\\.exact_layers_tiny"
     },
     {
       "target": "muse_glimmer_tokenizer_test",
@@ -721,6 +776,14 @@
       "ctest": "muse_glimmer\\.chat_template_gguf"
     },
     {
+      "target": "muse_glimmer_session_reuse_test",
+      "ctest": "muse_glimmer\\.session_reuse"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_reuse_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_reuse"
+    },
+    {
       "target": "muse_glimmer_gguf_session_test",
       "ctest": "muse_glimmer\\.gguf_session"
     },
@@ -735,6 +798,14 @@
     {
       "target": "muse_glimmer_gpu_dflash_test",
       "ctest": "muse_glimmer\\.gpu\\.dflash"
+    },
+    {
+      "target": "muse_glimmer_prefill_fast_cpu_test",
+      "ctest": "muse_glimmer\\.prefill_fast_cpu"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_prefill_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_prefill"
     }
   ],
   "test_labels": [

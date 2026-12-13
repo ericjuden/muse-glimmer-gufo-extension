@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-prefill",
+ "rc": 0,
+ "started": "2026-12-13T12:25:41Z",
+ "ended": "2026-12-13T12:26:10Z",
+ "peak_gtt": 17645658112,
+ "min_avail_kib": 110683000,
+ "contention": false,
+ "note": "payload finished"
+}

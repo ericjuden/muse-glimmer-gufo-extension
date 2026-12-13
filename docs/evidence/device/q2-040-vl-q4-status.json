@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-vl",
+ "rc": 8,
+ "started": "2026-12-13T11:33:28Z",
+ "ended": "2026-12-13T11:39:46Z",
+ "peak_gtt": 4745723904,
+ "min_avail_kib": 123579104,
+ "contention": false,
+ "note": "payload finished"
+}

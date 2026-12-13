@@ -8,6 +8,74 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Device round of 0.4.0 (unit muse-q2-speed, 2026-12-13): measured
+
+Device: gfx1151 (Radeon 8060S, 128 GiB unified memory), Gufo 0.41.0, each step through the GPU kit. Every figure
+names the kit output directory it comes from; the scrubbed logs are in `docs/evidence/device/q2-*`. The 0.4.0
+gates and their results are in [QUALITY.md](QUALITY.md), "Release 0.4.0". Speeds from a run that has an
+`overlap` file (the CPU lane was busy) are marked as such.
+
+Trees: the first rounds (kernels, narrow, parity, prefill) ran on `q2-int` at 41a84a8 (the Q8_0 fix), with all new
+options off unless the run turned one on. The final build is `q2-int` with `narrow_rows` on by default and without
+the `--muse-prefill` option (eee48f5, SDK-route store installed from it). It ran D1, the vision step, the agent
+turns, the serving checks, the Q6 parity and the ladder. Between that build and the released tree, the only
+changes are the dropped UD-Q5_K_XL id (manifest, lock file, the id a Q5_K file is served under), documentation and
+payloads. The CPU tests ran again on the released tree (below).
+
+| Step | Kit output | Result |
+| --- | --- | --- |
+| Kernels Q4 (K2, grouped, GEMV and narrow bits, per-class timings) | `muse-q2-kernels-20261213T104858Z` | pass, 8 classes; one target pass at 1 / 4 / 8 / 16 rows is expected at 67.7 / 68.8 / 78.1 / 124.0 ms (projections and head, sum of single launches) |
+| Kernels Q6 | `muse-q2-kernels-20261213T105118Z` | pass, 7 classes, after the Q8_0 one-row fix (41a84a8); 101.2 / 111.9 / 125.4 / 158.5 ms |
+| Narrow widths, round profile, adaptive (Q4) | `muse-q2-narrow-20261213T105618Z` (overlap) | tiny G-inv with narrow on: every line bit-identical; bench with narrow off and on (below); round profile; adaptive bench |
+| Parity Q4 (L-T2, L-T3, L-T5, D1 off and on, rule G) | `muse-q2-parity-20261213T111613Z` | L-T2 fails as written (94.8% of all positions; 100% confident); L-T3 pass; D1 pass both routes; rule G holds (3.34e-6) |
+| Fast prompt route Q4 (F-1 to F-4, speeds by stage) | `muse-q2-prefill-20261213T111645Z` | F-1 fails as written; F-2, F-4 pass; F-3 2.47e-2; slower than exact (below) |
+| Vision V-L (Q4 projector) | `muse-q2-vl-20261213T113328Z` | fails as written: 0.0844 against 5e-2 |
+| D1 on the final build, narrow on by default; D1 and bench with adaptive drafting | `muse-q2-parity-20261213T113602Z` | D1 8 of 8 at 4 and 15; adaptive: D1 8 of 8; bench tool at 15 23.29, prose at 15 20.33 tokens/s (below the rule, stays off) |
+| Agent turns and R-1 (Q4, exact, drafter 0 and 15) | `muse-q2-agent-20261213T114814Z` | R-1 pass (engine and served, drafter 0 and 15). Turn 1 (5,877 prompt tokens, cold): 156.8 s to the first token at drafter 0, 158.4 s at 15. Turn 2 (6,069 tokens, 5,898 reused, 171 read): 6.7 s at 0 and 7.5 s at 15, against 164.1 and 165.6 s on a fresh server. Decode at about 6,000 positions: 5.5 tokens/s at 0, 7.2 at 15 (102 of 324 drafts accepted) |
+| Serving checks Q4 with bench and image | `muse-q2-serve-20261213T120340Z` | pass: 18 of 18 checks with the drafter off, image request included (15.1 s); 18 of 18 at 4, greedy texts of the plain and tool prompts equal to the run without the drafter. Ready in 4.0 s and 6.0 s; a 1,925-token prompt in 30.5 s; 64 tokens at 11.0 tokens/s undrafted and 25.9 at 4. Served bench, 256 tokens, prose and tool at maxima 0/3/4/8/15: 11.27, 24.47, 23.87, 18.32, 20.90 and 10.10, 22.59, 21.56, 18.62, 24.98. `gufo prompt` answers. Peak GTT 21.6 GB with the image tower |
+| Parity Q6 on the final build | `muse-q2-parity-20261213T120921Z` | L-T2 pass (98.17%, 401 of 401 confident); L-T3 pass (8 of 8 identical); L-T5 worst 0.156; D1 pass with narrow on (max 0 8.03, max 4 18.09, max 15 21.55 tokens/s in the D1 loop); rule G holds on this file too (worst 3.21e-6 at layer 51, FP32 K/V). Load 5.01 s; claim 26.73 GB, measured 27.18 GB; peak GTT 28.9 GB |
+| Ladder Q4 and Q6, narrow on | `muse-q2-ladder-20261213T121423Z` (Q4), `muse-q2-ladder-20261213T121804Z` (Q6), no overlap | Q4: load 3.1 s, decode 12.26 tokens/s (GEMV, 128 tokens), prefill 106.6 at 512, peak GTT 18.7 GB; bench prose 11.31, 23.32, 22.03, 16.47, 18.30 and tool 9.25, 18.52, 18.83, 18.09, 24.54 at maxima 0/3/4/8/15. Q6: load 5.0 s, decode 8.11, prefill 100.0, peak GTT 28.9 GB; prose 7.77, 16.56, 17.03, 15.07, 17.12 and tool 6.71, 14.05, 14.34, 15.29, 20.35. Every drafted run's ids equal max 0 |
+| Serving checks Q6 | `muse-q2-serve-20261213T122242Z` | pass: 16 of 16 checks with the drafter off, 18 of 18 at 4 with greedy texts equal to the run without it. Ready in 6.0 s and 8.0 s; a 1,925-token prompt in 31.9 s; 64 tokens at 7.51 tokens/s undrafted and 18.63 at 4 (0.3.1: 7.48 and 13.24). `gufo prompt` answers. Peak GTT 29.1 GB |
+| Fast route with BF16 product output (probe only) | `muse-q2-prefill-20261213T122541Z` | what was tried after the first run: the BF16 engine's hipBLASLt plans (BF16 in, BF16 out, widened to FP32) instead of FP32-output plans. Each FFN product at 512 rows took 0.15 to 0.17 s instead of 1.25 s, and the route read 512 tokens at 224.9 tokens/s (exact 105.4) and 1,925 tokens at 98.8 (19.5 s), where attention is 15.7 s (81%). F-1 was not rerun with BF16 output. The option stays out: F-1 failed as written, and the exact route itself is at 569 of 600 on this file |
+
+Not run: the `muse-q2-bisect` device step (rule G came from the parity run's dump, so the step was cut); the fast
+route on Q6; the agent turns in fast mode (the option is not offered); a served Q6 bench and image.
+
+## Integration of 0.4.0 (package M8): what branch `q2-int` contains
+
+Labels as above. `q2-int` = `q2/ladder` (head 353a2c6) with `q2/ref`, `q2/reuse`, `q2/bisect`, `q2/vision`,
+`q2/verify` and `q2/prefill` merged in that order. **No package was left out**: every branch exists and its
+tests were green on its own tree. Version 0.4.0 (`extension.json`). Every new option defaults to off or exact.
+
+| Package | Branch head merged | Merge | Label |
+| --- | --- | --- | --- |
+| M1 ladder (Q6 id, pins, payloads, gates) | 353a2c6 | base | compiled, cpu-tested |
+| M2 ref (capture `q6v1`) | 37bd593 | clean | reference-captured |
+| M5 reuse (fixtures, `session_reuse`, `gpu.q4_reuse`, `agent_turn.py`) | ff9d0c2 | clean | cpu-tested (CPU test), compiled (device test) |
+| M6 bisect (exact layers, `llama_capture_layers`, `bisect_layers.py`, replay hook) | 917591f | docs only | cpu-tested (CPU half), compiled (device half) |
+| M7 vision (`llama_vision`, V-L, `compare_image_features.py`) | a796897 | `gpu_q4_vision_test.cpp` (M1's file variables kept, M7's `--pixels`/`--dump-features` kept) | cpu-tested (llama.cpp distance), compiled |
+| M4 verify (narrow widths 4 and 8, round profile, drafter seam, adaptive) | 8f75436 | `extension.cmake` (both blocks), `gguf_kquant_cpu_test.cpp`, `gpu_dflash_test.cpp` (M1's `--d2`/`--ref-dir` and M4's `--narrow`/`--profile`/`--loop`/`--adaptive`, D2 gate honours `--d2 report`), `gpu_q4_kernels_test.cpp` | compiled, cpu-tested (mirrors) |
+| M3 prefill (`--muse-prefill`, fast route, stage timers) | 7e8c320 | `extension.cmake`, `extension.json` (both options kept), `gguf_engine_hip.{hip,hpp}`, probe | compiled, cpu-tested (BF16 rounding) |
+
+Integration decisions: in `GgufEngineOptions` M3's stage-timer flag `profile` collided with M4's `RoundProfile* profile`;
+M3's became `stage_timers` (the probe's `--profile` still sets it). Attention in `Layer` is wrapped by both M3's stage
+timer and M4's event span. Projection dispatch (`Project`) is in the order of plan 1.2: (1) fast prefill chunk, (2) one
+row and `gemv_decode`: GEMV, (3) `narrow_rows`: widths 4 and 8, (4) sixteen-row groups. The payloads' defaults now name
+the tree `muse-q2-int`; `muse-q2-parity.sh` runs D1 with `--narrow off` unless `MUSE_Q2_NARROW` says otherwise, so a
+narrow-kernel difference cannot fail the Q6 parity gate; new payloads `muse-q2-prefill.sh` (S4) and
+`muse-q2-narrow.sh` (S1, S2, round profile, adaptive).
+
+Build and tests, compute host, tree `muse-q2-int` (the commit in `staged-head.txt`):
+
+| Check | Result | Label |
+| --- | --- | --- |
+| In-tree build of every manifest target (`tools/dev/build.sh`, `build.lock`, `-j24`) | exit 0, no warnings | compiled |
+| All CPU tests (`cpu-tests.sh`, `ref.lock`, no GPU visible), Q4 file, drafter, projector and the tokenizer directory given | 100% of 34 passed, 1 skipped (`lens_file_real`: no lens given), 0 failed | cpu-tested |
+| `gguf_files_real`, `gguf_kquant_cpu_real`, `dflash_files_real`, `dflash_plan_real`, `prefill_fast_cpu_real` with the Q6 file | 5 of 5 pass | cpu-tested |
+| SDK-route install into an empty store (`tools/dev/sdk-install.sh`) and `gufo diagnose` | see the result file `muse-quant-2-integrate.md` and "SDK install" below | compiled |
+| Device execution | see "Device round of 0.4.0" above | measured |
+| The released tree (dev commit 1d7b8df: the Q5 id dropped, docs, payloads), rebuilt in place on the compute host after the device round | in-tree build exit 0; all CPU tests with the Q4 file, drafter, projector and tokenizer given: 100% of 34 passed, 0 failed; `gguf_session` (a Q5_K file now gets the neutral id) passes | compiled, cpu-tested |
+
 ## Device round (unit U1, release 0.3.1, 2026-12-13): measured
 
 The setup was gfx1151, Linux 7.4.0-rc6 and Gufo 0.41.0, with the tree `q2/ladder`. Every device step ran as a job
@@ -63,6 +131,56 @@ All on the compute host, in-tree build under `build.lock` (`tools/dev/build.sh`,
 
 `gpu.q4_kernels`, `gpu.q4_parity`, `gpu.dflash` and `gpu.q4_vision` compile with the new variables and options and
 were not executed.
+
+## Package M6 (bisect of the distance to llama.cpp, branch `q2/bisect`, 2026-12-13)
+
+- **cpu-tested, measured on the CPU lane**: `tools/reference/exact_layers.cpp` (target `muse_glimmer_exact_layers`, test-only)
+  runs the llama.cpp graph on the real Q4 file one layer at a time on `reference_gguf` / `reference_dequant.hpp`
+  (`GgufFile::OpenMapped`, `DequantizeRows`, `LoadGgufLayer`, `RunGgufLayer`, `ReferenceEmbedRow`, `SetReferenceParallel`).
+  Ctest `muse_glimmer.exact_layers_tiny`: every layer's residual on the tiny model against the fixture capture at 1e-5, three
+  threads. Real run: 52 layers, prompts `system` and `factual` of q4v1, 216 s wall, 16 threads; output
+  `q4layers/exact.safetensors` (`exact.DONE`). `llama_capture --all-layers --kv f16|f32 --flash auto|off` gave
+  `q4layers/llama.safetensors` and `llama-kvf32.safetensors` (`llama.DONE`). `tools/bisect_layers.py` (self-test:
+  `--selftest`) prints the curve and the verdict by the fixed rule. Result and curve: `QUALITY.md`, "Bisect".
+- **compiled, not run**: probe `--replay-in` / `--replay-layers` and `GgufEngine::ReplayLayer` (one layer alone on given rows;
+  additive, nothing else in the engine changed); payload `muse-q2-bisect.sh` (the device half, kit step `muse-q2-bisect`,
+  max_s 900, need_GiB 22). `--taps all` of the probe already dumped all 52 layers at every position; it is now documented.
+- Not run: the device half (device-to-exact, first layer over 1e-3, the replays); more than two prompts; any toolcall-shaped
+  prompt (q4v1 holds none; see the plan's Deviations); Q5 and Q6.
+
+## Package M4 (verify, plan muse-quant-2, 2026-12-13): written, compiled, cpu-tested
+
+Branch `q2/verify` on 0.3.0. A drafted round pays for the rows it has, behind
+options that are off, and the round is measured by stage. **No device run:**
+nothing below has executed on the GPU. Details: [HARDWARE.md](HARDWARE.md)
+"Drafted rounds: narrow widths and the round profile", [RUNNER.md](RUNNER.md)
+"Speculative step".
+
+| Item | State |
+| --- | --- |
+| `third_party/gufo-qwen-kernels/small_batch_rows_wave64.*`: widths 4 and 8 of `SmallBatchKQuantExactFp32GEMMKernel` at the donor's wave64 shapes (`small_batch_wave64.hip`; Q6_K width 4 from `verify_gemm_27b.hip`), `LaunchKQuantRowsWave64` for Q4_K, Q5_K, Q6_K, Q8_0; `-mwavefrontsize64` only | written, compiled |
+| `gguf_ops::KQuantMatmul(..., rows, MatmulRoute, ...)`: one row to the GEMV (where allowed), 2-4 rows width 4, 5-8 width 8, else groups of 16 (`gguf_plan::LaunchWidth`) | written, compiled, cpu-tested (`gguf_kquant_cpu`: the rule) |
+| `narrow_rows` in `GgufEngineOptions` and `HipDrafterOptions` (`gguf_plan::kNarrowRowsDefault`, **off**): verify append, verify head, `HeadArgmax`, drafter block pass and context rows; with it off every launch is 0.3.0's | written, compiled |
+| CPU mirror of every narrow shape's loop nest (staging, compact permutation, tiles, token steps, distributed reduction) against the one-output batch mirror: 45 (type, shape, k) cases bit-identical, the sixteen-row shape included | cpu-tested |
+| `gguf/round_profile.hpp` (`RoundProfile`): per drafted round verify forward (projections and attention by device events), verify head, drafter rows, block pass and head, context appends, host; passes by rows and launch width; synchronises only when profiling | written, compiled, cpu-tested (counts, on scripted engines) |
+| Audit: one target pass per drafted round in the served loop (`SpecDecoder`) and in the test loop (`Speculator`); no second pass existed. `gguf_session` checks it per step | cpu-tested |
+| `gguf/drafter_source.*`: the served drafter seam, moved out of `runner_seams.cpp`; short appends held until the next `Propose`, so the drafter never computes a rejected row | written, compiled, cpu-tested (`gguf_session`: same output, no rejected row, positions) |
+| `--muse-draft-adaptive` (boolean, off; `extension.json`): next round drafts min(max, 2a + 3) | written, compiled, cpu-tested (`gguf_session`, `speculation`: same output, limit held) |
+| `gpu.q4_kernels`: "narrow bits same" per class and width, output.weight also at the head shape (65,536 rows), timings at 1/4/8/16 rows and the expected pass time | written, compiled, not run |
+| `gpu.q4_tiny`: G-inv and truncation with `narrow_rows` on (appends of 1, 2, 3, 4, 5, 8, 16, 24 against single-token appends of the 0.3.0 route), host checks | written, compiled, not run |
+| `gpu.dflash`: `--narrow on/off/both` (gates default both), `--profile`, `--loop served`, `--adaptive` | written, compiled, not run |
+
+### M4 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target) | compiled, exit 0, no warning from the extension's files |
+| SDK route (`tools/dev/sdk-install.sh`) | compiled, exit 0 (`Installed muse_glimmer 0.3.0`); the module defines `LaunchKQuantRowsWave64` and `gguf::DrafterSource` and leaves no extension symbol undefined |
+| CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory and tokenizer given) | cpu-tested: 27 of 30 passed, 3 skipped (`weight_map_real`, `mmproj_map`, `lens_file_real`: their directories were not given); `gguf_kquant_cpu`(+real), `gguf_session`, `speculation` included |
+| lint (`tools/dev/check.sh lint`); clang-format 21 on every changed C++ file | clean |
+| Narrow bits on the device, D1 with narrow on, round profile, speeds | not run |
 
 ## Device round (unit muse-q4, release 0.3.0, 2026-12-13): measured
 
@@ -140,7 +258,7 @@ written; this section supersedes them for the integrated tree.
 | Kit payloads `muse-q4-{tiny,parity,speed,dflash,serve,vision}.sh` and `_q4.inc` (`bash -n` clean; copied into the kit's payloads directory) | written; not run; their commands are in `docs/RECIPES.md` section 8 |
 | Documents | README, QUALITY (gates "written before results", "In short" empty, "not run" list), STATUS, RECIPES section 8, RELEASING (0.3.0 as one commit on `v0.2.0`), HEADERS, THIRD_PARTY_NOTICES, UPSTREAM |
 | Scrub of the tree | no host, home, mount or personal name in the tree outside the dev history's commit author (the public history is one commit per release, so the dev history is not published) |
-| Q5 and Q6 files (UD-Q5_K_XL, UD-Q6_K_XL) | the engine accepts their tensor types and `gguf_files_real` and `gguf_kquant_cpu_real` pass on them (cpu-tested, package Q2 evidence); no model id, lock entry or device run for them: next release |
+| Q5 and Q6 files (UD-Q5_K_XL, UD-Q6_K_XL) | the engine accepts their tensor types and `gguf_files_real` and `gguf_kquant_cpu_real` pass on them (cpu-tested, package Q2 evidence); no model id, lock entry or device run for them in 0.3.0 (UD-Q6_K_XL got its id in 0.3.1; UD-Q5_K_XL is not released) |
 | Known open points for the hardware unit | (1) `EmbedRows` normed against raw: the drafter uses raw rows (`RawEmbedRows`); D2 decides, `MUSE_Q4_EMBED=normed` is the fallback. (2) Two speculation loops exist: the served path uses `gguf/spec_decoder`, the GPU tests use `draft/speculation` (both sample-then-match; D1 in `gpu.dflash` is through `speculation`, the serving check covers `spec_decoder`). (3) The GGUF chat template is an older revision (docs/RUNNER.md). (4) The optional kernel routes (grouped launch, GEMV decode) stay off until `gpu.q4_kernels` reports equal bits. (5) The first build error on a device is more likely in `hip_drafter.hip` and `draft_ops.hip` (never run) than in the engine |
 
 ## Quantized reference (package Q1, 2026-12-13)
@@ -413,6 +531,40 @@ Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
 | CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 25 of 27 passed, 2 skipped (`weight_map_real`, `lens_file_real`: their directories were not given); Q2's `gguf_files`(+real), `gguf_kquant_cpu`(+real), Q4's `dflash_files`(+real), `dflash_reference_tiny`, `speculation`, Q5's `gguf_session`, `chat_template_gguf`, and this package's `dflash_plan`(+real) all pass |
 | lint (`tools/dev/check.sh lint`), clang-format 21 on this package's new files | clean |
 
+## Package M3 (fast prefill, muse-quant-2)
+
+Branch `q2/prefill` from `main` (0.3.0). **No HIP code of this package has
+run.** Labels as in "Package Q2" above. Details:
+[MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "Fast prefill".
+
+| Item | State |
+| --- | --- |
+| `GgufEngineOptions::prefill` (`kExact` default, `kFast`), `fast_min_rows` 96, `fast_chunk_rows` 1,024 (multiple of 64 up to 4,096), `fast_float_output` (on), `profile` (off); `GgufLoadReport::fast_output`, `fast_allocated_bytes` | written, compiled |
+| Exact route unchanged: with `kExact` the split is `SplitAppend`, no fast scratch, claim line and launches as in 0.3.0 (the projection dispatch's first test is `fast_chunk`, false outside a fast chunk); `gguf_kquant_cpu` and its mirrors untouched | written, compiled, cpu-tested (`gguf_kquant_cpu`(+real) pass; `prefill_fast_cpu`: the claim line is unchanged when the fast part is 0, `ChunkActivationBytes(64)` equals the exact claim's activations) |
+| `gguf/gguf_plan.*`: `SplitFastAppend` (fast chunks while >= 96 rows remain, the rest in exact 64-row chunks), `PlanFastPrefill`, `MemoryPlan::fast_prefill` (in the total, printed only when nonzero) | written, compiled, cpu-tested (`prefill_fast_cpu`: 95, 96, 512, 1,024, 1,030, 1,100, 1,120, 1,925, 2,048 rows, chunk 2,048, minimum 16, context overflow, invalid arguments) |
+| Fast claim at the official dimensions: 0.736 GB at chunk 1,024 (weight scratch 0.266, input 0.041, output 0.041, chunk activations 0.305, hipBLASLt workspace 0.084), 1.143 GB at chunk 2,048; engine claim with the Q4 file 17.077 GB at 8,192 | cpu-tested (arithmetic) |
+| `gguf/hip/prefill_fast_decode.hpp`: per-element BF16 of the dequantized weights (vendored decode, then `RoundBf16`), activation BF16 | written, compiled, cpu-tested (`prefill_fast_cpu`: hand-built Q8_0, Q4_K, Q5_K, Q6_K blocks (random, all-ones, all-zero; widths 256 and 6,656), F32 with signed zeros, infinities, NaN, FP32 max and exact ties, every (type, shape) class of the tiny file at first, middle and last rows: bit-equal to `RoundBf16` of the CPU dequantizer; `prefill_fast_cpu_real`: the same on the 8, 9 and 6 classes of the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files) |
+| `gguf/hip/prefill_fast.{hpp,hip}`: `DequantToBf16` (one launch per matrix), `ActivationsToBf16`, `FastPrefill` (scratch allocated only with the route on; FP32 output probed per projection shape at open, BF16 output widened otherwise; rows padded to 64) | written, compiled |
+| `hip/native_ops.*`: `Blas::LinearFloatOutput`, `Blas::FloatOutputAvailable` (hipBLASLt BF16 in, FP32 out); plan cache keyed by output type; the BF16-output path unchanged | written, compiled |
+| `gguf/hip/gguf_engine_hip.*`: fast test first in `Project` (plan 1.2 order); chunk buffers sized for the fast chunk when on; stage timers around every stage of `Layer`, embedding, taps, kept rows and the head; `Profile()`, `ResetProfile()` | written, compiled |
+| `gguf/gguf_profile.hpp`: stage timers (exclusive time per stage, scope counts; the stream is waited for at each boundary only when profiling is on; one branch otherwise) | written, compiled, cpu-tested (`prefill_fast_cpu`: scripted clock, nested attribution, no wait when off) |
+| `--muse-prefill exact\|fast` (manifest option, provider `muse_glimmer_gguf`; serve, prompt, chat, bench): fast bytes added to the runner's temporary scratch claim, `prefill=fast` added to the compatibility identity; an unknown value is refused | written, compiled, cpu-tested (parser only) |
+| `muse_glimmer_q4_probe`: `--prefill exact\|fast`, `--fast-chunk N`, `--fast-min-rows N`, `--fast-output fp32\|bf16`, `--profile` (time per stage of each case's prefill and of its first decode step) | written, compiled |
+| `muse_glimmer.gpu.q4_prefill`: F-1 to F-4 with the minimum forced to 16 rows (the capture's prompts are 46 to 110 ids), dumps of both routes for `compare_reference.py`, prefill tokens/s at 512 and 1,925 ids on both routes, 16-row append after a fast 512-row prefill bit-equal across two engines | written, compiled; exits 77 without the GGUF and the q4v1 capture |
+| F-1 to F-4, prefill tokens/s, the FP32-output probe's answer, device memory used | not run |
+
+### M3 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
+`docs/evidence/*-q2-prefill*`.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target incl. `muse_glimmer_prefill_fast_cpu_test`, `muse_glimmer_gpu_q4_prefill_test`, `muse_glimmer_q4_probe`) | compiled, exit 0, no warning from the extension's files |
+| CPU tests (`tools/dev/cpu-tests.sh`, runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 32 tests, 26 passed, 6 skipped (their model, tokenizer, projector or lens directories were not given); `prefill_fast_cpu`, `prefill_fast_cpu_real` pass, and on the Q5 and Q6 files through `GUFO_MUSE_GLIMMER_GGUF_FILE` |
+| SDK route (`tools/dev/sdk-install.sh`, empty store and HOME, no GPU) | compiled, exit 0 ("Installed muse_glimmer 0.3.0"); the module defines `FastPrefill::Project`, `SplitFastAppend` and `Blas::LinearFloatOutput` and leaves no extension symbol undefined; the installed manifest carries `--muse-prefill`. Run on the tree before clang-format (whitespace only; the in-tree build after it exits 0). `gufo extension install` builds no test targets |
+| lint (`tools/dev/check.sh lint`), clang-format 21 on every changed C++ file | clean |
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV
@@ -617,3 +769,32 @@ reconcile from 0.1.0's device round; the lens provider does not call them) and
 changed, so L1 and the served lens path were not rerun on the merged head
 ([LENS.md](LENS.md) section 9).
 
+
+## Package M5 (prefix reuse: evidence and the agent-turn benchmark, muse-quant-2, branch `q2/reuse`)
+
+Prefix reuse already existed (`Session::Prefill`, docs/RUNNER.md "Prefix reuse"); this package adds the evidence and
+the measurement, not a mechanism. `Session` is unchanged: no test showed a defect.
+
+| Claim | Label |
+| --- | --- |
+| `tests/fixtures/agent/agent_turn{1,2}.json`: synthetic tool-calling conversation, 12 tool schemas, about 5,900 and 6,100 tokens (tokenizer count of the flattened texts) | written, generated, counted with the model's tokenizer.json |
+| `muse_glimmer.session_reuse`: turn 2 after turn 1 equals a fresh session (ids, first-token logits bitwise) on the tiny file with the reference engine, undrafted and with the reference drafter, four scenarios each | cpu-tested (see the result file for the log) |
+| `muse_glimmer.gpu.q4_reuse`: the same on the device engine, tiny file and the file in `GUFO_MUSE_GLIMMER_GGUF_FILE` (gate R-1) | written and compiled; not run |
+| `tools/agent_turn.py` (`--fresh-compare`, `--prefill`, `--draft-max`, `--chain-reply`, `--selftest`) and payload `muse-q2-agent.sh` | written; the scripted-server self-test passes; not run against a model |
+| One log line per request, `muse_glimmer: prefill prompt_tokens=N reused=R appended=A` (the public runner interface has no field for rows the runner kept) | written, compiled |
+
+## Package M7 (image features against llama.cpp, muse-quant-2)
+
+- `tools/reference/llama_vision.cpp` (+ `build_llama_vision.sh`): llama.cpp b11719 CPU tool (mtmd). Writes
+  `pixels_chw.image` (the graph's `inp_raw`, captured through the scheduler's eval callback),
+  `pixel_values.image` (the processor's patch layout, input of `--pixels`), `grid.image`,
+  `image_features_raw.image` (mtmd output) and `image_features.image` (after llama.cpp's `embd_norm`, a
+  parameterless RMS norm, eps from the file).
+- `gpu.q4_vision`: `--pixels FILE` (or `GUFO_MUSE_GLIMMER_PIXELS`) runs both device towers on llama.cpp's pixels;
+  stage V-L gates the mmproj tower's features against llama.cpp's at 5e-2; the distance to the official tower is
+  printed, not gated; `--dump-features FILE` writes the device features for `tools/compare_image_features.py`.
+  Written and compiled (in-tree build of the whole manifest, exit 0); **not run** (no GPU in the code round).
+- `tools/compare_image_features.py`: device-to-llama, llama-to-BF16, device-to-BF16, verdict of plan 1.1.
+- Measured on the CPU: llama-to-BF16 0.1432 (see QUALITY.md, point 3). Hardware round: run
+  `muse_glimmer_gpu_q4_vision_test --pixels $W/muse-q4.ref/img/llama.safetensors --dump-features OUT/device.safetensors`
+  (env as in `muse-q4-vision.sh`), then the compare tool with `--device`.

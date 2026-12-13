@@ -1,0 +1,176 @@
+WARNING: <work>/muse-q2-prefill has not been validated by the Gufo maintainers.
+It may contain malicious code, which runs while it builds and in every
+gufo command that loads it. Review the source before continuing.
+loading initial cache file <work>/sdk/gufo-0.41.0-sdk/lib/gufo/sdk/profile.cmake
+-- The C compiler identification is GNU 16.2.0
+-- The CXX compiler identification is GNU 16.2.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: <nix-store>/gcc-wrapper-16.2.0/bin/gcc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: <nix-store>/gcc-wrapper-16.2.0/bin/g++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Found ICU: <nix-store>/icu4c-78.3-dev/include (found version "78.3") found components: uc i18n
+-- gufo: unshipped discovered extension muse_glimmer
+-- gufo: extension mode=discovery; included=[muse_glimmer]; excluded=[]
+-- The HIP compiler identification is Clang 24.0.0
+-- Detecting HIP compiler ABI info
+-- Detecting HIP compiler ABI info - done
+-- Check for working HIP compiler: <nix-store>/rocm-toolchain/bin/clang - skipped
+-- Detecting HIP compile features
+-- Detecting HIP compile features - done
+-- Configuring done (6.3s)
+-- Generating done (0.0s)
+-- Build files have been written to: <work>/muse-q2-prefill.modules-1797154962/store/.staging/build
+[0/2] Re-checking globbed directories...
+[1/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/provider.cpp.o
+[2/56] Linking CXX static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer.a
+[3/56] Building the Muse-Glimmer tokenizer with cargo --frozen (offline; uses crates prepared by cargo fetch --locked or a vendored source)
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling libc v0.2.191
+   Compiling memchr v2.8.3
+   Compiling serde v1.0.229
+   Compiling crossbeam-utils v0.8.23
+   Compiling cfg-if v1.0.5
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling fnv v1.0.7
+   Compiling crossbeam-epoch v0.9.21
+   Compiling zerocopy v0.8.66
+   Compiling getrandom v0.3.4
+   Compiling find-msvc-tools v0.1.16
+   Compiling crossbeam-deque v0.8.8
+   Compiling shlex v2.0.1
+   Compiling itoa v1.0.19
+   Compiling serde_json v1.0.145
+   Compiling rayon-core v1.13.0
+   Compiling hashbrown v0.17.2
+   Compiling ryu v1.0.23
+   Compiling equivalent v1.0.3
+   Compiling pkg-config v0.3.34
+   Compiling rustversion v1.0.23
+   Compiling version_check v0.9.5
+   Compiling either v1.19.0
+   Compiling getrandom v0.4.3
+   Compiling once_cell v1.21.4
+   Compiling regex-syntax v0.8.12
+   Compiling paste v1.0.15
+   Compiling minimal-lexical v0.2.1
+   Compiling thiserror v2.0.21
+   Compiling esaxx-rs v0.1.10
+   Compiling unicode-segmentation v1.13.3
+   Compiling pastey v0.2.3
+   Compiling cc v1.12.0
+   Compiling memo-map v0.3.4
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling ahash v0.8.15
+   Compiling itertools v0.14.0
+   Compiling static_assertions v1.1.0
+   Compiling bitflags v2.13.2
+   Compiling base64 v0.13.1
+   Compiling self_cell v1.3.0
+   Compiling smallvec v1.16.6
+   Compiling log v0.4.35
+   Compiling daachorse v1.0.1
+   Compiling unicode_categories v0.1.1
+   Compiling aho-corasick v1.1.5
+   Compiling nom v7.1.3
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling macro_rules_attribute v0.2.3
+   Compiling indexmap v2.14.2
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling castaway v0.2.4
+   Compiling onig_sys v69.9.3
+   Compiling rayon v1.12.0
+   Compiling regex-automata v0.4.19
+   Compiling rand_core v0.9.5
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling darling_core v0.20.11
+   Compiling rayon-cond v0.4.0
+   Compiling monostate-impl v0.1.18
+   Compiling regex v1.13.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling monostate v0.1.18
+   Compiling spm_precompiled v0.1.4
+   Compiling compact_str v0.9.1
+   Compiling dary_heap v0.3.9
+   Compiling minijinja v2.12.0
+   Compiling rand_chacha v0.9.0
+   Compiling rand v0.9.5
+   Compiling darling_macro v0.20.11
+   Compiling darling v0.20.11
+   Compiling derive_builder_core v0.20.2
+   Compiling derive_builder_macro v0.20.2
+   Compiling derive_builder v0.20.2
+   Compiling minijinja-contrib v2.12.0
+   Compiling onig v6.5.3
+   Compiling tokenizers v0.23.1
+   Compiling muse-glimmer-tokenizer v0.1.0 (<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/tokenizer-rs)
+    Finished `release` profile [optimized] target(s) in 26.53s
+[4/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/geometry.cpp.o
+[5/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/third_party/gufo-qwen-kernels/ggml_dequant.cpp.o
+[6/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/session.cpp.o
+[7/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/engine_factory.cpp.o
+[8/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/safetensors.cpp.o
+[9/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/generation.cpp.o
+[10/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/image_prompt.cpp.o
+[11/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/hip/upload_plan.cpp.o
+[12/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/plan.cpp.o
+[13/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/vision_ops.hip.o
+[14/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/vision.hip.o
+[15/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/image.cpp.o
+[16/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/weights.cpp.o
+[17/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/hip/native_ops.hip.o
+[18/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/gguf_hook.cpp.o
+[19/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/provider.cpp.o
+[20/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/config.cpp.o
+[21/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/gguf_files.cpp.o
+[22/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/hip/device_model.hip.o
+[23/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[24/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/hip/gguf_ops.hip.o
+[25/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/spec_decoder.cpp.o
+[26/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/gguf_config.cpp.o
+[27/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/third_party/gufo-qwen-kernels/gemv.hip.o
+[28/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/session_hook.cpp.o
+[29/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/draft/hip/drafter_plan.cpp.o
+[30/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/third_party/gufo-qwen-kernels/gemv_quant.hip.o
+[31/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/runner_seams.cpp.o
+[32/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/tokenizer.cpp.o
+[33/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/hip/gguf_device_model.hip.o
+[34/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/hip/engine_hip.hip.o
+[35/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/draft/dflash_files.cpp.o
+[36/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/draft/hip/draft_ops.hip.o
+[37/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/vision/mmproj_gguf.cpp.o
+[38/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/hip/gguf_engine_hip.hip.o
+[39/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/runner.cpp.o
+[40/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/model_files.cpp.o
+[41/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_service.cpp.o
+[42/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_runtime.cpp.o
+[43/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/components.cpp.o
+[44/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hip.o
+[45/56] Building CXX object CMakeFiles/gufo_ext_module_muse_glimmer.dir/extensions/gufo_ext_module_muse_glimmer/module.cpp.o
+[46/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_contract.cpp.o
+[47/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/draft/hip/hip_drafter.hip.o
+[48/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_provider.cpp.o
+[49/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_file.cpp.o
+[50/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/lens_device.hip.o
+[51/56] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/gguf/hip/prefill_fast.hip.o
+[52/56] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_hip.a
+[53/56] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q2-prefill.modules-1797154962/store/.staging/source/src/muse_glimmer/lens/pt_reader.cpp.o
+[54/56] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_jlens_hip.a
+[55/56] Linking HIP shared module extension-modules/gufo-ext-muse_glimmer.so
+Installed muse_glimmer 0.3.0 (<work>/muse-q2-prefill, sha256 7a9eecdcd06c)
+<work>/muse-q2-prefill.modules-1797154962
+rc=0

@@ -4,8 +4,9 @@
 
   python3 -I tools/ladder_table.py [--q4 DIR] [--q6 DIR] [--llama 11.65,7.30]
 
-DIR is the kit output directory of one `muse-q2-ladder` job (QUANT=q4 or q6). A file without a
-directory, or a figure the directory does not hold, prints "not run". Nothing is estimated.
+DIR is the kit output directory of one `muse-q2-ladder` job (QUANT=q4 or q6; UD-Q5_K_XL is not released and
+has no row). A file without a directory, or a figure the directory does not hold, prints "not run". Nothing is
+estimated.
 
 Read from each directory:
   probe-decode128.log   "load: X s total", "case probe: ...; N greedy in Z s (R tok/s)" (single-row GEMV,
@@ -24,8 +25,7 @@ import sys
 from pathlib import Path
 
 MAXIMA = (0, 3, 4, 8, 15)
-FILES = {"q4": ("UD-Q4_K_XL", 15_878_222_368),
-         "q6": ("UD-Q6_K_XL", 26_265_362_976)}
+FILES = {"q4": ("UD-Q4_K_XL", 15_878_222_368), "q6": ("UD-Q6_K_XL", 26_265_362_976)}
 NOT_RUN = "not run"
 
 

@@ -1,0 +1,8 @@
+tiny turn2 after turn1: reused 67 of 77, appended 10; logits bits equal, 16 ids equal
+tiny turn2 without suffix: reused 67 of 68, appended 1; logits bits equal, 16 ids equal
+tiny turn2 diverging inside turn 1: reused 28 of 77, appended 49; logits bits equal, 16 ids equal
+real turn2 after turn1: reused 723 of 854, appended 131; logits bits equal, 16 ids equal
+real turn2 without suffix: reused 723 of 724, appended 1; logits bits equal, 16 ids equal
+real turn2 diverging inside turn 1: reused 350 of 854, appended 504; logits bits equal, 16 ids equal
+muse_glimmer.gpu.q4_reuse: ok
+gpu.q4_reuse rc=0

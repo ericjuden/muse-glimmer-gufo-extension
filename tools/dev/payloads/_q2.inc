@@ -1,12 +1,12 @@
 # Sourced by the muse-q2-*.sh payloads (stage this file next to them in <kit>/payloads).
 # QUANT=q4|q6 picks the file; nothing here assumes Q4. Paths come only from W (the work root: the
 # parent of the kit) and MUSE_LIBRARY (the directory that holds the model folders). Nothing is written
-# or linked under a weights directory. Overrides: MUSE_EXT (staged source, default $W/muse-q2-ladder),
-# MUSE_BUILD (default $W/muse-q2-ladder.build).
+# or linked under a weights directory. Overrides: MUSE_EXT (staged source, default $W/muse-q2-int),
+# MUSE_BUILD (default $W/muse-q2-int.build).
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(dirname "$KIT")
-EXT=${MUSE_EXT:-$W/muse-q2-ladder}
-B=${MUSE_BUILD:-$W/muse-q2-ladder.build}
+EXT=${MUSE_EXT:-$W/muse-q2-int}
+B=${MUSE_BUILD:-$W/muse-q2-int.build}
 LIB=${MUSE_LIBRARY:?set MUSE_LIBRARY to the directory that holds the model folders}
 QUANT=${QUANT:?set QUANT to q4 or q6}
 case $QUANT in
@@ -16,7 +16,7 @@ case $QUANT in
 esac
 GGUF_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-$QUANT   # the main file (q6: that file only)
 GGUF=$GGUF_DIR/$FILE_NAME                               # GUFO_MUSE_GLIMMER_GGUF_FILE
-Q4_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-q4         # drafter and projector, the same for all three
+Q4_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-q4         # drafter and projector, the same for both
 DFLASH=$Q4_DIR/dflash-kquant.gguf                       # GUFO_MUSE_GLIMMER_DFLASH
 MMPROJ=$Q4_DIR/mmproj-kquant.gguf                       # GUFO_MUSE_GLIMMER_MMPROJ
 MODEL=$LIB/gufoext-muse-glimmer-30b                     # official files: tokenizer, vision weights

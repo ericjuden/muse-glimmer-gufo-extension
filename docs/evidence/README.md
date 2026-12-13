@@ -15,6 +15,7 @@ Logs from the integration run on the compute host (CPU side), and under
 | `ctest-lens-fix1.log`, `sdk-install-lens-fix1.log` | the lens tree after fix round 1: CPU tests 15 of 15, SDK-route install of 0.2.0 |
 | `build-q4-engine.log`, `build-q4-engine-full.log`, `ctest-q4-engine.log`, `sdk-install-q4-engine.log`, `lint-q4-engine.log`, `format-q4-engine.log` | package Q2 (branch `q4/engine`, the GGUF K-quant engine): the full in-tree build of every manifest target and the incremental rebuild after formatting; ctest's own log of `cpu-tests.sh` with the Q4 GGUF directory given (19 of 19 passed); SDK-route install; lint; clang-format over every C++ file outside `third_party/`; `ctest-q4-engine-real-{q4,q5,q6}.log`: the two real-file tests, verbose, on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files |
 | `build-q4-integrated.log`, `ctest-q4-integrated.log`, `sdk-install-q4-integrated.log`, `diagnose-q4-integrated.json`, `lint-q4-integrated.log`, `format-q4-integrated.log` | the integrated 0.3.0 tree (branch `q4-int`): in-tree build of every manifest target (36), `cpu-tests.sh` with the Q4 GGUF directory, the model directory and the tokenizer directory given (30 tests, 29 passed, `lens_file_real` skipped), SDK-route install (three providers available), lint, clang-format 21 |
+| `build-q2-prefill-full.log`, `build-q2-prefill.log`, `ctest-q2-prefill.log`, `ctest-q2-prefill-real-{q4,q5,q6}.log`, `sdk-install-q2-prefill.log`, `lint-q2-prefill.log`, `format-q2-prefill.log` | package M3 (branch `q2/prefill`, the fast prefill route): the in-tree build of every manifest target that compiled the new code, and the incremental rebuild after clang-format; `cpu-tests.sh` with the Q4 GGUF directory (32 tests, 26 passed, 6 skipped: their directories were not given); `prefill_fast_cpu`(+real), verbose, on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files; SDK-route install (of the tree before clang-format, whitespace only); lint; clang-format 21 over the changed C++ files |
 
 Reproduce with `docs/RECIPES.md`, section 1 (and section 8 for the quantized model).
 
@@ -63,3 +64,22 @@ and V2-fp32), `fp32-taps-meta.json`, `fp32-image-meta.json`,
 | `device/q2-parity-lt2-positions.txt` | the positions behind the L-T2 figures, for Q6 and for the 0.3.0 Q4 dump |
 | `device/q2-ladder-q6-*` | load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kit `out/muse-q2-ladder-20261213T110234Z`) |
 | `device/q2-serve-q6-*` | `gufo serve llm` from the SDK-route install: `serving_check.py` with the drafter off and at 4 (receipts), `gufo prompt`, peak GTT (kit `out/muse-q2-serve-20261213T112122Z`) |
+
+## Release 0.4.0 (`device/q2-040-*`)
+
+From the device round of 0.4.0 (unit muse-q2-speed); `staged-head.txt` names the commit each job ran.
+
+| File | What |
+| --- | --- |
+| `device/q2-040-kernels-q4-*`, `device/q2-040-kernels-q6-*` | `gpu.q4_kernels` on this tree: K2, grouped, GEMV and narrow (widths 4 and 8) bits per class, timings per class at 1, 4, 8 and 16 rows (kits `out/muse-q2-kernels-20261213T104858Z`, `-105118Z`) |
+| `device/q2-040-narrow-q4-*` | tiny G-inv with narrow widths (`ginv-summary.txt`), the kernel check, `gpu.dflash --bench --profile --narrow both` (round profile), the served loop, adaptive drafting with narrow off (kit `out/muse-q2-narrow-20261213T105618Z`, overlap) |
+| `device/q2-040-parity-q4-*` | load smoke, `gpu.q4_parity`, L-T2 and L-T3 (`compare.log`), L-T5 and drift (`compare-l-t5.log`), D1 with narrow off and on, the device residual of all 52 layers against the exact CPU run (`device-exact.txt`, rule G) (kit `out/muse-q2-parity-20261213T111613Z`) |
+| `device/q2-040-prefill-q4-*` | `gpu.q4_prefill` (F-1 to F-4, both routes' speeds), the probe by stage at 512 and 1,925 tokens, `--fast-chunk 2048` (kit `out/muse-q2-prefill-20261213T111645Z`) |
+| `device/q2-040-vl-q4-*` | `gpu.q4_vision --pixels` on llama.cpp's pixels and the V-L comparison (`compare.txt`) (kit `out/muse-q2-vl-20261213T113328Z`) |
+| `device/q2-040-final-d1-q4-*` | the final build (narrow on by default): D1, D1 and the bench with adaptive drafting (kit `out/muse-q2-parity-20261213T113602Z`) |
+| `device/q2-040-agent-q4-*` | `gpu.q4_reuse` (R-1, engine) and `agent_turn.py --fresh-compare` at drafter 0 and 15 with receipts (kit `out/muse-q2-agent-20261213T114814Z`) |
+| `device/q2-040-serve-q4-*` | `gufo serve llm` from the SDK-route install of the final build: serving checks with the drafter off (image included) and at 4, the served bench, `gufo prompt` (kit `out/muse-q2-serve-20261213T120340Z`) |
+| `device/q2-040-parity-q6-*` | the Q6 parity on the final build: L-T2, L-T3, L-T5, D1 with narrow on, rule G (kit `out/muse-q2-parity-20261213T120921Z`) |
+| `device/q2-040-ladder-q4-*`, `device/q2-040-ladder-q6-*` | the ladder on the final build with narrow widths on: load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kits `out/muse-q2-ladder-20261213T121423Z`, `-121804Z`, no overlap) |
+| `device/q2-040-serve-q6-*` | `gufo serve llm` with UD-Q6_K_XL from the SDK-route install of the final build: serving checks with the drafter off and at 4, `gufo prompt` (kit `out/muse-q2-serve-20261213T122242Z`) |
+| `device/q2-040-prefill-bf16-q4-*` | the fast route's probe with BF16 product output, by stage, at 512 and 1,925 tokens; no gates (kit `out/muse-q2-prefill-20261213T122541Z`) |

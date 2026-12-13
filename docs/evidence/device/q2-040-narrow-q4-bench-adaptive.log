@@ -1,0 +1,23 @@
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340887872 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.794375 s
+Muse-Glimmer GGUF: device reports 113624723456 bytes free after weights, caches and scratch
+Muse-Glimmer DFlash drafter: device claim 1806392320 bytes (1.806 GB): weights as stored 1618131968, binary16 K/V 168099840 for 8192 positions (20480 bytes per position), RoPE tables 4202496, activations 15958016
+Muse-Glimmer DFlash drafter: device reports 113624723456 free of 137438953472 bytes before loading
+Muse-Glimmer DFlash drafter: allocated 1618131968 device bytes for 58 tensors as stored; uploading
+Muse-Glimmer DFlash drafter: uploaded 1618131968 weight bytes in 0.404102 s
+Muse-Glimmer DFlash drafter: device reports 111754055680 bytes free after weights, K/V and scratch
+drafter: raw embedding rows, binary16 K/V, claim 1806392320 bytes, load 0.4 s; device free 111754055680 of 137438953472 bytes after both models
+route: narrow rows off, test loop, adaptive drafting
+  prose      max  0: 256 tokens,   11.33 tokens/s (prefill 0.78 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  255, ids equal to max 0
+  prose      max  3: 256 tokens,   14.92 tokens/s (prefill 0.79 s), rounds   90, drafted   270, accepted   164 (1.82 per round), steps    1, ids equal to max 0
+  prose      max  4: 256 tokens,   15.18 tokens/s (prefill 0.80 s), rounds   88, drafted   335, accepted   166 (1.89 per round), steps    1, ids equal to max 0
+  prose      max  8: 256 tokens,   15.87 tokens/s (prefill 0.79 s), rounds   82, drafted   487, accepted   172 (2.10 per round), steps    1, ids equal to max 0
+  prose      max 15: 256 tokens,   16.21 tokens/s (prefill 0.79 s), rounds   79, drafted   549, accepted   175 (2.22 per round), steps    1, ids equal to max 0
+  toolcall   max  0: 256 tokens,    9.32 tokens/s (prefill 6.89 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  255, ids equal to max 0
+  toolcall   max  3: 256 tokens,   13.50 tokens/s (prefill 6.96 s), rounds   79, drafted   237, accepted   175 (2.22 per round), steps    1, ids equal to max 0
+  toolcall   max  4: 256 tokens,   14.66 tokens/s (prefill 7.00 s), rounds   72, drafted   283, accepted   182 (2.53 per round), steps    1, ids equal to max 0
+  toolcall   max  8: 256 tokens,   17.13 tokens/s (prefill 7.00 s), rounds   57, drafted   385, accepted   198 (3.47 per round), steps    0, ids equal to max 0
+  toolcall   max 15: 256 tokens,   20.98 tokens/s (prefill 7.00 s), rounds   43, drafted   392, accepted   212 (4.93 per round), steps    0, ids equal to max 0
+gpu.dflash rc=0

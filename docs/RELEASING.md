@@ -61,6 +61,34 @@ tree of public `v0.3.0`). The steps are those of 0.3.0, with `v0.3.0` as the par
 - Make a fresh registry worktree from the fork head of the pull request branch. Never reuse an old one.
 - Before pushing, `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address.
 
+### Release 0.4.0 as one commit on public v0.3.1
+
+0.4.0 is everything of dev branch `q2-int` that passed on the device. It goes into the same registry pull request
+(PR 92, fork branch `add-muse_glimmer-0.1.0`) as one public commit on the newest public tag, `v0.3.1`. Steps:
+
+1. Fill README, QUALITY and STATUS from the kit output directories (every number traces to one); apply the flip
+   rules of QUALITY (`kNarrowRowsDefault`, adaptive drafting) only as the rules say, in a commit on the dev branch;
+   leave `--muse-prefill` at `exact`.
+2. `git fetch public --tags`; the parent is the newest public tag (`v0.3.1` for 0.4.0). The tree is that branch's tree (`git rev-parse <branch>^{tree}`); check the version in
+   `extension.json` is the release's.
+3. Scrub the tree **and** the author identities: the dev history carries a personal-domain author address, so it is
+   never published. Publish one commit: `git commit-tree <tree> -p <tag commit> -F <message>`, author and committer
+   only the numeric noreply identity, the message plain with the attribution trailer. `git log --format=%ae` over
+   the new commit must show only that identity. Push it to the public `main`, tag `v<version>` (annotated), check with
+   an unauthenticated `git ls-remote`.
+4. `muse-q2-url-smoke` (kit, `max_s` 900): install by URL from the tagged commit into an empty store and HOME, then
+   one drafted request, for each model id that passed.
+5. Digest from a clean clone (`tools/registry.py digest`), update `extensions/muse_glimmer.json` on the pull request
+   branch (`quantization` `["BF16", ...]` with only the K-quant files that passed on the device, `drafting`
+   `["dflash2"]`, `image_input` true), `index`, `check`, `verify muse_glimmer`.
+6. **Registry worktree rule.** Make a fresh worktree from the fork head (`git fetch` the fork, then `git worktree add
+   <dir> origin/add-muse_glimmer-0.1.0` under `${TMPDIR:-/tmp}`), never reuse an old one. Before pushing,
+   `git log --format=%ae origin/main..HEAD` must show only the numeric noreply address. **Never push from the
+   registry worktree of the earlier rounds** (the `registry-muse` one): its local history still has the 0.2.0 commit with a personal-domain
+   author. Use `gh api user --jq .login` (must print the owner) before every write and verify the author after.
+7. Edit the pull request title and body: the ladder table (measured cells filled), the new speeds beside the 0.3.0
+   ones, both prefill routes with their parity numbers, and what was not run.
+
 ## Checks before tagging
 
 1. `tools/dev/check.sh lint` is clean; new and changed C++ is formatted with

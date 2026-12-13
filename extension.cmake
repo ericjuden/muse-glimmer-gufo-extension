@@ -943,7 +943,173 @@ if(TARGET muse_glimmer_gpu_dflash_test)
 endif()
 # ---- end Q7 (muse-q4-draft-hip) ---------------------------------------------
 
+# ---- M5 (muse-quant-2 reuse) ------------------------------------------------
+# Prefix reuse by content (Session::Prefill), its evidence. CPU: turn 2 after
+# turn 1 against a fresh session on the tiny K-quant GGUF with the FP32
+# reference engine and the reference drafter (TEST-ONLY sources: reference.cpp,
+# reference_gguf.cpp, dflash_reference.cpp are never provider sources). GPU
+# (gfx1151): the same comparison on the device engine; written and compiled,
+# run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_session_reuse_test
+  SOURCES
+    tests/session_reuse_test.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/reference_gguf.cpp
+    src/muse_glimmer/draft/dflash_reference.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft/dflash_files.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/spec_decoder.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_session_reuse_test)
+  target_include_directories(muse_glimmer_session_reuse_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties("${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/ggml_dequant.cpp"
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.session_reuse COMMAND muse_glimmer_session_reuse_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny"
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny_dflash")
+  set_tests_properties(muse_glimmer.session_reuse PROPERTIES
+    LABELS "muse_glimmer;cpu;session;reuse")
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_reuse_test
+  SOURCES tests/gpu_q4_reuse_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_reuse_test)
+  target_include_directories(muse_glimmer_gpu_q4_reuse_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Tiny file from the fixture; the real file from GUFO_MUSE_GLIMMER_GGUF_FILE
+  # (skipped, not failed, when it is unset). Exit 77 when nothing can run.
+  add_test(NAME muse_glimmer.gpu.q4_reuse COMMAND muse_glimmer_gpu_q4_reuse_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.gpu.q4_reuse PROPERTIES
+    LABELS "muse_glimmer;gpu;engine;reuse;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end M5 ------------------------------------------------------------------
+
+# ---- M4 (verify) ----
+# Package M4 of plan muse-quant-2: row-proportional exact projections and the
+# round profile. The vendored narrow kernels (widths 4 and 8,
+# third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip) keep the donor's
+# option for that file (Gufo src/families/qwen/kernels/CMakeLists.txt:
+# -mwavefrontsize64 only; iterative-ILP stays with the sixteen-row file). They
+# run only with GgufEngineOptions / HipDrafterOptions narrow_rows, off by
+# default (gguf_plan::kNarrowRowsDefault). The drafter seam of the provider's
+# loop moved from runner_seams.cpp to gguf/drafter_source.cpp, so the CPU test
+# muse_glimmer.gguf_session checks it over a scripted drafter.
+if(TARGET gufo_muse_glimmer_hip)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip
+    OPTIONS -mwavefrontsize64)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/drafter_source.cpp")
+endif()
+if(TARGET muse_glimmer_gguf_session_test)
+  target_sources(muse_glimmer_gguf_session_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/drafter_source.cpp")
+endif()
+# ---- end M4 (verify) ----
+
+# ---- M3 (prefill) -----------------------------------------------------------
+# The fast prompt-reading route of the GGUF engine (--muse-prefill fast, off by
+# default): per chunk of up to 1,024 rows each matrix is dequantized once to
+# BF16 (the vendored block decode, round to nearest even) and multiplied by
+# hipBLASLt through native::Blas (docs/MODEL-CONTRACTS.md, "Fast prefill").
+# Device code keeps P4's options. The stage timers (gguf/gguf_profile.hpp) are
+# header-only.
+if(TARGET gufo_muse_glimmer_hip)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES src/muse_glimmer/gguf/hip/prefill_fast.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+endif()
+
+# CPU: the BF16 rounding of the dequantized weights (the kernel's own decode
+# compiled for the host) against RoundBf16 of the vendored CPU dequantizer on
+# hand-built blocks and every (type, shape) class of the tiny GGUF; the fast
+# append split, the memory claim, --muse-prefill and the stage timers. With
+# --real the same rounding on every class of the real file
+# (GUFO_MUSE_GLIMMER_GGUF_FILE, else GUFO_MUSE_GLIMMER_GGUF; exit 77 without).
+gufo_extension_target(
+  NAME muse_glimmer_prefill_fast_cpu_test
+  SOURCES tests/prefill_fast_cpu_test.cpp ${_muse_glimmer_gguf_cpu} ${_muse_glimmer_gguf_oracle}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_prefill_fast_cpu_test)
+  target_include_directories(muse_glimmer_prefill_fast_cpu_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties(
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/prefill_fast_cpu_test.cpp"
+    ${_muse_glimmer_gguf_oracle}
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.prefill_fast_cpu COMMAND muse_glimmer_prefill_fast_cpu_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.prefill_fast_cpu PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;prefill")
+  add_test(NAME muse_glimmer.prefill_fast_cpu_real COMMAND muse_glimmer_prefill_fast_cpu_test --real)
+  set_tests_properties(muse_glimmer.prefill_fast_cpu_real PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;prefill;real" SKIP_RETURN_CODE 77)
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane. Gates F-1 to
+# F-4, prefill tokens/s of both routes, the 16-row append bits across two
+# engines (header of tests/gpu_q4_prefill_test.cpp).
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_prefill_test
+  SOURCES tests/gpu_q4_prefill_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_prefill_test)
+  target_include_directories(muse_glimmer_gpu_q4_prefill_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_GGUF_FILE (or GUFO_MUSE_GLIMMER_GGUF) and
+  # GUFO_MUSE_GLIMMER_Q4_REFERENCE; exit 77 (skipped) without them.
+  add_test(NAME muse_glimmer.gpu.q4_prefill COMMAND muse_glimmer_gpu_q4_prefill_test)
+  set_tests_properties(muse_glimmer.gpu.q4_prefill PROPERTIES
+    LABELS "muse_glimmer;gpu;prefill;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+# ---- end M3 (prefill) -------------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"
   DESTINATION share/licenses/gufo/extensions/muse_glimmer)
+
+# ---- M6 (bisect): exact CPU run of the llama.cpp graph, layer by layer ------
+# TEST-ONLY, like the Q3 reference it is built on. The ctest runs the tool on the
+# tiny GGUF and checks every layer's residual against the fixture's capture
+# (the same numbers the whole-engine test gates at 1e-5).
+gufo_extension_target(
+  NAME muse_glimmer_exact_layers
+  SOURCES
+    tools/reference/exact_layers.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/reference_gguf.cpp
+    third_party/gufo-qwen-kernels/ggml_dequant.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_exact_layers)
+  target_include_directories(muse_glimmer_exact_layers PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_include_directories(muse_glimmer_exact_layers PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.exact_layers_tiny COMMAND muse_glimmer_exact_layers
+    --gguf "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4.gguf"
+    --ids-file "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4_capture.safetensors"
+    --case short --case window --threads 3
+    --out "${CMAKE_CURRENT_BINARY_DIR}/exact_layers_tiny.safetensors"
+    --compare "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny/tiny_q4_capture.safetensors" --tol 1e-5)
+  set_tests_properties(muse_glimmer.exact_layers_tiny PROPERTIES LABELS "muse_glimmer;cpu;reference")
+endif()
+# ---- end M6 ----------------------------------------------------------------

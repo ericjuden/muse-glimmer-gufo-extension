@@ -1,0 +1,67 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-int.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-int.build/DartConfiguration.tcl
+Test project <work>/muse-q2-int.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 247
+    Start 247: muse_glimmer.gpu.q4_kernels
+
+247: Test command: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_kernels_test
+247: Working Directory: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build
+247: Test timeout computed to be: 1500
+247: file: Muse-Glimmer-30B-UD-Q6_K_XL.gguf (F32 313, Q8_0 314, Q6_K 104)
+247: blk.0.ffn_gate.weight                     19968 x  6656 Q6_K: K2 1.213e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.ffn_gate.weight                     19968 x  6656 Q6_K width 4: narrow bits same
+247: blk.0.ffn_gate.weight                     19968 x  6656 Q6_K width 8: narrow bits same
+247: blk.0.ffn_gate.weight                    timing: 1 row 0.523 ms, 4 rows 0.587 ms, 8 rows 0.661 ms, 16 rows 0.783 ms
+247: blk.0.ffn_down.weight                      6656 x 19968 Q8_0: K2 1.505e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.ffn_down.weight                      6656 x 19968 Q8_0 width 4: narrow bits same
+247: blk.0.ffn_down.weight                      6656 x 19968 Q8_0 width 8: narrow bits same
+247: blk.0.ffn_down.weight                    timing: 1 row 0.632 ms, 4 rows 0.648 ms, 8 rows 0.670 ms, 16 rows 0.780 ms
+247: blk.0.attn_output.weight                   6656 x  4096 Q8_0: K2 1.147e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_output.weight                   6656 x  4096 Q8_0 width 4: narrow bits same
+247: blk.0.attn_output.weight                   6656 x  4096 Q8_0 width 8: narrow bits same
+247: blk.0.attn_output.weight                 timing: 1 row 0.042 ms, 4 rows 0.057 ms, 8 rows 0.076 ms, 16 rows 0.140 ms
+247: blk.0.attn_k.weight                         256 x  6656 Q8_0: K2 1.232e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_k.weight                         256 x  6656 Q8_0 width 4: narrow bits same
+247: blk.0.attn_k.weight                         256 x  6656 Q8_0 width 8: narrow bits same
+247: blk.0.attn_k.weight                      timing: 1 row 0.009 ms, 4 rows 0.023 ms, 8 rows 0.029 ms, 16 rows 0.060 ms
+247: blk.0.attn_q.weight                        4096 x  6656 Q8_0: K2 1.206e-07, row independent yes, grouped bits same, GEMV bits same
+247: blk.0.attn_q.weight                        4096 x  6656 Q8_0 width 4: narrow bits same
+247: blk.0.attn_q.weight                        4096 x  6656 Q8_0 width 8: narrow bits same
+247: blk.0.attn_q.weight                      timing: 1 row 0.043 ms, 4 rows 0.052 ms, 8 rows 0.082 ms, 16 rows 0.151 ms
+247: classes: 7 (type, shape) matrix classes plus output.weight and token_embd
+247: output.weight rows 1000..1063                64 x  6656 Q8_0: K2 1.186e-07, row independent yes, grouped bits same, GEMV bits same
+247: output.weight rows 1000..1063                64 x  6656 Q8_0 width 4: narrow bits same
+247: output.weight rows 1000..1063                64 x  6656 Q8_0 width 8: narrow bits same
+247: output.weight rows 1000..1063            timing: 1 row 0.008 ms, 4 rows 0.022 ms, 8 rows 0.030 ms, 16 rows 0.059 ms
+247: output.weight rows 0..65535               65536 x  6656 Q8_0 width 4: narrow bits same
+247: output.weight rows 0..65535               65536 x  6656 Q8_0 width 8: narrow bits same
+247: output.weight rows 0..65535              timing: 1 row 2.029 ms, 4 rows 2.055 ms, 8 rows 2.044 ms, 16 rows 2.339 ms
+247: expected target pass at  1 rows: projections 94.9 ms + head 6.3 ms (sum of single launches; attention, norms and taps not included)
+247: expected target pass at  4 rows: projections 105.6 ms + head 6.3 ms (sum of single launches; attention, norms and taps not included)
+247: expected target pass at  8 rows: projections 119.1 ms + head 6.3 ms (sum of single launches; attention, norms and taps not included)
+247: expected target pass at 16 rows: projections 151.3 ms + head 7.2 ms (sum of single launches; attention, norms and taps not included)
+247: token_embd rows 1000..1063: dequantization K2 0.000e+00 (bits equal), embedding norm 4.349e-08
+247: muse_glimmer.gpu.q4_kernels: K2 pass (7 classes)
+1/1 Test #247: muse_glimmer.gpu.q4_kernels ......   Passed    3.53 sec
+
+The following tests passed:
+	muse_glimmer.gpu.q4_kernels
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =   3.53 sec*proc (1 test)
+gpu             =   3.53 sec*proc (1 test)
+kernels         =   3.53 sec*proc (1 test)
+muse_glimmer    =   3.53 sec*proc (1 test)
+q4              =   3.53 sec*proc (1 test)
+real            =   3.53 sec*proc (1 test)
+
+Total Test time (real) =   3.53 sec
+ctest rc=0

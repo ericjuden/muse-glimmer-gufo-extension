@@ -17,6 +17,14 @@
 // only on the row's position. Appending 1, 5 or 16 rows therefore gives the
 // bits of single-token appends, and Truncate then re-Append gives the bits of
 // a fresh run.
+//
+// Fast prefill (GgufEngineOptions::prefill = kFast, off by default): appends
+// of at least fast_min_rows rows read the prompt in chunks of up to
+// fast_chunk_rows rows, each matrix dequantized once per chunk to BF16 and
+// multiplied by hipBLASLt (prefill_fast.hpp). Those rows no longer carry the
+// exact route's bits; shorter appends (decoding, drafted verification) and a
+// short final remainder keep the exact route. docs/MODEL-CONTRACTS.md, "Fast
+// prefill".
 #pragma once
 
 #include <cstddef>
@@ -33,6 +41,10 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
+
+#include "muse_glimmer/gguf/gguf_profile.hpp"
+#include "muse_glimmer/gguf/prefill_route.hpp"
 
 namespace muse_glimmer {
 
@@ -69,6 +81,38 @@ struct GgufEngineOptions {
   // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
   // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
   bool emulate_llama_cpu_attention = false;
+  // ---- M4 (verify) ----
+  // Projections of 2 to 8 rows (verify appends, the verify head, HeadArgmax)
+  // through the vendored narrow kernels of widths 4 and 8 instead of a padded
+  // group of sixteen (gguf_plan::LaunchWidth), and HeadArgmax of one row
+  // through the GEMV. Each row keeps the bits of the sixteen-row launch only
+  // if muse_glimmer.gpu.q4_kernels prints "narrow bits same" for every class;
+  // on by default since 0.4.0 (gguf_plan::kNarrowRowsDefault): it did on the
+  // device for the three files and D1 passed with it (plan muse-quant-2,
+  // section 1.1). With it off the engine launches exactly what 0.3.0
+  // launched.
+  bool narrow_rows = gguf_plan::kNarrowRowsDefault;
+  // Stage times of drafted rounds (tests and the probe; the provider never
+  // sets it). The engine adds to it only while profile->active(), and then
+  // synchronises its stream around each stage.
+  RoundProfile* profile = nullptr;
+  // ---- end M4 (verify) ----
+
+  // How a prompt is read (prefill_route.hpp). kExact launches exactly what
+  // release 0.3.0 launched. kFast: appends of at least fast_min_rows rows go
+  // through the fast route in chunks of up to fast_chunk_rows rows (a
+  // multiple of 64, at most 4096); its scratch is allocated and claimed only
+  // then. The provider sets kFast for --muse-prefill fast with the defaults
+  // below; tests and the probe may change both numbers.
+  PrefillRoute prefill = PrefillRoute::kExact;
+  std::size_t fast_min_rows = gguf_plan::kFastMinRows;
+  std::size_t fast_chunk_rows = gguf_plan::kFastChunkRows;
+  // Fast route only: take hipBLASLt's FP32 output where the device has it
+  // (probed at creation); false forces the BF16 output, widened (diagnostic).
+  bool fast_float_output = true;
+  // Stage timers (gguf_profile.hpp): every stage boundary waits for the
+  // stream. Never set by the provider; the probe's --profile.
+  bool stage_timers = false;
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
@@ -80,6 +124,11 @@ struct GgufLoadReport {
   std::size_t device_free_before = 0;  // hipMemGetInfo before allocation
   std::size_t device_free_after = 0;   // after weights, caches and scratch
   std::size_t device_total = 0;
+  // Fast prefill only: "fp32" or "bf16-widened" (the product's output as
+  // probed at creation; "" with the exact route) and the device bytes the
+  // route allocated.
+  std::string fast_output;
+  std::uint64_t fast_allocated_bytes = 0;
 };
 
 class GgufEngine final : public Engine, public DraftHost {
@@ -109,6 +158,14 @@ public:
   std::size_t ContextLimit() const override;
   std::size_t Length() const override;
 
+  // Diagnostic for the bisect of the distance to llama.cpp (tools/
+  // bisect_layers.py, muse_glimmer_q4_probe --replay): decoder layer `layer`
+  // alone on `input` (rows x hidden FP32, positions 0 to rows - 1), the
+  // layer's output rows returned. Needs an empty engine (Length() == 0);
+  // call Reset() before using the engine for anything else.
+  std::vector<float> ReplayLayer(std::size_t layer, std::span<const float> input,
+                                 std::size_t rows);
+
   // DraftHost (gguf/draft_host.hpp).
   std::vector<float> EmbedRows(std::span<const TokenId> ids) override;
   std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
@@ -125,6 +182,14 @@ public:
   const GgufLoadReport& load_report() const;
   // Blocks until the device finished all queued work (timing).
   void Synchronize();
+  // Switches GgufEngineOptions::narrow_rows between requests (tests compare
+  // both routes on one loaded model).
+  void SetNarrowRows(bool on);
+
+  // Stage times since the last ResetProfile (or since Open); all zero unless
+  // options().stage_timers. Waits for the device.
+  GgufProfile Profile();
+  void ResetProfile();
 
 private:
   struct Impl;

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "muse_glimmer/gguf/draft_options.hpp"
+
 namespace muse_glimmer::gguf {
 namespace s = gufo::sampling;
 
@@ -83,6 +85,14 @@ StepOutput SpecDecoder::Step(std::size_t max_tokens, s::SamplerState& sampler,
       n = std::min({config_.draft_max,
                     static_cast<std::size_t>(drafter_->MaxProposals()),
                     budget - 1, limit - length - 1});
+    if (adaptive_ && last_accepted_)  // M4: --muse-draft-adaptive
+      n = std::min(n, AdaptiveDraftLimit(config_.draft_max, *last_accepted_));
+    // M4: a drafted round is one Propose and one target pass (the verify
+    // append), whose rows also give the logits after the last accepted token.
+    const bool profiled = profile_ && n > 0;
+    if (profiled)
+      profile_->BeginRound();
+    const std::size_t published_before = out.selections.size();
     const std::int32_t anchor = *pending_;
     std::vector<std::int32_t> block{anchor};
     if (n > 0) {
@@ -130,8 +140,15 @@ StepOutput SpecDecoder::Step(std::size_t max_tokens, s::SamplerState& sampler,
     // Accepted rows stay; a full acceptance keeps the whole block.
     if (out.stop || keep < session_.Length())
       session_.TruncateTo(keep);
+    if (proposals > 0)
+      last_accepted_ = out.draft_accepted_tokens;
+    if (profiled)
+      profile_->EndRound(block.size(),
+                         out.selections.size() - published_before);
   } catch (...) {
     pending_.reset();
+    if (profile_)
+      profile_->CancelRound();
     throw;
   }
   sampler.CopyDrawStateFrom(working);

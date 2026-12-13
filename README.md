@@ -1,35 +1,60 @@
 # muse_glimmer
 
-Gufo extension for Meta's Muse-Glimmer-30B on the GPU (HIP, gfx1151). Release
-0.3.1 adds unsloth's **UD-Q6_K_XL** GGUF (26.3 GB) beside the UD-Q4_K_XL file
-of 0.3.0 (15.9 GB). Both run with the **DFlash drafter** (1.6 GB) for
-speculative decoding and the K-quant vision projector. The original BF16
-safetensors model (0.1.0) and the Jacobian lens (0.2.0) are still in the
-extension, unchanged. There is no CPU provider: the CPU code in this repository
-is for tests and references only.
+Gufo extension for Meta's Muse-Glimmer-30B on the GPU (HIP, gfx1151). It serves
+two of unsloth's GGUF files, **UD-Q4_K_XL** (15.9 GB) and **UD-Q6_K_XL** (26.3 GB),
+with the **DFlash drafter** (1.6 GB) for speculative decoding and the K-quant
+vision projector. It also serves the original BF16 safetensors model (0.1.0)
+and the Jacobian lens (0.2.0). There is no CPU provider: the CPU code in this
+repository is for tests and references only.
 
-**Status of 0.3.1: measured on the device (gfx1151, Gufo 0.41.0).**
+**Status of 0.4.0: measured on the device (gfx1151, Gufo 0.41.0).**
 
-- **UD-Q6_K_XL:** passes every parity gate written for it against llama.cpp
-  (section "UD-Q6_K_XL" below). Decode is 8.1 tokens/s undrafted and up to
-  20.4 tokens/s with the drafter on a tool-calling turn. The model takes
-  27.2 GB of device memory.
-- **UD-Q4_K_XL (0.3.0):** decode is 12.3 tokens/s undrafted and up to
-  24.6 tokens/s served with the drafter on a tool-calling turn (20.9 on prose).
-  The model takes 17.0 GB of device memory, and the drafter 1.9 GB more. Two
-  of its 0.3.0 parity gates fail as written (Q-T3 5 of 8, Q-T5 from layer 25)
-  and are reported with their numbers.
-- **Both files:** drafted and undrafted greedy ids are identical. Prefill is
-  slow (about 100 to 108 tokens/s at 512 tokens).
+- **Faster drafted decoding, same output.** A verify pass of 2 to 8 rows now
+  launches the exact kernel at width 4 or 8, not padded to sixteen (narrow
+  widths, on by default). Every row keeps the sixteen-row kernel's bits, so
+  drafted ids still equal undrafted ids (D1, 8 of 8 prompts at draft maxima 4
+  and 15, on both files). Served on UD-Q4_K_XL, prose reaches 24.5 tokens/s at
+  draft maximum 3 (0.3.0: 15.6), and a tool-calling turn reaches 25.0 at 15
+  (0.3.0: 24.6) and 22.6 at 3 (0.3.0: 15.6).
+- **Prefix reuse across agent turns, measured.** In the agent-turn benchmark the
+  second turn reuses the first turn's 5,898 cached positions and reads 171 new
+  ones. Its time to first token is 6.7 s with the drafter off; a fresh server
+  takes 164.1 s on the same prompt. Reused and fresh answers have
+  equal ids (gate R-1, passed with the drafter off and at 15).
+- **Where the distance to llama.cpp comes from.** Layer by layer on the device,
+  this engine agrees with an exact FP64-accumulating CPU run of the same GGUF
+  graph to 3.3e-6. llama.cpp's own CPU run drifts away from both (3.5x from
+  layer 13 to layer 51). By the rule written before the run, the cause is
+  llama.cpp's CPU arithmetic, not this engine.
+- **Gates that fail as written** (reported with their numbers, not restated):
+  - UD-Q4_K_XL L-T2: 94.8% of all positions agree with llama.cpp, against 97%;
+    100% where llama.cpp's margin is at least 1.0.
+  - Image features against llama.cpp's (V-L): 0.084, against 5e-2.
+  - The fast prompt route's L-T2 (F-1): 94.7%.
+- **Not offered:** the fast prompt route (`--muse-prefill`). It failed F-1 and
+  was slower than the exact route on the device. A later probe with BF16
+  product output read 512 tokens at 225 tokens/s, but its gate was not rerun. Adaptive draft length stays
+  off: it was below its speed rule.
+- **Long prompts are slow to read**, unchanged from 0.3.0: about 105 tokens/s
+  at 512 tokens and 31 to 35 s for 1,925 tokens. A cold 5,877-token agent
+  prompt takes 157 s to its first token. Attention is most of that time (57% at
+  1,925 tokens); it is the next thing to speed up.
 
 Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
-- **0.3.1** (this tree): model id `muse-glimmer-30b-ud-q6-k-xl` (UD-Q6_K_XL)
-  in the same provider, with the same drafter, projector and tokenizer as the
-  Q4 model. The one-row Q8_0 product now uses the sixteen-row kernel's
-  accumulation order, so its bits match the drafted rows.
+- **0.4.0** (this tree):
+  - Narrow verify widths 4 and 8, on by default.
+  - Prefix reuse checked on the device (R-1).
+  - The device half of the layer bisection.
+  - Image features compared against llama.cpp's.
+  - `--muse-draft-adaptive` (off by default).
+  - The fast prompt route stays in the code, but the manifest does not offer it.
+- **0.3.1**: model id `muse-glimmer-30b-ud-q6-k-xl` (UD-Q6_K_XL) in the same
+  provider, with the same drafter, projector and tokenizer as the Q4 model.
+  The one-row Q8_0 product now uses the sixteen-row kernel's accumulation
+  order, so its bits match the drafted rows.
 - **0.3.0**: provider `muse_glimmer_gguf` (capability
   `text_generation`, model id `muse-glimmer-30b-ud-q4-k-xl`). Four components:
   the main GGUF, the DFlash drafter (`--muse-dflash`), the vision projector
@@ -80,8 +105,9 @@ The drafter adds 1.87 GB and the image tower 3.84 GB on the first image. The
 claim line printed at load is computed from the file in use: its weights are
 the sum of that file's tensors.
 
-The ladder (Q4 from the clean 0.3.0 speed job, whose Q4 arithmetic is unchanged in 0.3.1; Q6 from
-`muse-q2-ladder-20261213T110234Z`). The llama.cpp column is the article's decode figure at depth 0, not our
+The 0.3.1 ladder, with the launch widths of 0.3.0 (every verify pass padded to sixteen rows). The 0.4.0
+figures, with narrow widths, are in "Drafted decoding and agent turns (0.4.0)" below. Q4 comes from the clean 0.3.0
+speed job, whose Q4 arithmetic is unchanged in 0.3.1; Q6 from `muse-q2-ladder-20261213T110234Z`. The llama.cpp column is the article's decode figure at depth 0, not our
 measurement. Drafted rows are 256-token runs at draft maxima 0 to 15; every drafted run's ids equal the undrafted
 ones.
 
@@ -106,6 +132,71 @@ Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets)
 
 Served with the drafter at 4 (`gufo serve llm`, `muse-q2-serve-20261213T112122Z`): 13.2 tokens/s end to end on a
 64-token answer (7.5 with the drafter off). Greedy texts are equal with and without the drafter.
+
+## Drafted decoding and agent turns (0.4.0)
+
+**Served** (`gufo serve llm` from an SDK-route install of 0.4.0, `tools/bench_decode.py`, 256 tokens, greedy,
+UD-Q4_K_XL; kit `muse-q2-serve-20261213T120340Z`), against the same measurement in 0.3.0
+(`muse-q4-serve-20261213T084026Z`). Tokens/s by draft maximum; acceptance in brackets:
+
+| Prompt | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| prose, 0.4.0 | 11.27 | **24.47** (0.63) | 23.87 (0.53) | 18.32 (0.31) | 20.90 (0.23) |
+| prose, 0.3.0 | 11.07 | 15.55 | 16.79 | 18.12 | 20.88 |
+| tool call, 0.4.0 | 10.10 | 22.59 (0.77) | 21.56 (0.62) | 18.62 (0.41) | **24.98** (0.40) |
+| tool call, 0.3.0 | 10.12 | 15.59 | 16.08 | 18.34 | 24.60 |
+
+Maxima 3 and 4 gain the most (a round verifies 4 or 5 rows, now at width 4 or 8). Maxima 8 and 15 verify 9 and 16
+rows, so they keep the sixteen-row launch. Prose is now fastest at maximum 3; the tool-calling turn is still
+fastest at 15. The same serve job passed every serving check with the drafter off (image request included) and at 4.
+UD-Q6_K_XL served from the same install (`muse-q2-serve-20261213T122242Z`) passed every serving check, drafter off
+and at 4. It answered 64 tokens at 18.63 tokens/s with the drafter at 4 (0.3.1: 13.24) and 7.51 without it.
+
+**Ladder** (`gpu.dflash --bench`, 256 tokens, greedy, narrow widths on; kits `muse-q2-ladder-20261213T121423Z`
+(Q4) and `muse-q2-ladder-20261213T121804Z` (Q6), no overlap). Every drafted run's ids equal the run at maximum 0.
+The llama.cpp column is the article's decode figure at depth 0, not our measurement. The same table for 0.3.1,
+with every verify pass at width sixteen, is in the "UD-Q6_K_XL" section above.
+
+| Quant | File size (GB) | llama.cpp decode (tok/s, article) | Load (s) | Decode, no drafter, GEMV (tok/s) | Prefill 512 (tok/s) | Peak GTT (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 15.88 | 11.65 | 3.1 | 12.26 | 106.6 | 18.7 |
+| UD-Q6_K_XL | 26.27 | 7.30 | 5.0 | 8.11 | 100.0 | 28.9 |
+
+Drafted decode, prose (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 11.31 | 23.32 (1.82) | 22.03 (1.95) | 16.47 (2.22) | 18.30 (2.91) |
+| UD-Q6_K_XL | 7.77 | 16.56 (1.89) | 17.03 (2.22) | 15.07 (2.53) | 17.12 (3.31) |
+
+Drafted decode, toolcall (tokens/s; accepted draft tokens per round in brackets), draft maximum:
+
+| Quant | max 0 | max 3 | max 4 | max 8 | max 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | 9.25 | 18.52 (2.22) | 18.83 (2.53) | 18.09 (3.81) | 24.54 (6.97) |
+| UD-Q6_K_XL | 6.71 | 14.05 (2.17) | 14.34 (2.48) | 15.29 (3.70) | 20.35 (6.47) |
+
+Against 0.3.1 (same bench, width sixteen), prose at maximum 3 rises from 14.93 to 23.32 tokens/s on Q4 and from
+12.77 to 16.56 on Q6. The tool-calling turn at 3 rises from 13.52 to 18.52 (Q4) and from 11.45 to 14.05 (Q6).
+Undrafted decode, prefill and memory are unchanged.
+
+**Agent turns** (`tools/agent_turn.py`, UD-Q4_K_XL, exact prompt route, kit `muse-q2-agent-20261213T114814Z`).
+Turn 1 is a 5,877-token prompt: a system prompt with tool schemas and a user request. Turn 2 adds the
+assistant's tool call and a tool result (6,069 tokens). The provider keeps the shared prefix on the device. A
+fresh server given turn 2 directly is the reference (gate R-1).
+
+| Drafter maximum | Turn 1, cold: first token | Turn 2, prefix kept: first token (reused / read) | Turn 2, fresh server: first token | Decode after the first token, turn 2 | R-1 |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | 156.8 s | 6.7 s (5,898 / 171) | 164.1 s | 5.5 tokens/s | equal text |
+| 15 | 158.4 s | 7.5 s (5,898 / 171) | 165.6 s | 7.2 tokens/s (102 of 324 drafts accepted) | equal text |
+
+Decode at 6,000 positions is about half the rate at short contexts, because attention reads the whole cache for
+every row; on a cold prompt of this length, attention is most of the time to the first token.
+
+**Agent settings.** Use `--muse-draft-max 15` for tool-calling turns and 3 or 4 for prose (see the tables). Prefix
+reuse needs no option: the longest prefix shared with the previous request of the session stays on the device. In
+0.4.0 the prompt is always read through the exact route. `--muse-prefill` is not offered: the fast route was
+slower on the device and failed its gate ([docs/QUALITY.md](docs/QUALITY.md)).
 
 ## Results
 
@@ -169,8 +260,9 @@ not idle-host figures.
 
 ## Install
 
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.3.0
+    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.4.0
     gufo model install muse-glimmer-30b-ud-q4-k-xl   # 18.9 GB: main GGUF, drafter, projector and tokenizer files
+    gufo model install muse-glimmer-30b-ud-q6-k-xl   # 29.3 GB: the UD-Q6_K_XL file with the same drafter, projector, tokenizer
     gufo model install muse-glimmer-30b              # BF16, 59.6 GB, pinned revision 1297fd7d
     gufo model install muse-glimmer-30b-jlens        # the BF16 files plus the 4.5 GB lens, revision 71d8434f
 
@@ -206,8 +298,9 @@ the tokenizer files come from the model's own install or `--muse-tokenizer`):
 
 `--muse-draft-max N` (0 to 15) sets the draft length: **15 for tool-calling
 turns, 3 to 4 for prose**; 0 turns drafting off and the drafter is not loaded.
-Unset, it is 4 when the drafter is present. The drafter never changes the
-output: every published token is one draw of the host sampler on the same
+Unset, it is 4 when the drafter is present. `--muse-draft-adaptive` (off)
+drafts at most min(N, 2a + 3) after a round that accepted a. The drafter never
+changes the output: every published token is one draw of the host sampler on the same
 logits an undrafted run would use. The tokenizer component is
 `tokenizer.json` and `tokenizer_config.json` of the official model repository
 (`--muse-tokenizer`); the chat template is the one embedded in the GGUF (an
@@ -271,16 +364,21 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Limits
 
-- **Quantized model (0.3.0).** Measured on gfx1151 only. Q-T3 and Q-T5 fail
-  as written against llama.cpp (docs/QUALITY.md); prefill is slow (about 108
-  tokens/s at 512 tokens, 32 s for a 1925-token prompt). Context default 8192,
+- **Quantized model (0.3.0 to 0.4.0).** Measured on gfx1151 only. Against
+  llama.cpp, Q-T3 and Q-T5 (0.3.0) and the UD-Q4_K_XL L-T2 floor (0.4.0, 94.8%
+  of all positions against 97%) fail as written. The device bisection puts the
+  distance in llama.cpp's CPU arithmetic (docs/QUALITY.md). Prompt reading is
+  slow: about 105 tokens/s at 512 tokens, 31 to 35 s for a 1,925-token prompt,
+  157 s for a cold 5,877-token prompt. Attention dominates long prompts; reuse
+  of a kept prefix avoids most of it in a conversation. Context default 8192,
   maximum 32768 (only 8192 measured); one session; greedy decoding is what was
   measured; no native `tools` field (tool definitions go in the system text);
   the reasoning channel is not split; the GGUF's embedded chat template lacks
   two later changes of the official one (docs/RUNNER.md). Image input for the
   quantized model is on by default (`MUSE_GLIMMER_GGUF_IMAGE_INPUT`): its
   answer on the test image matches llama.cpp's 16 tokens as text, and the
-  K-quant projector's features are 0.138 from the official BF16 tower.
+  K-quant projector's features are 0.138 from the official BF16 tower, and
+  0.084 from llama.cpp's on the same pixels (V-L fails as written, 0.4.0).
   UD-Q6_K_XL (0.3.1): every gate written for it passes; drafted speeds are
   lower than Q4's (section "UD-Q6_K_XL").
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.

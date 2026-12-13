@@ -451,7 +451,7 @@ job that has `overlap`), serve (q6), then filing.
 | Step | Payload | max_s | need_GiB (q4/q6) | What it does and decides |
 | --- | --- | ---: | --- | --- |
 | `muse-q2-kernels` | `muse-q2-kernels.sh` | 900 | 4 | `gpu.q4_kernels` on the file: K2 (rel L2 <= 1e-5) for every (type, shape) class in the sixteen-row route, and grouped and GEMV bits equal to the single launches (and GEMV K2). The plan names 22/28/32; the test loads one tensor at a time (under 1 GB of device memory), so the real peak is declared (Deviations in the plan). |
-| `muse-q2-parity` | `muse-q2-parity.sh` | 2400 | 22 / 32 | load smoke; `gpu.q4_parity --ref-dir <REF>`; `compare_reference.py --gates L-T2,L-T3` (L-T2: 100% where llama.cpp's margin >= 1.0 and >= 97% overall; L-T3: 32 greedy ids, identical or the first difference at llama.cpp margin < 0.5); the residual distance (L-T5) and the drift against v1 reported, not gated; D1 (`gpu.dflash --ref-dir <REF>`, `--d2 report` for q5 and q6). Needs `$REF/DONE` (package M2 makes `q5v1`, `q6v1`). |
+| `muse-q2-parity` | `muse-q2-parity.sh` | 2400 | 22 / 32 | load smoke; `gpu.q4_parity --ref-dir <REF>`; `compare_reference.py --gates L-T2,L-T3` (L-T2: 100% where llama.cpp's margin >= 1.0 and >= 97% overall; L-T3: 32 greedy ids, identical or the first difference at llama.cpp margin < 0.5); the residual distance (L-T5) and the drift against v1 reported, not gated; D1 (`gpu.dflash --ref-dir <REF>`, `--d2 report` for q6). Needs `$REF/DONE` (package M2 made `q6v1`). |
 | `muse-q2-ladder` | `muse-q2-ladder.sh` | 1500 | 22 / 32 | load time; decode tokens/s without the drafter (128 greedy tokens, single-row GEMV); prefill at 512 tokens; `gpu.dflash --bench` (prose and tool turn at maxima 0, 3, 4, 8, 15); peak GTT. `python3 -I tools/ladder_table.py --q4 <dir> --q6 <dir>` builds the markdown table with the article's llama.cpp decode figures (11.65 / 7.30, in the order q4, q6) beside. |
 | `muse-q2-serve` | `muse-q2-serve.sh` | 1800 | 27 / 33 (37 with an image) | `gufo serve llm` from the SDK-route install (`MUSE_MODULES=<store dir>`): `serving_check.py` with the drafter off, then at the maxima of `MUSE_Q2_DRAFTS` (default `4`) against the undrafted texts; `gufo prompt` once; `MUSE_Q2_SERVE_BENCH=1` and `MUSE_IMAGE=<png>` add the bench and an image request. |
 | `muse-q2-url-smoke` | `muse-q2-url-smoke.sh` | 900 | 22 / 32 | serve from the module installed by URL from the tagged public commit (`MUSE_MODULES=<dir>`), drafter at 4, `serving_check.py`. |
@@ -466,3 +466,84 @@ missing, 4 a skipped test; neither is a pass. Warm the weights outside the lane
 - `tools/compare_reference.py --gates L-T2,L-T3`: the llama.cpp gates; `tools/test_compare_reference.py` checks the rules on synthetic captures.
 - `tools/ladder_table.py`: the ladder table (above).
 - `serving_check.py` and `bench_decode.py` take `--mmproj FILE` (`--muse-mmproj`): the q6 directory holds no projector.
+
+## 9a. Bisect of the distance to llama.cpp (package M6, branch `q2/bisect`)
+
+Question: is the device-to-llama.cpp residual distance that grows after layer 13 (worst 0.247) this
+engine, llama.cpp's CPU arithmetic, or the file? A neutral exact run of the llama.cpp graph decides
+(`docs/QUALITY.md`, "Bisect"). Stage the tree as `$W/muse-q2-bisect` and build it in
+`$W/muse-q2-bisect.build` as in section 1 (`NAME=muse-q2-bisect`); the new CPU-only targets are
+`muse_glimmer_exact_layers` (test-only) and, in the llama.cpp build tree, `llama_capture_layers`
+(built by the payload). Copy the three payloads to `<kit>/payloads`.
+
+| Step | Payload | max_s | need_GiB | What it does |
+| --- | --- | --- | --- | --- |
+| `muse-q2-bisect-exact` | `muse-q2-bisect-exact.sh` | 3300 | 8 | `# lane: cpu`. The exact CPU run, one layer at a time (a layer dequantized, every row of every case run through it in FP64 accumulation, freed), cases `system` and `factual` (`MUSE_BISECT_CASES`). Cut to the first case if the run passes 2,400 s (`cut.txt`, `exact.DONE`). Writes `$W/muse-q4.ref/q4layers/exact.safetensors` and `exact.DONE`. |
+| `muse-q2-bisect-llama` | `muse-q2-bisect-llama.sh` | 2700 | 8 | `# lane: cpu`. llama.cpp b11719 CPU, `l_out` of all 52 layers at every position for the same ids: `llama.safetensors` (f16 K/V, as q4v1) and `llama-kvf32.safetensors`, plus `llama.DONE`. |
+| `muse-q2-bisect` | `muse-q2-bisect.sh` | 900 | 22 | Device half (hardware round): the probe with `--taps all` and the one-layer replays on the exact residuals, then `tools/bisect_layers.py` per row set; prints the verdict. |
+
+Launch the CPU steps as in section 8 with `env LANE=cpu WAIT=3600` (two CPU jobs may run at once; they wait for
+a slot). Score by hand, on any host with numpy:
+
+    python3 -I tools/bisect_layers.py --exact q4layers/exact.safetensors --llama q4layers/llama.safetensors \
+        --bf16 <v1 capture dir> --prior-three-way docs/artifacts/q4-taps-three-way.json [--device dump.safetensors]
+    python3 -I tools/bisect_layers.py --selftest
+
+Tiny check (CPU): `muse_glimmer.exact_layers_tiny` runs the layer-at-a-time tool on the tiny GGUF and compares every layer's
+residual with the fixture capture at 1e-5.
+
+
+## 10. Release 0.4.0: the integrated branch `q2-int` (unit `muse-q2-speed`)
+
+Everything the hardware unit needs, from a checkout of branch `q2-int`. These are the steps the 0.4.0 device round
+ran (results: `docs/QUALITY.md`, "Release 0.4.0"). Placeholders as above; `LIB` holds `gufoext-muse-glimmer-30b`
+(official files, tokenizer), `gufoext-muse-glimmer-30b-unsloth-q4` and `-q6` (staged on the compute host's local
+disk; read in place, never copied into a weights directory). Captures: `$W/muse-q4.ref/{q4v1,q6v1,q4layers,img}`.
+
+### Staging paths
+
+| What | Path |
+| --- | --- |
+| staged source (no `.git`) | `$W/muse-q2-int` (and `staged-head.txt` beside the sources) |
+| build directory | `$W/muse-q2-int.build` |
+| Rust crates | `$W/muse-glimmer-gufo-extension.cargo-home` (pass `MUSE_CARGO_HOME`) |
+| SDK-route store | `$W/muse-q2-int.modules-<epoch>` (holds `home/` and `store/`; printed by `sdk-install.sh`) |
+| payloads | copy `tools/dev/payloads/{_q2.inc,muse-q2-*.sh}` to `<kit>/payloads/` |
+
+### Build commands
+
+```sh
+ssh HOST "test ! -e $W/gpu-kit/STOP"
+rsync -a --delete --exclude .git/ SRC/ HOST:$W/muse-q2-int/
+git -C SRC rev-parse HEAD | ssh HOST "cat > $W/muse-q2-int/staged-head.txt"
+ssh HOST "env W=$W NAME=muse-q2-int MUSE_CARGO_HOME=$W/muse-glimmer-gufo-extension.cargo-home \
+  sh $W/muse-q2-int/tools/dev/build.sh"                       # build.lock, -j24, MemoryMax 32G
+for q in q4 q6; do                                             # ref.lock, runtime-test, no GPU visible
+  ssh HOST "env W=$W NAME=muse-q2-int GUFO_MUSE_GLIMMER_GGUF_FILE=$LIB/gufoext-muse-glimmer-30b-unsloth-$q/Muse-Glimmer-30B-UD-${q^^}_K_XL.gguf \
+    GUFO_MUSE_GLIMMER_DFLASH=$LIB/gufoext-muse-glimmer-30b-unsloth-q4/dflash-kquant.gguf \
+    GUFO_MUSE_GLIMMER_MMPROJ=$LIB/gufoext-muse-glimmer-30b-unsloth-q4/mmproj-kquant.gguf \
+    GUFO_MUSE_GLIMMER_MODEL=$LIB/gufoext-muse-glimmer-30b \
+    sh $W/muse-q2-int/tools/dev/cpu-tests.sh"
+done
+ssh HOST "env W=$W NAME=muse-q2-int MUSE_CARGO_HOME=... sh $W/muse-q2-int/tools/dev/sdk-install.sh"   # prints the store
+```
+
+### Payloads, in the order of the unit (launch each as in section 2, in the background; `QUANT=q4|q6` and
+`MUSE_LIBRARY=<LIB>` in the `env`; exit 3 = a precondition is missing, 4 = a test skipped; neither is a pass)
+
+| # | Step | Payload | max_s | need_GiB (q4 / q6) | Decides |
+| --- | --- | --- | ---: | --- | --- |
+| S1, S2 | `muse-q2-narrow` | `muse-q2-narrow.sh` | 1800 | 22 / 32 | K2 and "narrow bits same" per class and width; tiny G-inv with `narrow_rows` on; the round profile (`--bench --profile --narrow both`), the served loop, adaptive drafting. Flips `kNarrowRowsDefault` by the rule in QUALITY |
+| S2 | `muse-q2-kernels` | `muse-q2-kernels.sh` | 900 | 4 | K2, grouped, GEMV and narrow bits on each file |
+| S3 | `muse-q2-parity` | `muse-q2-parity.sh` | 2400 | 22 / 32 | L-T2, L-T3, L-T5 (reported), D1; `MUSE_Q2_NARROW=both` repeats D1 with narrow on; with `$W/muse-q4.ref/<q>layers/exact.DONE` present, the device residual of every layer against the exact CPU run (rule G of the bisect, `tools/device_exact.py`). `MUSE_Q2_D1_ONLY=1` runs D1 alone (`MUSE_Q2_ADAPTIVE=1` adds D1 and the bench with adaptive drafting) |
+| S4 | `muse-q2-prefill` | `muse-q2-prefill.sh` | 1500 | 22 / 32 (+0.74 GB with fast) | F-1 to F-4, prefill at 512 and 1,925 both routes, `--fast-chunk 2048` once, per-stage profile. `MUSE_Q2_PREFILL_OUTPUT=bf16` runs only the probe with BF16 product output, by stage |
+| S5 | `muse-q2-agent` | `muse-q2-agent.sh` | 1800 | 28 / 38 | R-1 (engine and served), time to first token of turns 1 and 2, `MUSE_Q2_AGENT_SETTINGS` (`exact:0 exact:15`; the fast settings need the `--muse-prefill` option, which 0.4.0 does not offer) |
+| S6 | `muse-q2-ladder` | `muse-q2-ladder.sh` | 1500 | 22 / 32 | the ladder row of each file (idle host; rerun a job that has `overlap`); `MUSE_Q2_NARROW=on` measures the shipped route (`gpu.dflash --bench` defaults to narrow off); `tools/ladder_table.py` builds the table |
+| S7 | `muse-q2-bisect` | `muse-q2-bisect.sh` | 900 | 22 | device half of the bisect (needs `q4layers/exact.DONE` and `llama.DONE`, already on the host) |
+| S7 | `muse-q2-vision` | `muse-q2-vision.sh` (cpu lane, done) | 900 | 8 | the llama.cpp image capture exists; run `gpu.q4_vision --pixels ... --dump-features` then `tools/compare_image_features.py` (V-L) |
+| S8 | `muse-q2-serve` | `muse-q2-serve.sh` | 1800 | 27 / 37 | serving checks of the two ids, drafter off and at 4 (`MUSE_Q2_SERVE_BENCH=1` adds the served bench, `MUSE_IMAGE` an image request) |
+| filing | `muse-q2-url-smoke` | `muse-q2-url-smoke.sh` | 900 | 22 / 32 | by-URL install, one drafted request |
+| CPU lane | `muse-q2-ref` (q6), `muse-q2-bisect-exact`, `muse-q2-bisect-llama` | | 5400 / 3300 / 2700 | 8 | already run; outputs under `$W/muse-q4.ref` |
+
+The kernels step declares 4 GiB (one tensor on the device at a time), not the plan's 22/32. The figures in the
+`need_GiB` column are claims plus margin, not measurements.

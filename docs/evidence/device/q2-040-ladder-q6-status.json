@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-ladder",
+ "rc": 0,
+ "started": "2026-12-13T12:18:04Z",
+ "ended": "2026-12-13T12:22:42Z",
+ "peak_gtt": 28931346432,
+ "min_avail_kib": 99266820,
+ "contention": false,
+ "note": "payload finished"
+}

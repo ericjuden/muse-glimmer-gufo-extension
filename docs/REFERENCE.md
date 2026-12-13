@@ -121,6 +121,44 @@ thresholds), and `--drift-vs v1 --v1 <v1 capture>` adds the agreement of the ref
 with the BF16 capture (top-1 over all positions and over margin >= 1.0, greedy identical cases and first
 difference). The drift is information, not a gate.
 
+## The quantized reference for Q6: capture `q6v1`
+
+Release 0.3.1 and later also serve `Muse-Glimmer-30B-UD-Q6_K_XL.gguf`
+(26,265,362,976 B, sha256 `fb5f80d110c4fa932cc652e70873c0bd12c0954009038aa675e65086104c2739`). Its oracle is the
+same llama.cpp b11719 CPU build as for `q4v1` (recipe above), run on the same file the device loads. The capture
+uses the same 8 prompts, the same token ids (the ones stored in the BF16 `v1` capture; Q-T1 passes 8 of 8), the same
+taps (`l_out` 1, 13, 25, 37, 49, 51, last position), logits, 32 greedy ids with `greedy_margin` and the same capture
+tool; only the model file differs. Layout: `<ref>/q6v1/{capture.safetensors,capture.json,DONE,draft_llama.json}`.
+`capture.safetensors` sha256: `16bcc21fda6233ba4bf4b89235064e0587b03e010d894db15a10bb274aa6c6b6`.
+
+`docs/artifacts/reference-q6v1.json` is the scrubbed `capture.json`; `draft_llama-q6.json` the drafted run.
+
+Payload: `tools/dev/payloads/muse-q2-ref.sh` (CPU lane, `need_GiB` 8: the GGUF is only mapped), with
+`MUSE_Q2_FILE=q6`. The capture runs in two stages so that a cut job still leaves something usable: stage A
+(`system`, `arithmetic`, `factual`, the three shortest chat prompts) is published at once to `<ref>/<label>/` with a
+`PARTIAL` marker and no `DONE`; stage B (the other five) is merged in (`make_q4v1.py merge`), `PARTIAL` goes away and `DONE`
+is written (only with all 8 prompts and Q-T1 passing). Then the DFlash drafted run (prose, toolcall, maximum 15) runs
+for information. The drafter file is the Q4 directory's `dflash-kquant.gguf`.
+
+    runtime-test -- env MUSE_Q2_FILE=q6 LANE=cpu WAIT=3600 bash --noprofile --norc \
+      <kit>/gpu_job.sh muse-q2-ref-q6 <kit>/payloads/muse-q2-ref.sh 5400 8
+
+Checks (measured, on the compute host): `compare_reference.py --gates Q-T2,Q-T3,Q-T5` of the capture against itself
+passes all three. Information: the Q6 capture against `q4v1`: top-1 agreement over all positions 0.9807; greedy ids
+identical on 5 of 8 (`factual` at position 3, `french` at 26, `multiturn` at 4, all at a reference margin below
+0.5); the worst residual distance at the taps is 0.73, so the two files are different references and must not be
+exchanged.
+
+Drafted run (llama-server, `--spec-type draft-dflash`, maximum 15, greedy, 256 tokens), acceptance rate per drafted
+token: prose 0.22, toolcall 0.27 (Q4: 0.20 and 0.38). The drafted ids equal the plain ids for prose only;
+llama.cpp's drafted ids differ from its own undrafted ids (as for Q4), so they are an acceptance reference, not an
+id reference.
+
+**CPU decode speed, a CPU number only.** llama.cpp b11719, 16 threads, plain run, prose prompt: 1.28 tokens/s.
+Another lane job overlapped (`overlap` marker in the kit output), so this figure was measured under CPU and
+memory-bandwidth load and is not clean; the toolcall prompt (658 tokens, slower still) gave 0.72 tokens/s. It says
+nothing about the device. Prompt reading on the CPU server ran at about 1.5 tokens/s in the drafted run.
+
 ## GGUF reference (package q4/cpuref)
 
 A second, test-only oracle for the quantized file: `tools/reference/make_tiny_gguf.py`
@@ -152,3 +190,21 @@ each of which must break the comparison. `ReferenceEngine` also implements
 (package q4/ref's `llama_capture`) on the same tiny GGUF and compares last-position
 residuals, logits and greedy ids with the oracle: information, not a gate
 (`docs/artifacts/tiny-q4-llama-crosscheck.json`).
+
+## Layer-by-layer exact run and llama.cpp's `l_out` of every layer (package M6)
+
+`tools/reference/exact_layers.cpp` (target `muse_glimmer_exact_layers`, test-only, never in a provider) is the
+exact CPU run of the GGUF graph for a real file: the file is mapped read-only; for each layer it dequantizes that
+layer's tensors (about 2.3 GB of FP32 for the 30B model), runs every row of every prompt through it with the
+double-accumulating arithmetic of `reference.cpp`, and frees it; the process stays under 8 GiB. Output per prompt:
+`resid.<case>` [52][T][6656] (the residual after each layer at every position) and `ids.<case>`. The matrix product
+splits its output rows over a worker pool that the tool provides (`SetReferenceParallel`); every output is one
+sequential sum, so the result does not depend on the thread count.
+
+`llama_capture --all-layers` (also `--kv f16|f32`, `--flash auto|off`) writes the same layout from llama.cpp b11719:
+`resid.<case>` holds `l_out-0` .. `l_out-51` at every position (the last block's output is not cut to the last
+row because logits are requested at every position). It is built as a second binary, `llama_capture_layers`, in the
+same CPU-only build tree (`build_llama_capture.sh <build> <binary> <src>`), so the q4v1 tool is not replaced.
+Both files and their hashes: `docs/artifacts/exact.DONE.txt`, `llama.DONE.txt`. Payloads
+`muse-q2-bisect-exact.sh` and `muse-q2-bisect-llama.sh` (`# lane: cpu`, need 8 GiB) in `docs/RECIPES.md` section 9.
+

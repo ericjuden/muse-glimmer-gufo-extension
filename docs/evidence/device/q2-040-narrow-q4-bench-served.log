@@ -1,0 +1,111 @@
+Muse-Glimmer GGUF engine: device memory claim 16.341 GB (16340887872 bytes): weights 15.865 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15865108480 device bytes for 731 tensors as stored (F32 313, Q4_K 410, Q5_K 8); uploading
+Muse-Glimmer GGUF: uploaded 15865108480 weight bytes in 2.795266 s
+Muse-Glimmer GGUF: device reports 113624723456 bytes free after weights, caches and scratch
+Muse-Glimmer DFlash drafter: device claim 1806392320 bytes (1.806 GB): weights as stored 1618131968, binary16 K/V 168099840 for 8192 positions (20480 bytes per position), RoPE tables 4202496, activations 15958016
+Muse-Glimmer DFlash drafter: device reports 113624723456 free of 137438953472 bytes before loading
+Muse-Glimmer DFlash drafter: allocated 1618131968 device bytes for 58 tensors as stored; uploading
+Muse-Glimmer DFlash drafter: uploaded 1618131968 weight bytes in 0.397524 s
+Muse-Glimmer DFlash drafter: device reports 111754055680 bytes free after weights, K/V and scratch
+drafter: raw embedding rows, binary16 K/V, claim 1806392320 bytes, load 0.4 s; device free 111754055680 of 137438953472 bytes after both models
+route: narrow rows off, served loop, profiled
+  prose      max  0: 256 tokens,   11.35 tokens/s (prefill 0.78 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  255, ids equal to max 0
+round profile: 90 rounds, 2.82 tokens per round, 192.49 ms per round (wall)
+  verify forward      157.92 ms/round  82.0%  calls    90  rows/call  4.00
+  verify head           5.75 ms/round   3.0%  calls    90  rows/call  4.00
+  propose embed         0.05 ms/round   0.0%  calls    90  rows/call  4.00
+  propose forward      15.68 ms/round   8.1%  calls    90  rows/call  4.00
+  propose head          5.68 ms/round   3.0%  calls    90  rows/call  3.00
+  context append        2.78 ms/round   1.4%  calls    89  rows/call  2.82
+  host and other        4.63 ms/round   2.4%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 129.62 ms/round, attention 20.66 ms/round
+  target passes by rows: 4 x90
+  launch width of those passes: 16 x90
+  prose      max  3: 256 tokens,   14.69 tokens/s (prefill 0.80 s), rounds   90, drafted   270, accepted   164 (1.82 per round), steps    1, ids equal to max 0
+round profile: 86 rounds, 2.95 tokens per round, 193.46 ms per round (wall)
+  verify forward      158.23 ms/round  81.8%  calls    86  rows/call  4.98
+  verify head           5.77 ms/round   3.0%  calls    86  rows/call  4.98
+  propose embed         0.05 ms/round   0.0%  calls    86  rows/call  4.98
+  propose forward      16.07 ms/round   8.3%  calls    86  rows/call  4.98
+  propose head          5.69 ms/round   2.9%  calls    86  rows/call  3.98
+  context append        2.79 ms/round   1.4%  calls    85  rows/call  2.96
+  host and other        4.86 ms/round   2.5%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 129.77 ms/round, attention 20.77 ms/round
+  target passes by rows: 3 x1 5 x85
+  launch width of those passes: 16 x86
+  prose      max  4: 256 tokens,   15.29 tokens/s (prefill 0.80 s), rounds   86, drafted   342, accepted   168 (1.95 per round), steps    1, ids equal to max 0
+round profile: 79 rounds, 3.22 tokens per round, 201.70 ms per round (wall)
+  verify forward      164.77 ms/round  81.7%  calls    79  rows/call  8.91
+  verify head           5.84 ms/round   2.9%  calls    79  rows/call  8.91
+  propose embed         0.05 ms/round   0.0%  calls    79  rows/call  8.91
+  propose forward      17.16 ms/round   8.5%  calls    79  rows/call  8.91
+  propose head          5.70 ms/round   2.8%  calls    79  rows/call  7.91
+  context append        2.77 ms/round   1.4%  calls    78  rows/call  3.23
+  host and other        5.41 ms/round   2.7%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 128.60 ms/round, attention 28.23 ms/round
+  target passes by rows: 3 x1 8 x1 9 x77
+  launch width of those passes: 16 x79
+  prose      max  8: 256 tokens,   15.96 tokens/s (prefill 0.79 s), rounds   79, drafted   625, accepted   175 (2.22 per round), steps    1, ids equal to max 0
+round profile: 65 rounds, 3.91 tokens per round, 219.24 ms per round (wall)
+  verify forward      178.13 ms/round  81.2%  calls    65  rows/call 15.37
+  verify head           5.96 ms/round   2.7%  calls    65  rows/call 15.37
+  propose embed         0.05 ms/round   0.0%  calls    65  rows/call 15.37
+  propose forward      19.85 ms/round   9.1%  calls    65  rows/call 15.37
+  propose head          5.76 ms/round   2.6%  calls    65  rows/call 14.37
+  context append        2.78 ms/round   1.3%  calls    64  rows/call  3.94
+  host and other        6.71 ms/round   3.1%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 127.66 ms/round, attention 42.00 ms/round
+  target passes by rows: 3 x1 8 x1 9 x1 11 x1 12 x1 13 x1 15 x1 16 x58
+  launch width of those passes: 16 x65
+  prose      max 15: 256 tokens,   17.84 tokens/s (prefill 0.80 s), rounds   65, drafted   934, accepted   189 (2.91 per round), steps    1, ids equal to max 0
+  toolcall   max  0: 256 tokens,    9.37 tokens/s (prefill 6.89 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  255, ids equal to max 0
+round profile: 79 rounds, 3.22 tokens per round, 241.20 ms per round (wall)
+  verify forward      201.95 ms/round  83.7%  calls    79  rows/call  4.00
+  verify head           5.57 ms/round   2.3%  calls    79  rows/call  4.00
+  propose embed         0.05 ms/round   0.0%  calls    79  rows/call  4.00
+  propose forward      19.98 ms/round   8.3%  calls    79  rows/call  4.00
+  propose head          5.75 ms/round   2.4%  calls    79  rows/call  3.00
+  context append        2.68 ms/round   1.1%  calls    78  rows/call  3.22
+  host and other        5.21 ms/round   2.2%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 122.83 ms/round, attention 71.31 ms/round
+  target passes by rows: 4 x79
+  launch width of those passes: 16 x79
+  toolcall   max  3: 256 tokens,   13.35 tokens/s (prefill 6.95 s), rounds   79, drafted   237, accepted   175 (2.22 per round), steps    1, ids equal to max 0
+round profile: 72 rounds, 3.53 tokens per round, 244.03 ms per round (wall)
+  verify forward      202.83 ms/round  83.1%  calls    72  rows/call  4.99
+  verify head           5.60 ms/round   2.3%  calls    72  rows/call  4.99
+  propose embed         0.05 ms/round   0.0%  calls    72  rows/call  4.99
+  propose forward      21.27 ms/round   8.7%  calls    72  rows/call  4.99
+  propose head          5.78 ms/round   2.4%  calls    72  rows/call  3.99
+  context append        2.77 ms/round   1.1%  calls    71  rows/call  3.54
+  host and other        5.73 ms/round   2.3%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 123.39 ms/round, attention 71.68 ms/round
+  target passes by rows: 4 x1 5 x71
+  launch width of those passes: 16 x72
+  toolcall   max  4: 256 tokens,   14.47 tokens/s (prefill 6.98 s), rounds   72, drafted   287, accepted   182 (2.53 per round), steps    1, ids equal to max 0
+round profile: 53 rounds, 4.81 tokens per round, 272.07 ms per round (wall)
+  verify forward      224.86 ms/round  82.6%  calls    53  rows/call  8.89
+  verify head           5.63 ms/round   2.1%  calls    53  rows/call  8.89
+  propose embed         0.05 ms/round   0.0%  calls    53  rows/call  8.89
+  propose forward      25.17 ms/round   9.3%  calls    53  rows/call  8.89
+  propose head          5.80 ms/round   2.1%  calls    53  rows/call  7.89
+  context append        2.72 ms/round   1.0%  calls    52  rows/call  4.85
+  host and other        7.84 ms/round   2.9%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 120.26 ms/round, attention 96.81 ms/round
+  target passes by rows: 3 x1 9 x52
+  launch width of those passes: 16 x53
+  toolcall   max  8: 256 tokens,   17.75 tokens/s (prefill 6.99 s), rounds   53, drafted   418, accepted   202 (3.81 per round), steps    0, ids equal to max 0
+round profile: 32 rounds, 7.97 tokens per round, 332.14 ms per round (wall)
+  verify forward      270.10 ms/round  81.3%  calls    32  rows/call 15.31
+  verify head           5.76 ms/round   1.7%  calls    32  rows/call 15.31
+  propose embed         0.05 ms/round   0.0%  calls    32  rows/call 15.31
+  propose forward      34.81 ms/round  10.5%  calls    32  rows/call 15.31
+  propose head          5.84 ms/round   1.8%  calls    32  rows/call 14.31
+  context append        2.72 ms/round   0.8%  calls    31  rows/call  8.16
+  host and other       12.86 ms/round   3.9%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 116.18 ms/round, attention 145.60 ms/round
+  target passes by rows: 2 x1 8 x1 16 x30
+  launch width of those passes: 16 x32
+  toolcall   max 15: 256 tokens,   24.07 tokens/s (prefill 6.99 s), rounds   32, drafted   458, accepted   223 (6.97 per round), steps    0, ids equal to max 0
+gpu.dflash rc=0

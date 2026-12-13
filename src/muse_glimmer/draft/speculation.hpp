@@ -14,6 +14,7 @@
 
 #include "../engine.hpp"
 #include "../generation.hpp"
+#include "../gguf/round_profile.hpp"
 #include "../session.hpp"
 #include "drafter.hpp"
 
@@ -32,6 +33,13 @@ struct SpeculationOptions {
   // Rows per Engine::Append while prefilling (the arithmetic does not depend
   // on it); cancellation is checked between chunks.
   std::size_t prefill_chunk = Session::kDefaultPrefillChunk;
+  // ---- M4 (verify) ----
+  // After a round that accepted a drafts, the next drafts at most
+  // min(draft_max, 2a + 3) (gguf/draft_options.hpp AdaptiveDraftLimit).
+  bool adaptive = false;
+  // Opened and closed around every drafted round when set (benches).
+  RoundProfile* profile = nullptr;
+  // ---- end M4 (verify) ----
 };
 
 class Speculator {
