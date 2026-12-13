@@ -14,3 +14,6 @@ configuration and weight-map contract, and the engine interface. See
 ## Development
 
     tools/dev/check.sh lint
+
+The transformers reference capture, the tokenizer goldens and the parity
+scoring script are described in [docs/REFERENCE.md](docs/REFERENCE.md).
