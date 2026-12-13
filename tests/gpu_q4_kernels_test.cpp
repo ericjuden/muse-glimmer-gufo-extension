@@ -1,0 +1,301 @@
+// muse_glimmer.gpu.q4_kernels (own work, MIT): gate K2 and the per-row
+// invariance of the vendored K-quant kernels, on the real GGUF
+// (GUFO_MUSE_GLIMMER_GGUF: the directory holding the three GGUF files; exit
+// 77 when unset). Written and compiled in the code round; it runs only on a
+// gfx1151 device (labels gpu, RESOURCE_LOCK muse_glimmer_gpu), with under
+// 1 GB of device memory.
+//
+// For one tensor of every (type, shape) class of the file (all its rows; for
+// output.weight 64 rows), with a fixed FP32 input of 64 rows:
+//   K2      the sixteen-row kernel's products for the first 16 input rows
+//           against a double-precision product of the exact CPU
+//           dequantization (vendored ggml_dequant), relative L2 <= 1e-5;
+//   G-inv   the same input row placed at another position of the group,
+//           among other rows, gives the same bits;
+//   info    the four-group launch of all 64 rows against four single-group
+//           launches (bit equality is the condition for turning on
+//           GgufEngineOptions::grouped), and the single-row GEMV against the
+//           batch kernel (bit equality would allow a GEMV decode route).
+// 64 rows of token_embd: the device dequantization equals the CPU's (K2,
+// relative L2 <= 1e-5; bit equality reported) and the device embedding
+// (dequantization + weightless norm) is within 1e-6 of a double norm.
+#include <hip/hip_runtime.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "muse_glimmer/gguf/gguf_config.hpp"
+#include "muse_glimmer/gguf/gguf_files.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
+
+namespace {
+using namespace muse_glimmer;
+namespace oracle = muse_glimmer::gufo_quant;
+
+constexpr double kK2 = 1e-5;
+int failures = 0;
+
+void Expect(bool ok, const std::string& what) {
+  if (!ok) {
+    ++failures;
+    std::cout << "FAIL: " << what << "\n";
+  }
+}
+
+void Hip(hipError_t status, const char* what) {
+  if (status != hipSuccess)
+    throw std::runtime_error(std::string(what) + ": " +
+                             hipGetErrorString(status));
+}
+
+class Device {
+public:
+  explicit Device(std::size_t bytes) {
+    Hip(hipMalloc(&data_, std::max<std::size_t>(bytes, 4)), "hipMalloc");
+  }
+  ~Device() { (void)hipFree(data_); }
+  Device(const Device&) = delete;
+  Device& operator=(const Device&) = delete;
+  void Put(const void* host, std::size_t bytes) {
+    Hip(hipMemcpy(data_, host, bytes, hipMemcpyHostToDevice), "upload");
+  }
+  template<typename T>
+  std::vector<T> Get(std::size_t count) const {
+    std::vector<T> out(count);
+    Hip(hipDeviceSynchronize(), "synchronize");
+    Hip(hipMemcpy(out.data(), data_, count * sizeof(T), hipMemcpyDeviceToHost),
+        "download");
+    return out;
+  }
+  float* f() { return static_cast<float*>(data_); }
+  void* data() { return data_; }
+
+private:
+  void* data_ = nullptr;
+};
+
+void Dequantize(QuantType type, const std::uint8_t* row, float* out,
+                std::size_t k) {
+  switch (type) {
+    case QuantType::kQ8_0:
+      return oracle::DequantizeQ8_0(row, out, k);
+    case QuantType::kQ4_K:
+      return oracle::DequantizeQ4_K(row, out, k);
+    case QuantType::kQ5_K:
+      return oracle::DequantizeQ5_K(row, out, k);
+    case QuantType::kQ6_K:
+      return oracle::DequantizeQ6_K(row, out, k);
+    default:
+      break;
+  }
+  throw std::invalid_argument("not a block type");
+}
+
+std::vector<float> Input(std::size_t rows, std::size_t k, std::uint64_t seed) {
+  std::vector<float> x(rows * k);
+  std::uint64_t s = seed;
+  for (auto& v : x) {
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    // Roughly the scale of a normed activation.
+    v = static_cast<float>(static_cast<double>(s >> 11) /
+                               9007199254740992.0 * 4.0 -
+                           2.0);
+  }
+  return x;
+}
+
+bool SameBits(const std::vector<float>& a, const std::vector<float>& b) {
+  return a.size() == b.size() &&
+         std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+
+double RelL2(const std::vector<float>& got, const std::vector<double>& want) {
+  double diff = 0.0, norm = 0.0;
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    const double d = static_cast<double>(got[i]) - want[i];
+    diff += d * d;
+    norm += want[i] * want[i];
+  }
+  return std::sqrt(diff / norm);
+}
+
+std::vector<std::uint8_t> Read(std::ifstream& input, const GgufTensor& t,
+                               std::size_t first, std::size_t rows) {
+  std::vector<std::uint8_t> bytes(rows * t.row_bytes());
+  input.seekg(static_cast<std::streamoff>(t.offset + first * t.row_bytes()));
+  input.read(reinterpret_cast<char*>(bytes.data()),
+             static_cast<std::streamsize>(bytes.size()));
+  if (!input)
+    throw std::runtime_error("short read of " + t.name);
+  return bytes;
+}
+
+void Matrix(const std::string& label, const GgufTensor& t,
+            const std::vector<std::uint8_t>& bytes, std::size_t m) {
+  const std::size_t k = t.cols();
+  const auto row_bytes = t.row_bytes();
+  Device w(bytes.size());
+  w.Put(bytes.data(), bytes.size());
+  const auto x = Input(64, k, 0x5DEECE66DULL ^ k ^ m);
+  Device dx(x.size() * 4), y16(16 * m * 4), y64(64 * m * 4),
+      y64g(64 * m * 4), moved_x(16 * k * 4), moved_y(16 * m * 4),
+      gemv_y(m * 4);
+  dx.Put(x.data(), x.size() * 4);
+  // K2: the first 16 rows, one group.
+  gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y16.f(), m, k, 16, false,
+                         nullptr);
+  const auto got = y16.Get<float>(16 * m);
+  std::vector<double> want(16 * m);
+  std::vector<float> wrow(k);
+  for (std::size_t o = 0; o < m; ++o) {
+    Dequantize(t.type, bytes.data() + o * row_bytes, wrow.data(), k);
+    for (std::size_t r = 0; r < 16; ++r) {
+      double sum = 0.0;
+      for (std::size_t i = 0; i < k; ++i)
+        sum += static_cast<double>(wrow[i]) * x[r * k + i];
+      want[r * m + o] = sum;
+    }
+  }
+  const double k2 = RelL2(got, want);
+  Expect(k2 <= kK2, label + ": K2 relative L2 " + std::to_string(k2));
+
+  // G-inv: input row 3 placed at position 11 among other rows.
+  auto moved = Input(16, k, 0xA5A5ULL ^ k);
+  std::copy(x.begin() + 3 * k, x.begin() + 4 * k, moved.begin() + 11 * k);
+  moved_x.Put(moved.data(), moved.size() * 4);
+  gguf_ops::KQuantMatmul(t.type, w.data(), moved_x.f(), moved_y.f(), m, k, 16,
+                         false, nullptr);
+  const auto moved_out = moved_y.Get<float>(16 * m);
+  const bool independent =
+      std::memcmp(moved_out.data() + 11 * m, got.data() + 3 * m, m * 4) == 0;
+  Expect(independent, label + ": a row's bits depend on its group position");
+
+  // Info: four groups in one launch against single-group launches.
+  gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y64.f(), m, k, 64, false,
+                         nullptr);
+  gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y64g.f(), m, k, 64, true,
+                         nullptr);
+  const auto single = y64.Get<float>(64 * m);
+  const auto grouped = y64g.Get<float>(64 * m);
+  const bool first_group =
+      std::memcmp(single.data(), got.data(), 16 * m * 4) == 0;
+  Expect(first_group, label + ": the same group gives different bits in a "
+                              "64-row call");
+  // Info: the single-row GEMV against row 0 of the batch kernel.
+  gguf_ops::Gemv(t.type, w.data(), dx.f(), gemv_y.f(), m, k, nullptr);
+  const auto gemv = gemv_y.Get<float>(m);
+  const bool gemv_same = std::memcmp(gemv.data(), got.data(), m * 4) == 0;
+  std::printf(
+      "%-40s %6zu x %5zu %s: K2 %.3e, row independent %s, grouped bits %s, "
+      "GEMV bits %s\n",
+      label.c_str(), m, k, std::string(QuantTypeName(t.type)).c_str(), k2,
+      independent ? "yes" : "NO", SameBits(single, grouped) ? "same" : "differ",
+      gemv_same ? "same" : "differ");
+}
+
+void Embedding(const GgufTextConfig& c, const GgufTensor& t,
+               const std::vector<std::uint8_t>& bytes, std::size_t first) {
+  const std::size_t k = t.cols();
+  Device w(bytes.size()), out(64 * k * 4), normed(64 * k * 4), ids(64 * 4);
+  w.Put(bytes.data(), bytes.size());
+  gguf_ops::DequantizeRows(t.type, w.data(), t.row_bytes(), 0, 64, k, out.f(),
+                           nullptr);
+  const auto got = out.Get<float>(64 * k);
+  std::vector<float> want(64 * k);
+  for (std::size_t r = 0; r < 64; ++r)
+    Dequantize(t.type, bytes.data() + r * t.row_bytes(), want.data() + r * k,
+               k);
+  const std::vector<double> want_d(want.begin(), want.end());
+  const double k2 = RelL2(got, want_d);
+  Expect(k2 <= kK2, "token_embd rows: K2 relative L2 " + std::to_string(k2));
+  // The embedding kernel takes ids into the uploaded slice.
+  std::vector<std::uint32_t> local(64);
+  for (std::uint32_t i = 0; i < 64; ++i)
+    local[i] = i;
+  ids.Put(local.data(), 64 * 4);
+  gguf_ops::EmbedRows(t.type, w.data(), t.row_bytes(),
+                      static_cast<const std::uint32_t*>(ids.data()), normed.f(),
+                      64, k, c.rms_eps, nullptr);
+  const auto embedded = normed.Get<float>(64 * k);
+  std::vector<double> norm_want(64 * k);
+  for (std::size_t r = 0; r < 64; ++r) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < k; ++i)
+      sum += want_d[r * k + i] * want_d[r * k + i];
+    const double s = 1.0 / std::sqrt(sum / k + c.rms_eps);
+    for (std::size_t i = 0; i < k; ++i)
+      norm_want[r * k + i] = want_d[r * k + i] * s;
+  }
+  const double norm_error = RelL2(embedded, norm_want);
+  Expect(norm_error <= 1e-6,
+         "embedding norm relative L2 " + std::to_string(norm_error));
+  std::printf(
+      "token_embd rows %zu..%zu: dequantization K2 %.3e (bits %s), "
+      "embedding norm %.3e\n",
+      first, first + 63, k2, SameBits(got, want) ? "equal" : "differ",
+      norm_error);
+}
+
+int Main() {
+  const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+  if (!dir || !*dir) {
+    std::cout << "GUFO_MUSE_GLIMMER_GGUF is not set; skipped\n";
+    return 77;
+  }
+  const auto main = FindMainGguf(dir);
+  if (!main)
+    throw std::runtime_error("no muse-glimmer GGUF in GUFO_MUSE_GLIMMER_GGUF");
+  const auto files = OpenGgufFiles(*main);
+  std::ifstream input(*main, std::ios::binary);
+  if (!input)
+    throw std::runtime_error("cannot open " + main->string());
+  std::map<std::string, const GgufTensor*> classes;
+  for (const auto& t : files.tensors) {
+    if (!IsBlockType(t.type) || t.role == GgufRole::kTokenEmbd ||
+        t.role == GgufRole::kOutput)
+      continue;
+    classes.emplace(std::string(QuantTypeName(t.type)) + " " +
+                        std::to_string(t.cols()) + "x" +
+                        std::to_string(t.rows()),
+                    &t);
+  }
+  for (const auto& [key, t] : classes)
+    Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
+  const auto& head = files.Find(GgufRole::kOutput);
+  Matrix("output.weight rows 1000..1063", head, Read(input, head, 1000, 64),
+         64);
+  const auto& embd = files.Find(GgufRole::kTokenEmbd);
+  Embedding(files.config, embd, Read(input, embd, 1000, 64), 1000);
+  if (failures) {
+    std::cout << "muse_glimmer.gpu.q4_kernels: " << failures
+              << " failure(s)\n";
+    return 1;
+  }
+  std::cout << "muse_glimmer.gpu.q4_kernels: K2 pass ("
+            << classes.size() + 2 << " classes)\n";
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  try {
+    return Main();
+  } catch (const std::exception& error) {
+    std::cerr << "muse_glimmer.gpu.q4_kernels: " << error.what() << "\n";
+    return 1;
+  }
+}

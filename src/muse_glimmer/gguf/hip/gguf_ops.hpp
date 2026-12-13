@@ -1,0 +1,106 @@
+// FP32 device operations of the Muse-Glimmer GGUF engine. Own work (MIT),
+// except the K-quant products, which call the vendored Gufo kernels
+// (third_party/gufo-qwen-kernels). Every kernel here works on one row (or
+// one row and head) per work-group with a fixed reduction order, so a row's
+// result does not depend on how many rows a launch holds (requirement G-inv,
+// docs/HARDWARE.md). The operations follow llama.cpp b11719's CPU forms
+// (docs/MODEL-CONTRACTS.md, "GGUF graph"): RMS sums of squares in double,
+// mean and scale in FP32, sigmoid and SiLU as 1/(1+exp(-x)) and
+// x/(1+exp(-x)), the soft-cap as scale, 1/cap, tanh, cap.
+#pragma once
+
+#include <hip/hip_runtime.h>
+
+#include <cstddef>
+#include <cstdint>
+
+#include "muse_glimmer/gguf/gguf_config.hpp"
+
+namespace muse_glimmer::gguf_ops {
+
+// out[r] = weightless RMS norm (eps) of the dequantized row ids[r] of
+// `table` (rows of `width` values stored as `type`, `row_bytes` each).
+void EmbedRows(QuantType type, const void* table, std::size_t row_bytes,
+               const std::uint32_t* ids, float* out, std::size_t rows,
+               std::size_t width, float eps, hipStream_t stream);
+
+// The dequantized rows ids[0..rows) without any norm (the drafter's input,
+// llama.cpp src/models/dflash.cpp:947).
+void GatherRows(QuantType type, const void* table, std::size_t row_bytes,
+                const std::uint32_t* ids, float* out, std::size_t rows,
+                std::size_t width, hipStream_t stream);
+
+// Dequantized rows first..first+rows of a stored matrix (tests: K2).
+void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
+                    std::size_t first, std::size_t rows, std::size_t width,
+                    float* out, hipStream_t stream);
+
+// out = (x * 1/sqrtf(mean(x^2) + eps)) * weight per row; weight may be null
+// (weightless); out may alias in.
+void RmsNorm(const float* in, const float* weight, float* out,
+             std::size_t rows, std::size_t width, float eps,
+             hipStream_t stream);
+
+// The same per head of `dim` values, in place: values[row][head][dim] with
+// `row_stride` floats between rows; weight [dim].
+void HeadRmsNorm(float* values, const float* weight, std::size_t rows,
+                 std::size_t heads, std::size_t dim, std::size_t row_stride,
+                 float eps, hipStream_t stream);
+
+// llama.cpp NORM RoPE (pairs of adjacent values) on q [rows][q_heads][dim]
+// and k [rows][k_heads][dim], positions start..start+rows-1, FP32 tables
+// [position][dim/2].
+void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
+              std::size_t k_heads, std::size_t dim, std::size_t start,
+              const float* cosines, const float* sines, hipStream_t stream);
+
+// Stores rows of k and v ([rows][width]) at positions start.. of the caches
+// (binary16, round to nearest even, or FP32).
+void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
+             std::size_t rows, std::size_t width, std::size_t start,
+             bool fp32, hipStream_t stream);
+
+// Causal attention of q [rows][q_heads][dim] at positions start.. over the
+// cache (keys FirstKey(p, window)..p), scores scaled by `scale`, FP32
+// online softmax over fixed 64-key tiles, into out [rows][q_heads][dim].
+// Query head h reads key/value head h / (q_heads / kv_heads).
+void Attention(const float* q, const void* k_cache, const void* v_cache,
+               float* out, std::size_t rows, std::size_t start,
+               std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
+               std::size_t window, float scale, bool fp32, hipStream_t stream);
+
+// values *= 1 / (1 + exp(-gate)).
+void SigmoidMul(float* values, const float* gate, std::size_t count,
+                hipStream_t stream);
+// gate = gate / (1 + exp(-gate)) * up.
+void SwiGlu(float* gate, const float* up, std::size_t count,
+            hipStream_t stream);
+// inout += other.
+void Add(float* inout, const float* other, std::size_t count,
+         hipStream_t stream);
+// values = cap * tanh((values * scale) * (1 / cap)); cap 0: values * scale.
+void Softcap(float* values, std::size_t count, float scale, float cap,
+             hipStream_t stream);
+// Row softmax in place: exp(x - max) * (1 / sum).
+void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
+                 hipStream_t stream);
+// Row argmax, lowest index on ties.
+void ArgmaxRows(const float* values, std::size_t rows, std::size_t width,
+                std::int32_t* out, hipStream_t stream);
+
+// y [rows][m] = x [rows][k] x w^T for a stored block matrix w [m][k], through
+// the vendored sixteen-row kernel: `rows` must be a multiple of 16. With
+// `grouped`, full 64-row spans run as one four-group launch; otherwise every
+// group of sixteen is its own launch. Either way each row's bits are those of
+// a single-group launch (checked bit for bit by muse_glimmer.gpu.q4_kernels
+// for the grouped form).
+void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
+                  std::size_t m, std::size_t k, std::size_t rows, bool grouped,
+                  hipStream_t stream);
+
+// y [m] = w [m][k] x [k] through the vendored single-row GEMV (tests: the
+// decode route Gufo uses beside the batch kernel).
+void Gemv(QuantType type, const void* w, const float* x, float* y,
+          std::size_t m, std::size_t k, hipStream_t stream);
+
+}  // namespace muse_glimmer::gguf_ops

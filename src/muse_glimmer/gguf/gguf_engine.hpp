@@ -4,41 +4,18 @@
 // the CPU reference compile against it without the device code.
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <span>
 #include <string>
-#include <vector>
 
 #include "muse_glimmer/engine.hpp"
+#include "muse_glimmer/gguf/draft_host.hpp"
 
 namespace muse_glimmer {
 
 struct GgufFiles;  // gguf_files.hpp
 
-using TokenId = std::int32_t;
-
-// What a drafter needs from the target model. The GPU engine implements it
-// (GgufEngine), and so does the test-only CPU reference.
-class DraftHost {
-public:
-  virtual ~DraftHost() = default;
-
-  // The rows the target feeds its layer 0 for these ids: the token
-  // embedding (dequantized from the stored blocks) after the weightless
-  // embedding norm, FP32, ids.size() x hidden, row-major. Throws
-  // std::invalid_argument for an id outside the vocabulary.
-  virtual std::vector<float> EmbedRows(std::span<const TokenId> ids) = 0;
-
-  // Greedy ids through the target's output.weight for rows that are already
-  // normed (the drafter applies its own output norm): argmax over the
-  // vocabulary of normed_rows x output.weight^T, lowest id on ties. The
-  // target's final norm is NOT applied; the logit scale and the soft-cap are
-  // monotonic and skipped. `normed_rows` holds n_rows x hidden floats.
-  virtual std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
-                                          std::size_t n_rows) = 0;
-};
+// DraftHost and TokenId: gguf/draft_host.hpp (shared with the CPU reference).
 
 // The text engine on the device (HIP, gfx1151) for a validated main GGUF
 // (OpenGgufFiles), with a K/V cache of `context` positions (0 = the default

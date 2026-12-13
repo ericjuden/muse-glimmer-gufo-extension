@@ -195,3 +195,116 @@ on the device.
 - **Head readout:** FP32 rows are rounded to BF16, then the final norm, the
   head, the softcap, an FP32 softmax and the top k (lowest id first on ties).
   A tap of layer 51 therefore reproduces the model's own distribution.
+
+## Q4: the GGUF K-quant engine (release 0.3.0, package Q2)
+
+State at package Q2: the GGUF binding, the vendored kernels, the engine, the
+probe and three GPU tests are **written and compiled** for gfx1151; the CPU
+tests pass. **No HIP code of this engine has run.** Numbers are computed from
+the shapes unless marked measured.
+
+### What runs where
+
+| Piece | File | Device work |
+| --- | --- | --- |
+| GGUF binding (36 keys, 731 tensors) | `src/muse_glimmer/gguf/gguf_{config,files}.*` | none (CPU-tested) |
+| Chunks, key ranges, RoPE tables, memory claim | `src/muse_glimmer/gguf/gguf_plan.*` | none (CPU-tested) |
+| Device weights, as stored | `src/muse_glimmer/gguf/hip/gguf_device_model.*` | allocates all 731 tensors, then uploads the packed blocks unchanged through `WeightUpload` (descriptor only, never mapped) |
+| K-quant products | `third_party/gufo-qwen-kernels/` (vendored Gufo, MIT) via `gguf_ops::KQuantMatmul` | the sixteen-row exact kernel, wave64 |
+| FP32 row kernels | `src/muse_glimmer/gguf/hip/gguf_ops.*` | embedding dequantization, RMS norms, per-head norms, RoPE, K/V write, attention, gate, SwiGLU, soft-cap, softmax, argmax |
+| Executor (`Engine`, `DraftHost`) | `src/muse_glimmer/gguf/hip/gguf_engine_hip.*` | chunks of 64 rows, K/V cache, taps, logits, read-outs, `EmbedRows`, `HeadArgmax` |
+
+There is no dequantization at load and no hipBLASLt in this engine.
+
+### One arithmetic at every row count (G-inv)
+
+- Every projection is launched on whole groups of sixteen rows; an append of
+  1 to 15 rows (or the tail of a longer one) is padded with rows that are
+  computed and ignored. The kernel keeps each row's partial sums apart and
+  reduces them in a fixed lane order, so a row's bits do not depend on its
+  neighbours or its position in the group (checked on the device by
+  `muse_glimmer.gpu.q4_kernels`).
+- One launch per group of sixteen by default. `GgufEngineOptions::grouped`
+  (probe `--grouped 1`) runs full 64-row spans as one four-group launch
+  instead; it stays off until `q4_kernels` reports "grouped bits same" for
+  every class, because a different instantiation may contract differently.
+- Attention: one work-group per (row, query head), FP32 online softmax over
+  tiles of 64 keys starting at the row's first visible key, so the order
+  depends only on the position. Norms: one work-group per row, a fixed tree.
+- Truncate only moves the length; re-appended positions overwrite the cache
+  with the same bits.
+
+### Ordered device steps (for the GPU lane)
+
+Each step needs the one before it. All run through the GPU kit with
+`RESOURCE_LOCK muse_glimmer_gpu`.
+
+1. **Build** (done in Q2: compiled). CPU first: `muse_glimmer.gguf_files`,
+   `muse_glimmer.gguf_kquant_cpu`, and with `GUFO_MUSE_GLIMMER_GGUF` set
+   their `_real` variants.
+2. **Kernels on the real file, `ctest -R '^muse_glimmer\.gpu\.q4_kernels$'`**
+   (`GUFO_MUSE_GLIMMER_GGUF` = the directory with the three GGUF files; under
+   1 GB of device memory; a CPU double product of every class takes about a
+   minute). Gate K2: relative L2 <= 1e-5 per class; row independence must
+   hold. Read the "grouped bits" and "GEMV bits" columns: they decide the two
+   optional routes, they do not fail the test.
+3. **Tiny model, `ctest -R '^muse_glimmer\.gpu\.q4_tiny$'`** (needs Q3's
+   `tests/fixtures/tiny/tiny_q4.gguf` and `tiny_q4_capture.safetensors`;
+   exit 77 without them). Gates K1 (FP32 or binary16 K/V within 1e-4, greedy
+   equal), G-inv (1, 5, 16, all at once, mixed), truncate, and the DraftHost
+   checks.
+4. **Load smoke (probe).**
+
+       muse_glimmer_q4_probe --gguf <GGUF dir> --ids 200000,9906,11 \
+           --taps none --greedy 8 --out smoke.safetensors
+
+   Prints the claim (16.34 GB at 8192 computed, below), free memory before
+   and after, load time, prefill and decode speed.
+5. **Parity, `muse_glimmer.gpu.q4_parity`** with `GUFO_MUSE_GLIMMER_GGUF`,
+   `GUFO_MUSE_GLIMMER_Q4_REFERENCE` (the `q4v1` directory with `DONE`) and
+   `GUFO_MUSE_GLIMMER_DUMP`. It checks Q-T4 itself; then score:
+
+       python3 -I tools/compare_reference.py --reference <q4v1 dir> \
+           --device <dump> --gates Q-T2,Q-T3,Q-T5 --report report.json
+
+6. If Q-T2/Q-T3/Q-T5 fail: bisect by layer with the probe
+   (`--taps all --logits all`) against the q4v1 taps before touching a kernel.
+
+### Device memory (computed, `gguf_plan::PlanMemory`; GB = 10^9 bytes)
+
+| Part | context 8192 | context 32768 |
+| --- | ---: | ---: |
+| weights (731 tensors as stored, UD-Q4_K_XL) | 15.865 | 15.865 |
+| K/V cache, binary16 (52 x 2 x 256 x 2 B per position) | 0.436 | 1.745 |
+| RoPE cos/sin tables (FP32) | 0.004 | 0.017 |
+| activations (one 64-row chunk, FP32) | 0.020 | 0.020 |
+| head batch (16 rows of hidden and vocabulary, FP32) | 0.013 | 0.013 |
+| kept residual rows (64) | 0.002 | 0.002 |
+| **total** | **16.340** | **17.662** |
+
+With `keep_all_rows` (the parity test, the probe's `--logits all`) the kept
+rows grow to 0.218 GB at 8192 (total 16.556 GB). FP32 K/V doubles the cache.
+The plan's estimate of about 17.3 GB at 8192 included a 1 GB scratch
+allowance; the engine needs none (no hipBLASLt workspace, no score matrix).
+The kit's `need_GiB` 22 leaves room for the HIP runtime and the drafter.
+The engine logs this claim before it allocates anything; the probe prints
+the measured difference of free device memory beside it.
+
+### What a failure most likely means
+
+| Symptom | Most likely cause | First check |
+| --- | --- | --- |
+| `Muse-Glimmer GGUF ...` refusal at open | a key, tensor, type or shape the binding does not know: a different file or a new converter | the message names the key or tensor; `muse_glimmer.gguf_files_real` |
+| K2 fails for one type only | the block layout of that type in the vendored decode (scale packing, high bits) | `muse_glimmer.gguf_kquant_cpu_real` on the same bytes (CPU, bit-exact decode) |
+| K2 fails for every type | launch geometry or the wave64 build options (the kernel assumes 64-wide waves) | the compile line of `small_batch_quant16_wave64.hip` |
+| row independence fails | a cross-row dependency in the kernel or a buffer overlap between groups | rerun with one group; check `KQuantMatmul` offsets |
+| K1 fails from tap 0, K2 passes | embedding dequantization or norm, q/k norm weights, RoPE pairing (NORM, interleaved) or the RoPE base | probe taps at layer 0 against the capture; `RopeTables` |
+| K1 fails from the first full layer (tiny tap 3) | RoPE applied on a full layer, or a window on a full layer | the sliding pattern in the log |
+| K1 fails only on the `window` case | the sliding bound (`FirstKey`, keys `p - 2047..p`) | `muse_glimmer.gguf_files` mask checks |
+| K1 passes with FP32 K/V only | binary16 K/V error larger than 1e-4 on the tiny model: expected size, not a bug, if the binary16 distance is about 1e-3 | both distances are printed; Q-T2 decides for the real model |
+| G-inv fails | a kernel whose result depends on the row count: the grouped launch (turn `grouped` off), the attention tile start, or padding rows leaking (they must never be read) | the q4_kernels row-independence line; the failing mode in the test output |
+| truncate fails | a stale cache row or kept-row bookkeeping | `Truncate`/`kept_first` in `gguf_engine_hip.hip` |
+| Q-T4 fails | a race in a reduction kernel (attention LDS, argmax) | run q4_tiny G-inv twice; compute-sanitizer is not available, so add `hipDeviceSynchronize` bisection |
+| Q-T2 fails, Q-T5 passes | head side: final norm weight, logit scale before the cap, Q5_K head | probe `--logits all`; K2's `output.weight` line |
+| decode far below about 10 tokens/s | the sixteen-row padding costs more than the weight reads at one row | GEMV bits column of q4_kernels; if equal, a GEMV decode route is safe |
+| amdgpu reset or page fault | an out-of-bounds read: a cache position past the context or a head-row slice past `output.weight` | the kit's `kernel.txt`; do not create STOP |

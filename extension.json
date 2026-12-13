@@ -287,6 +287,52 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_gguf_files_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gguf_kquant_cpu_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_tiny_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_kernels_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_parity_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_q4_probe": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -357,6 +403,26 @@
     {
       "target": "muse_glimmer_gpu_lens_parity_test",
       "ctest": "muse_glimmer\\.gpu\\.lens_parity"
+    },
+    {
+      "target": "muse_glimmer_gguf_files_test",
+      "ctest": "muse_glimmer\\.gguf_files"
+    },
+    {
+      "target": "muse_glimmer_gguf_kquant_cpu_test",
+      "ctest": "muse_glimmer\\.gguf_kquant_cpu"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_tiny_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_kernels_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_kernels"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_parity_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_parity"
     }
   ],
   "test_labels": [

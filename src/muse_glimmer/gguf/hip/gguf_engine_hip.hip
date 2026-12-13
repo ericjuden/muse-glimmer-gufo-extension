@@ -1,0 +1,612 @@
+// The Muse-Glimmer GGUF executor. Own work (MIT). The structure (Impl, the
+// memory claim before allocation, chunked appends, the tap sink with a
+// synchronisation only at tapped layers, kept rows for logits) follows this
+// repository's hip/engine_hip.hip; the graph is llama.cpp b11719
+// src/models/muse-glimmer.cpp (docs/MODEL-CONTRACTS.md, "GGUF graph"); the
+// projections run through the vendored Gufo K-quant kernels
+// (third_party/gufo-qwen-kernels) via gguf_ops.
+#pragma STDC FP_CONTRACT OFF
+#pragma clang fp contract(off)
+
+#include <hip/hip_runtime.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "muse_glimmer/gguf/gguf_engine.hpp"
+#include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
+#include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/hip/native_ops.hpp"
+
+namespace muse_glimmer {
+namespace {
+using native::Check;
+namespace plan = gguf_plan;
+
+float* F(native::DeviceBuffer& buffer, std::size_t offset_floats = 0) {
+  return static_cast<float*>(buffer.data()) + offset_floats;
+}
+
+void Zero(native::DeviceBuffer& buffer) {
+  if (buffer.size())
+    Check(hipMemset(buffer.data(), 0, buffer.size()),
+          "clear Muse-Glimmer GGUF scratch");
+}
+
+std::vector<TopEntry> TopLowest(std::span<const float> p, std::size_t k) {
+  std::vector<std::int32_t> order(p.size());
+  for (std::size_t i = 0; i < p.size(); ++i)
+    order[i] = static_cast<std::int32_t>(i);
+  const auto better = [&](std::int32_t a, std::int32_t b) {
+    return p[a] > p[b] || (p[a] == p[b] && a < b);
+  };
+  k = std::min(k, p.size());
+  std::partial_sort(order.begin(), order.begin() + static_cast<long>(k),
+                    order.end(), better);
+  std::vector<TopEntry> top;
+  top.reserve(k);
+  for (std::size_t i = 0; i < k; ++i)
+    top.push_back({order[i], p[order[i]]});
+  return top;
+}
+
+}  // namespace
+
+struct GgufEngine::Impl {
+  GgufEngineOptions options;
+  GgufTextConfig t;
+  GgufLoadReport report;
+  std::size_t context = 0;
+  float scale = 0.F;
+  hipStream_t stream = nullptr;
+  std::unique_ptr<GgufDeviceModel> model;
+  std::vector<native::DeviceBuffer> keys, values;
+  native::DeviceBuffer cos_table, sin_table;
+  native::DeviceBuffer ids, overrides, x, norm, branch, q, k, v, gate,
+      attention, mlp_gate, mlp_up;
+  native::DeviceBuffer kept, head_in, head_norm, head_out, head_ids;
+  std::size_t length = 0;
+  // Kept residual rows (after the last layer, before the final norm) of the
+  // last Append: positions kept_first .. kept_first + kept_count - 1.
+  std::size_t kept_first = 0;
+  std::size_t kept_count = 0;
+  std::size_t append_rows = 0;  // rows of the last Append; 0 after Truncate
+  std::size_t last_row = 0;     // position LastLogits reads
+  bool rows_valid = false;
+  bool logits_cached = false;
+  std::vector<float> last_logits;
+
+  std::size_t H() const { return t.hidden; }
+  std::size_t QW() const { return t.q_width(); }
+  std::size_t KW() const { return t.kv_width(); }
+  std::size_t KvElement() const { return options.kv_fp32 ? 4 : 2; }
+  std::size_t KeepCapacity() const {
+    return options.keep_all_rows ? std::max(context, plan::kKeepRows)
+                                 : plan::kKeepRows;
+  }
+
+  void Log(const std::string& message) const {
+    if (options.log)
+      options.log(message);
+  }
+
+  Impl(const GgufFiles& files, GgufEngineOptions settings)
+      : options(std::move(settings)), t(files.config) {
+    if (!options.context || options.context > plan::kMaxContext)
+      throw std::invalid_argument("Muse-Glimmer GGUF context must be 1.." +
+                                  std::to_string(plan::kMaxContext));
+    context = options.context;
+    if (t.head_dim < 64 || t.head_dim > 256 || t.head_dim % 32 ||
+        t.heads % t.kv_heads || t.hidden % 16 || t.mlp % 16)
+      throw std::invalid_argument(
+          "Muse-Glimmer GGUF engine: unsupported dimensions");
+    float theta = 0.F;
+    for (std::size_t l = 0; l < t.layers; ++l) {
+      if (!t.UsesRope(l))
+        continue;
+      if (theta != 0.F && t.RopeTheta(l) != theta)
+        throw std::invalid_argument(
+            "Muse-Glimmer GGUF engine: RoPE layers with different bases");
+      theta = t.RopeTheta(l);
+    }
+    scale = 1.0F / std::sqrt(static_cast<float>(t.head_dim));
+    report.claim = plan::PlanMemory(t, files.weight_bytes, context,
+                                    options.kv_fp32, options.keep_all_rows);
+    Log(plan::DescribeMemory(report.claim, context, options.kv_fp32));
+    Check(hipMemGetInfo(&report.device_free_before, &report.device_total),
+          "query Muse-Glimmer device memory");
+    Log("Muse-Glimmer GGUF: device reports " +
+        std::to_string(report.device_free_before) + " free of " +
+        std::to_string(report.device_total) + " bytes before loading");
+    Check(hipStreamCreate(&stream), "create Muse-Glimmer GGUF stream");
+    try {
+      model = std::make_unique<GgufDeviceModel>(files, options.log);
+      report.resident_weight_bytes = model->ResidentBytes();
+      report.load_seconds = model->upload_seconds();
+      Log("Muse-Glimmer GGUF: uploaded " +
+          std::to_string(report.resident_weight_bytes) + " weight bytes in " +
+          std::to_string(report.load_seconds) + " s");
+      const auto cache_bytes = context * KW() * KvElement();
+      keys.resize(t.layers);
+      values.resize(t.layers);
+      for (std::size_t l = 0; l < t.layers; ++l) {
+        keys[l].Resize(cache_bytes);
+        values[l].Resize(cache_bytes);
+      }
+      std::vector<float> cosines, sines;
+      plan::RopeTables(theta != 0.F ? theta : t.rope_theta, t.head_dim,
+                       context, cosines, sines);
+      cos_table.Upload(std::as_bytes(std::span(cosines)));
+      sin_table.Upload(std::as_bytes(std::span(sines)));
+      Reserve();
+      Check(hipMemGetInfo(&report.device_free_after, &report.device_total),
+            "query Muse-Glimmer device memory");
+      Log("Muse-Glimmer GGUF: device reports " +
+          std::to_string(report.device_free_after) +
+          " bytes free after weights, caches and scratch");
+    } catch (...) {
+      Release();
+      throw;
+    }
+  }
+  ~Impl() { Release(); }
+
+  void Release() noexcept {
+    if (stream) {
+      (void)hipStreamSynchronize(stream);
+      (void)hipStreamDestroy(stream);
+      stream = nullptr;
+    }
+  }
+
+  void Reserve() {
+    const auto r = plan::kChunkRows;
+    const auto f = sizeof(float);
+    ids.Resize(r * 4);
+    x.Resize(r * H() * f);
+    norm.Resize(r * H() * f);
+    branch.Resize(r * H() * f);
+    q.Resize(r * QW() * f);
+    gate.Resize(r * QW() * f);
+    attention.Resize(r * QW() * f);
+    k.Resize(r * KW() * f);
+    v.Resize(r * KW() * f);
+    mlp_gate.Resize(r * t.mlp * f);
+    mlp_up.Resize(r * t.mlp * f);
+    overrides.Resize(r * H() * f);
+    kept.Resize(KeepCapacity() * H() * f);
+    head_in.Resize(plan::kHeadRows * H() * f);
+    head_norm.Resize(plan::kHeadRows * H() * f);
+    head_out.Resize(plan::kHeadRows * t.vocab * f);
+    head_ids.Resize(plan::kHeadRows * 4);
+    // Padding rows of a group of sixteen are computed and ignored; clearing
+    // once keeps them finite and the runs reproducible.
+    for (auto* buffer : {&x, &norm, &branch, &q, &gate, &attention, &k, &v,
+                         &mlp_gate, &mlp_up, &kept, &head_in, &head_norm})
+      Zero(*buffer);
+  }
+
+  void Project(const GgufDeviceTensor& w, const float* in, float* out,
+               std::size_t padded_rows) {
+    gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
+                           padded_rows, options.grouped, stream);
+  }
+
+  void Layer(std::size_t l, const plan::Chunk& c) {
+    const auto L = static_cast<int>(l);
+    const auto& m = *model;
+    const auto rows = c.rows;
+    const auto padded = plan::PaddedRows(rows);
+    const auto eps = t.rms_eps;
+    const auto post = t.post_norm_eps;
+    // muse-glimmer.cpp:91-139: attn_norm, q/k/v and the gate from the same
+    // normed rows, RMS q/k norms with their weights, RoPE on sliding layers,
+    // attention, sigmoid gate, output projection.
+    gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows,
+                      H(), eps, stream);
+    Project(m.Get(GgufRole::kAttnQ, L), F(norm), F(q), padded);
+    Project(m.Get(GgufRole::kAttnK, L), F(norm), F(k), padded);
+    Project(m.Get(GgufRole::kAttnV, L), F(norm), F(v), padded);
+    Project(m.Get(GgufRole::kAttnGate, L), F(norm), F(gate), padded);
+    gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
+                          t.heads, t.head_dim, QW(), eps, stream);
+    gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
+                          t.kv_heads, t.head_dim, KW(), eps, stream);
+    if (t.UsesRope(l))
+      gguf_ops::RopeNorm(F(q), F(k), rows, t.heads, t.kv_heads, t.head_dim,
+                         c.start, F(cos_table), F(sin_table), stream);
+    gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
+                      c.start, options.kv_fp32, stream);
+    gguf_ops::Attention(F(q), keys[l].data(), values[l].data(), F(attention),
+                        rows, c.start, t.heads, t.kv_heads, t.head_dim,
+                        t.Sliding(l) ? t.window : 0, scale, options.kv_fp32,
+                        stream);
+    gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
+    Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), padded);
+    // :141-150 post-attention norm (eps 1e-8), residual add.
+    gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
+                      F(branch), rows, H(), post, stream);
+    gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+    // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
+    gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
+                      H(), eps, stream);
+    Project(m.Get(GgufRole::kFfnGate, L), F(norm), F(mlp_gate), padded);
+    Project(m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up), padded);
+    gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
+    Project(m.Get(GgufRole::kFfnDown, L), F(mlp_gate), F(branch), padded);
+    gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
+                      F(branch), rows, H(), post, stream);
+    gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+  }
+
+  // FP32 copy of tapped rows to the host; the only synchronisation inside a
+  // forward.
+  void Tap(float* destination, std::size_t first_row, std::size_t rows) {
+    Check(hipMemcpyAsync(destination, F(x, first_row * H()),
+                         rows * H() * sizeof(float), hipMemcpyDeviceToHost,
+                         stream),
+          "read Muse-Glimmer GGUF tap");
+    Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF tap");
+  }
+
+  void CheckIds(std::span<const std::int32_t> tokens) const {
+    for (const auto id : tokens)
+      if (id < 0 || static_cast<std::size_t>(id) >= t.vocab)
+        throw std::invalid_argument("Muse-Glimmer token id " +
+                                    std::to_string(id) +
+                                    " outside the vocabulary");
+  }
+
+  void UploadIds(std::span<const std::int32_t> tokens) {
+    std::vector<std::uint32_t> host(tokens.begin(), tokens.end());
+    ids.Resize(host.size() * 4);
+    // hipMemcpy orders after earlier work on this blocking stream.
+    Check(hipMemcpy(ids.data(), host.data(), host.size() * 4,
+                    hipMemcpyHostToDevice),
+          "upload Muse-Glimmer GGUF ids");
+  }
+
+  // muse-glimmer.cpp:68-69: the dequantized embedding row, then the
+  // weightless RMS norm (no embedding scale).
+  void Embed(std::size_t first, std::size_t rows, float* out) {
+    const auto& e = model->Get(GgufRole::kTokenEmbd);
+    gguf_ops::EmbedRows(e.type, e.data, e.row_bytes,
+                        static_cast<const std::uint32_t*>(ids.data()) + first,
+                        out, rows, H(), t.rms_eps, stream);
+  }
+
+  void Append(std::span<const std::int32_t> tokens, const AppendOptions& opts,
+              TapOutput* taps) {
+    const auto chunks = plan::SplitAppend(length, tokens.size(), context);
+    CheckIds(tokens);
+    const auto n = tokens.size();
+    std::vector<std::size_t> override_index;
+    for (const auto& o : opts.overrides) {
+      if (o.index >= n)
+        throw std::invalid_argument(
+            "Muse-Glimmer embedding override outside the appended ids");
+      if (o.row.size() != H())
+        throw std::invalid_argument(
+            "Muse-Glimmer embedding override row has the wrong width");
+      if (std::find(override_index.begin(), override_index.end(), o.index) !=
+          override_index.end())
+        throw std::invalid_argument(
+            "Muse-Glimmer embedding override index repeated");
+      override_index.push_back(o.index);
+    }
+    if (opts.taps.layer_mask >> t.layers)
+      throw std::invalid_argument("Muse-Glimmer tap layer outside the model");
+    if (opts.taps.Any() && !taps)
+      throw std::invalid_argument("Muse-Glimmer taps requested without output");
+    if (!n)
+      return;
+    UploadIds(tokens);
+    if (!opts.overrides.empty()) {
+      std::vector<float> host(opts.overrides.size() * H());
+      for (std::size_t j = 0; j < opts.overrides.size(); ++j)
+        std::copy(opts.overrides[j].row.begin(), opts.overrides[j].row.end(),
+                  host.begin() + static_cast<long>(j * H()));
+      overrides.Resize(host.size() * sizeof(float));
+      Check(hipMemcpy(overrides.data(), host.data(), host.size() * 4,
+                      hipMemcpyHostToDevice),
+            "upload Muse-Glimmer embedding overrides");
+    }
+    if (taps) {
+      taps->rows = opts.taps.rows == TapRows::kLast ? 1 : n;
+      taps->hidden = H();
+      taps->layers.clear();
+      for (std::size_t l = 0; l < t.layers; ++l)
+        if (opts.taps.Wants(l))
+          taps->layers.push_back({l, std::vector<float>(taps->rows * H())});
+    }
+    rows_valid = false;
+    logits_cached = false;
+    append_rows = 0;
+    const auto keep = options.keep_all_rows ? n : std::min(n, plan::kKeepRows);
+    const auto keep_begin = n - keep;  // append-relative
+    if (keep > KeepCapacity())
+      throw std::logic_error("Muse-Glimmer GGUF: kept rows exceed capacity");
+    for (std::size_t ci = 0; ci < chunks.size(); ++ci) {
+      const auto& c = chunks[ci];
+      const bool last_chunk = ci + 1 == chunks.size();
+      Embed(c.begin, c.rows, F(x));
+      for (std::size_t j = 0; j < opts.overrides.size(); ++j) {
+        const auto index = opts.overrides[j].index;
+        if (index < c.begin || index >= c.begin + c.rows)
+          continue;
+        Check(hipMemcpyAsync(F(x, (index - c.begin) * H()),
+                             F(overrides, j * H()), H() * sizeof(float),
+                             hipMemcpyDeviceToDevice, stream),
+              "place Muse-Glimmer embedding override");
+      }
+      std::size_t tap_index = 0;
+      for (std::size_t l = 0; l < t.layers; ++l) {
+        Layer(l, c);
+        if (!opts.taps.Wants(l))
+          continue;
+        auto& out = taps->layers[tap_index++].values;
+        if (opts.taps.rows == TapRows::kAll)
+          Tap(out.data() + c.begin * H(), 0, c.rows);
+        else if (last_chunk)
+          Tap(out.data(), c.rows - 1, 1);
+      }
+      const auto from = std::max(c.begin, keep_begin);
+      const auto to = c.begin + c.rows;
+      if (from < to)
+        Check(hipMemcpyAsync(F(kept, (from - keep_begin) * H()),
+                             F(x, (from - c.begin) * H()),
+                             (to - from) * H() * sizeof(float),
+                             hipMemcpyDeviceToDevice, stream),
+              "keep Muse-Glimmer GGUF rows");
+    }
+    kept_first = length + keep_begin;
+    kept_count = keep;
+    length += n;
+    append_rows = n;
+    last_row = length - 1;
+    rows_valid = true;
+  }
+
+  void Truncate(std::size_t n) {
+    if (n > length)
+      throw std::invalid_argument("Muse-Glimmer truncate past the length");
+    if (n == length)
+      return;
+    length = n;
+    append_rows = 0;
+    logits_cached = false;
+    if (rows_valid && n > 0 && n - 1 >= kept_first &&
+        n - 1 < kept_first + kept_count)
+      last_row = n - 1;
+    else
+      rows_valid = false;
+  }
+
+  // Final norm (muse-glimmer.cpp:180), head (:185), logit scale (:186) and
+  // soft-cap (:189-193) of `rows` FP32 residual rows (at most 16) into
+  // head_out.
+  void Head(const float* residual, std::size_t rows) {
+    const auto& out = model->Get(GgufRole::kOutput);
+    gguf_ops::RmsNorm(residual, model->Get(GgufRole::kOutputNorm).f32(),
+                      F(head_norm), rows, H(), t.rms_eps, stream);
+    gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
+                           out.rows, out.cols, plan::kHeadRows, false, stream);
+    gguf_ops::Softcap(F(head_out), rows * t.vocab, t.logit_scale, t.softcap,
+                      stream);
+  }
+
+  void ReadHead(float* destination, std::size_t rows) {
+    Check(hipMemcpyAsync(destination, F(head_out),
+                         rows * t.vocab * sizeof(float), hipMemcpyDeviceToHost,
+                         stream),
+          "read Muse-Glimmer GGUF logits");
+    Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF logits");
+  }
+
+  std::vector<float> LastLogits() {
+    if (!rows_valid)
+      throw std::logic_error(
+          "Muse-Glimmer logits are not available: append first");
+    if (!logits_cached) {
+      last_logits.resize(t.vocab);
+      Head(F(kept, (last_row - kept_first) * H()), 1);
+      ReadHead(last_logits.data(), 1);
+      logits_cached = true;
+    }
+    return last_logits;
+  }
+
+  std::vector<float> AllLogits() {
+    if (!rows_valid || !append_rows)
+      throw std::logic_error(
+          "Muse-Glimmer logits are not available: append first");
+    if (kept_count != append_rows)
+      throw std::logic_error(
+          "Muse-Glimmer GGUF AllLogits: the last append had more than 64 "
+          "rows; open the engine with keep_all_rows");
+    std::vector<float> result(kept_count * t.vocab);
+    for (std::size_t first = 0; first < kept_count;
+         first += plan::kHeadRows) {
+      const auto rows = std::min(plan::kHeadRows, kept_count - first);
+      Head(F(kept, first * H()), rows);
+      ReadHead(result.data() + first * t.vocab, rows);
+    }
+    return result;
+  }
+
+  std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float> rows,
+                                                 std::size_t count,
+                                                 std::size_t top) {
+    if (rows.size() != count * H())
+      throw std::invalid_argument(
+          "Muse-Glimmer readout rows have the wrong size");
+    if (!top || top > t.vocab)
+      throw std::invalid_argument("Muse-Glimmer readout k out of range");
+    std::vector<std::vector<TopEntry>> result;
+    result.reserve(count);
+    std::vector<float> probabilities(plan::kHeadRows * t.vocab);
+    for (std::size_t first = 0; first < count; first += plan::kHeadRows) {
+      const auto n = std::min(plan::kHeadRows, count - first);
+      Check(hipMemcpy(head_in.data(), rows.data() + first * H(),
+                      n * H() * sizeof(float), hipMemcpyHostToDevice),
+            "upload Muse-Glimmer readout rows");
+      Head(F(head_in), n);
+      gguf_ops::SoftmaxRows(F(head_out), n, t.vocab, stream);
+      ReadHead(probabilities.data(), n);
+      for (std::size_t r = 0; r < n; ++r)
+        result.push_back(TopLowest(
+            std::span<const float>(probabilities.data() + r * t.vocab,
+                                   t.vocab),
+            top));
+    }
+    return result;
+  }
+
+  std::vector<float> EmbedRows(std::span<const TokenId> tokens, bool normed) {
+    CheckIds(tokens);
+    std::vector<float> result(tokens.size() * H());
+    if (tokens.empty())
+      return result;
+    UploadIds(tokens);
+    const auto& e = model->Get(GgufRole::kTokenEmbd);
+    for (std::size_t first = 0; first < tokens.size();
+         first += plan::kChunkRows) {
+      const auto n = std::min(plan::kChunkRows, tokens.size() - first);
+      if (normed)
+        Embed(first, n, F(norm));
+      else
+        gguf_ops::GatherRows(
+            e.type, e.data, e.row_bytes,
+            static_cast<const std::uint32_t*>(ids.data()) + first, F(norm), n,
+            H(), stream);
+      Check(hipMemcpyAsync(result.data() + first * H(), F(norm),
+                           n * H() * sizeof(float), hipMemcpyDeviceToHost,
+                           stream),
+            "read Muse-Glimmer GGUF embedding rows");
+      Check(hipStreamSynchronize(stream),
+            "wait for Muse-Glimmer GGUF embedding rows");
+    }
+    return result;
+  }
+
+  // output.weight only (muse-glimmer.cpp:185): no final norm, no logit scale
+  // and no soft-cap (both monotonic); lowest id on ties.
+  std::vector<TokenId> HeadArgmax(std::span<const float> rows,
+                                  std::size_t count) {
+    if (rows.size() != count * H())
+      throw std::invalid_argument(
+          "Muse-Glimmer HeadArgmax rows have the wrong size");
+    const auto& out = model->Get(GgufRole::kOutput);
+    std::vector<TokenId> result(count);
+    for (std::size_t first = 0; first < count; first += plan::kHeadRows) {
+      const auto n = std::min(plan::kHeadRows, count - first);
+      Check(hipMemcpy(head_norm.data(), rows.data() + first * H(),
+                      n * H() * sizeof(float), hipMemcpyHostToDevice),
+            "upload Muse-Glimmer HeadArgmax rows");
+      gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
+                             out.rows, out.cols, plan::kHeadRows, false,
+                             stream);
+      gguf_ops::ArgmaxRows(F(head_out), n, t.vocab,
+                           static_cast<std::int32_t*>(head_ids.data()),
+                           stream);
+      Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
+                           hipMemcpyDeviceToHost, stream),
+            "read Muse-Glimmer HeadArgmax ids");
+      Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer HeadArgmax");
+    }
+    return result;
+  }
+};
+
+GgufEngine::GgufEngine(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+GgufEngine::~GgufEngine() = default;
+
+std::unique_ptr<GgufEngine> GgufEngine::Open(const GgufFiles& files,
+                                             const GgufEngineOptions& options) {
+  return std::unique_ptr<GgufEngine>(
+      new GgufEngine(std::make_unique<Impl>(files, options)));
+}
+
+void GgufEngine::Reset() {
+  impl_->length = 0;
+  impl_->append_rows = 0;
+  impl_->rows_valid = false;
+  impl_->logits_cached = false;
+}
+void GgufEngine::Append(std::span<const std::int32_t> ids,
+                        const AppendOptions& options, TapOutput* taps) {
+  impl_->Append(ids, options, taps);
+}
+void GgufEngine::Truncate(std::size_t n) {
+  impl_->Truncate(n);
+}
+std::vector<float> GgufEngine::LastLogits() {
+  return impl_->LastLogits();
+}
+std::vector<float> GgufEngine::AllLogits() {
+  return impl_->AllLogits();
+}
+std::vector<std::vector<TopEntry>> GgufEngine::HeadReadout(
+    std::span<const float> rows, std::size_t count, std::size_t k) {
+  return impl_->HeadReadout(rows, count, k);
+}
+std::size_t GgufEngine::ContextLimit() const {
+  return impl_->context;
+}
+std::size_t GgufEngine::Length() const {
+  return impl_->length;
+}
+std::vector<float> GgufEngine::EmbedRows(std::span<const TokenId> ids) {
+  return impl_->EmbedRows(ids, true);
+}
+
+std::vector<float> GgufEngine::RawEmbedRows(std::span<const TokenId> ids) {
+  return impl_->EmbedRows(ids, false);
+}
+std::vector<TokenId> GgufEngine::HeadArgmax(std::span<const float> normed_rows,
+                                            std::size_t n_rows) {
+  return impl_->HeadArgmax(normed_rows, n_rows);
+}
+const GgufTextConfig& GgufEngine::config() const {
+  return impl_->t;
+}
+const GgufEngineOptions& GgufEngine::options() const {
+  return impl_->options;
+}
+const GgufLoadReport& GgufEngine::load_report() const {
+  return impl_->report;
+}
+void GgufEngine::Synchronize() {
+  Check(hipStreamSynchronize(impl_->stream),
+        "wait for Muse-Glimmer GGUF stream");
+}
+
+std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
+                                         std::uint32_t context,
+                                         std::string* error) {
+  try {
+    GgufEngineOptions options;
+    options.context = context ? context : gguf_plan::kDefaultContext;
+    // The device memory claim goes to the server log before any allocation.
+    options.log = [](std::string_view line) {
+      std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),
+                   line.data());
+    };
+    return GgufEngine::Open(files, options);
+  } catch (const std::exception& failure) {
+    if (error)
+      *error = failure.what();
+  } catch (...) {
+    if (error)
+      *error = "Muse-Glimmer GGUF engine: unknown failure";
+  }
+  return nullptr;
+}
+
+}  // namespace muse_glimmer

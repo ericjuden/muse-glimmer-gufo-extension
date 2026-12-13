@@ -486,6 +486,149 @@ if(TARGET muse_glimmer_gpu_lens_parity_test)
 endif()
 # ---- end P7 ----------------------------------------------------------------
 
+# ---- Q2 (muse-q4-engine): GGUF K-quant engine -------------------------------
+# The quantized text engine: the GGUF binding (src/muse_glimmer/gguf/), the
+# vendored Gufo K-quant kernels (third_party/gufo-qwen-kernels, MIT, Gufo
+# v0.41.0 06aea4c) and the engine (src/muse_glimmer/gguf/hip/). Our own device
+# code keeps P4's options (no FP contraction, correctly rounded FP32 division
+# and square root). The vendored kernels keep the donor's options per file
+# (Gufo src/families/qwen/kernels/CMakeLists.txt): the sixteen-row kernel
+# wave64 with iterative-ILP scheduling and line tables only, the GEMV units
+# none (wave32, the compiler's default contraction). CreateGgufEngine
+# (gguf/gguf_engine.hpp) is defined where MUSE_GLIMMER_HAVE_GGUF_ENGINE is.
+set(_muse_glimmer_gguf_cpu
+  "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/gguf_config.cpp"
+  "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/gguf_files.cpp"
+  "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/gguf_plan.cpp")
+set(_muse_glimmer_gguf_oracle
+  "${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/ggml_dequant.cpp")
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE ${_muse_glimmer_gguf_cpu})
+  target_include_directories(gufo_muse_glimmer_hip PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}")
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES
+      src/muse_glimmer/gguf/hip/gguf_ops.hip
+      src/muse_glimmer/gguf/hip/gguf_device_model.hip
+      src/muse_glimmer/gguf/hip/gguf_engine_hip.hip
+    OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hip
+    OPTIONS -mwavefrontsize64 -gline-tables-only -Xarch_device
+            -mllvm=-amdgpu-sched-strategy=iterative-ilp)
+  gufo_extension_hip_sources(gufo_muse_glimmer_hip
+    SOURCES
+      third_party/gufo-qwen-kernels/gemv_quant.hip
+      third_party/gufo-qwen-kernels/gemv.hip)
+  target_compile_definitions(gufo_muse_glimmer_hip PRIVATE MUSE_GLIMMER_HAVE_GGUF_ENGINE=1)
+endif()
+# The vendored kernels ship inside the provider: their MIT licence goes with
+# the extension's own (THIRD_PARTY_NOTICES.md).
+install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/third_party/gufo-qwen-kernels/LICENSE"
+  DESTINATION share/licenses/gufo/extensions/muse_glimmer
+  RENAME gufo-qwen-kernels-LICENSE)
+
+# CPU: the GGUF binding on in-memory images (every refusal), the engine's
+# chunking, key ranges, RoPE tables and memory claim; with --real the real
+# file's 731 tensors (GUFO_MUSE_GLIMMER_GGUF, else exit 77).
+gufo_extension_target(
+  NAME muse_glimmer_gguf_files_test
+  SOURCES tests/gguf_files_test.cpp ${_muse_glimmer_gguf_cpu}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_gguf_files_test)
+  target_include_directories(muse_glimmer_gguf_files_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.gguf_files COMMAND muse_glimmer_gguf_files_test)
+  set_tests_properties(muse_glimmer.gguf_files PROPERTIES LABELS "muse_glimmer;cpu;gguf")
+  add_test(NAME muse_glimmer.gguf_files_real COMMAND muse_glimmer_gguf_files_test --real)
+  set_tests_properties(muse_glimmer.gguf_files_real PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;real" SKIP_RETURN_CODE 77)
+endif()
+
+# CPU mirror of the kernels: llama.cpp's dequantization (transcribed), the
+# vendored test-only oracle and the vendored device decode bit for bit on
+# hand-built blocks; host mirrors of the kernels' summation order. With --real
+# the same on bytes of every (type, shape) class of the real file. TEST-ONLY:
+# ggml_dequant.cpp is never a source of a provider target.
+gufo_extension_target(
+  NAME muse_glimmer_gguf_kquant_cpu_test
+  SOURCES tests/gguf_kquant_cpu_test.cpp ${_muse_glimmer_gguf_cpu} ${_muse_glimmer_gguf_oracle}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_gguf_kquant_cpu_test)
+  target_include_directories(muse_glimmer_gguf_kquant_cpu_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  set_source_files_properties(
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/gguf_kquant_cpu_test.cpp"
+    ${_muse_glimmer_gguf_oracle}
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  add_test(NAME muse_glimmer.gguf_kquant_cpu COMMAND muse_glimmer_gguf_kquant_cpu_test)
+  set_tests_properties(muse_glimmer.gguf_kquant_cpu PROPERTIES LABELS "muse_glimmer;cpu;gguf;kernels")
+  add_test(NAME muse_glimmer.gguf_kquant_cpu_real COMMAND muse_glimmer_gguf_kquant_cpu_test --real)
+  set_tests_properties(muse_glimmer.gguf_kquant_cpu_real PROPERTIES
+    LABELS "muse_glimmer;cpu;gguf;kernels;real" SKIP_RETURN_CODE 77)
+endif()
+
+# GPU (gfx1151): written and compiled; run only by the GPU lane.
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_tiny_test
+  SOURCES tests/gpu_q4_tiny_test.cpp ${_muse_glimmer_gguf_oracle}
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_tiny_test)
+  target_include_directories(muse_glimmer_gpu_q4_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Q3's tiny K-quant fixture (tiny_q4.gguf, tiny_q4_capture.safetensors);
+  # exit 77 (skipped) while it is absent.
+  add_test(NAME muse_glimmer.gpu.q4_tiny COMMAND muse_glimmer_gpu_q4_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.gpu.q4_tiny PROPERTIES
+    LABELS "muse_glimmer;gpu;engine;q4;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_kernels_test
+  SOURCES tests/gpu_q4_kernels_test.cpp ${_muse_glimmer_gguf_oracle}
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_kernels_test)
+  target_include_directories(muse_glimmer_gpu_q4_kernels_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_GGUF; exit 77 (skipped) when it is unset.
+  add_test(NAME muse_glimmer.gpu.q4_kernels COMMAND muse_glimmer_gpu_q4_kernels_test)
+  set_tests_properties(muse_glimmer.gpu.q4_kernels PROPERTIES
+    LABELS "muse_glimmer;gpu;q4;kernels;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_gpu_q4_parity_test
+  SOURCES tests/gpu_q4_parity_test.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_gpu_q4_parity_test)
+  target_include_directories(muse_glimmer_gpu_q4_parity_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  # Reads GUFO_MUSE_GLIMMER_GGUF and GUFO_MUSE_GLIMMER_Q4_REFERENCE; exit 77
+  # (skipped) when either is unset.
+  add_test(NAME muse_glimmer.gpu.q4_parity COMMAND muse_glimmer_gpu_q4_parity_test)
+  set_tests_properties(muse_glimmer.gpu.q4_parity PROPERTIES
+    LABELS "muse_glimmer;gpu;parity;q4;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_q4_probe
+  SOURCES tools/muse_glimmer_q4_probe.cpp
+  LINK_LIBRARIES gufo_muse_glimmer_hip gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host
+)
+if(TARGET muse_glimmer_q4_probe)
+  target_include_directories(muse_glimmer_q4_probe PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+endif()
+# ---- end Q2 (muse-q4-engine) -------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

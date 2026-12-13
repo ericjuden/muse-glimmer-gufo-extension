@@ -79,6 +79,22 @@ Adapted files, all by the same author:
 - `src/muse_glimmer/vision/session_hook.cpp`: the image prompt context
   (placeholder ids plus FP32 rows) follows granite `bbb2157d`.
 
+- `third_party/gufo-qwen-kernels/` (release 0.3.0): vendored from Gufo
+  v0.41.0 at `06aea4c2a05a199eb053e10a14ec6ee4b858673f` (MIT):
+  `src/families/qwen/hip_common/quant_ops.hpp`,
+  `src/families/qwen/kernels/{small_batch_gemm.hpp, small_batch_quant16_wave64.hpp,
+  small_batch_quant16_wave64.hip, gemv_quant.hip, gemv.hip}`, the
+  declarations of `kernels/ops/gemm.hpp` they need, and (test only)
+  `src/runtime/quant/ggml_dequant.{hpp,cpp}`. Cut to F32, Q4_K, Q5_K, Q6_K
+  and Q8_0; namespace `muse_glimmer::gufo_kernels`; arithmetic unchanged.
+  Per-file changes are in each header and in that directory's `README.md`.
+- `src/muse_glimmer/gguf/` and `gguf/hip/` (release 0.3.0): own work. The
+  graph follows llama.cpp tag `b11719` (`5aeac37a3`, MIT),
+  `src/models/muse-glimmer.cpp` and the hparams code it uses, as a
+  specification (no code copied); `docs/MODEL-CONTRACTS.md` ("GGUF graph")
+  cites file and line. The engine structure follows this repository's
+  `hip/engine_hip.hip`; the weight upload follows `hip/device_model.hip`.
+
 Reference implementation of the lens (specification only, no code copied): `hijohnnylin/neuronpedia` @ `7724688`
 (`neuronpedia_utils/jlens/`) and `anthropics/jacobian-lens`.
 

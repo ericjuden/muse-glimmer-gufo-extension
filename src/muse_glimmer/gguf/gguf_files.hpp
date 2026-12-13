@@ -85,7 +85,7 @@ struct GgufFiles {
   std::uint64_t weight_bytes = 0;
 
   const GgufTensor& Find(GgufRole role, int layer = -1) const;
-  // "Q4_K 410, Q5_K 8, F32 313" in ascending type code order.
+  // "F32 313, Q4_K 410, Q5_K 8": ascending type code order.
   std::string TypeSummary() const;
 };
 

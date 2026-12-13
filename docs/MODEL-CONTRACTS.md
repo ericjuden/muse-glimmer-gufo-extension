@@ -235,3 +235,95 @@ window split is load-bearing.
 `model.vision_adapter.fc{1,2}.weight` and `model.vision_projection.weight` are
 in shard 2 (about 0.14 GB). The device reads each tensor with `pread` in
 chunks of at most 16 MiB and uploads it once, on the first image request.
+
+## GGUF graph (release 0.3.0, the K-quant engine)
+
+Own work (MIT). Specification: llama.cpp tag `b11719` (commit `5aeac37a3`,
+MIT). File and line numbers below refer to that tag; nothing is copied into a
+provider source. Implemented on the device by `src/muse_glimmer/gguf/hip/`
+(`gguf_engine_hip.hip`, `gguf_ops.hip`) over the stored K-quant blocks;
+bound by `src/muse_glimmer/gguf/gguf_{config,files}.*`. Evidence label:
+**read** (from the source) unless marked **measured**.
+
+### Metadata and tensors
+
+| Item | llama.cpp b11719 | Engine |
+| --- | --- | --- |
+| Keys read | `src/models/muse-glimmer.cpp:3-19` (rms eps, sliding window, optional soft-cap, logit scale, optional `rope.freq_base_swa`, sliding pattern default 4) plus the common keys of `llama_model_base` | `ParseGgufConfig` accepts exactly these under `muse-glimmer.` (plus `vocab_size`, `rope.dimension_count`); any other `muse-glimmer.*` key or any unknown prefix is refused; `general.*`, `tokenizer.*`, `quantize.*` are accepted |
+| Sliding pattern | `src/llama-model.cpp:3905-3912` reads a per-layer bool array first, else a scalar `n`; `src/llama-hparams.cpp:14-15`: `is_swa = n == 0 \|\| il % n < n - 1` | both forms; the unsloth file has the scalar 4 (**measured**), the b11719 converter writes the array (`conversion/muse_glimmer.py:51`); layer `l` is full attention when `l % 4 == 3` |
+| Tensors | `src/models/muse-glimmer.cpp:21-55`: `token_embd`, `output_norm`, `output` and 14 per layer | 731 = 3 + 14 x 52 checked by name, dimensions (ggml order), type and byte size; matrices Q4_K, Q5_K, Q6_K or Q8_0, norm weights F32; the UD-Q4_K_XL file is Q4_K 410, Q5_K 8 (`output.weight`, `blk.45-51.attn_output`), F32 313 (**measured**) |
+| Norm weights | `conversion/muse_glimmer.py:31-33, 54-56`: the four layer norms are stored as `1 + w`, the final norm as `w` | used as stored: `x * r * w_stored` for every norm |
+| Q/K norm weights | `conversion/muse_glimmer.py:64-76`: `attn_q_norm` = `qk_scale_factor` (3.87) in every element, `attn_k_norm` = ones, both synthesized | read from the file and applied as weights (never assumed) |
+| Q/K row order | `conversion/muse_glimmer.py:14-23, 58-62`: Q and K rows un-permuted from HF's rotate_half layout to ggml's NORM (interleaved) layout; `src/llama-model.cpp:3509` gives MUSE_GLIMMER `LLAMA_ROPE_TYPE_NORM` | RoPE on adjacent pairs `(x[2i], x[2i+1])` |
+
+### Graph (per position; `x` is the FP32 residual stream)
+
+1. **Input row** (`muse-glimmer.cpp:68-70`): the `token_embd` row
+   dequantized, then a weightless RMS norm with `f_norm_rms_eps` (1e-5); no
+   embedding scale. Embedding overrides replace this normed row.
+2. **Attention block** (`:85-150`): `h = rms(x) * attn_norm` (`:91`;
+   `llama-graph.cpp:1728, 1741`); `q, k, v = h Wq, h Wk, h Wv` (`:98`) and
+   `gate = h Wgate` from the same `h` (`:102`); per head
+   `q = rms(q) * attn_q_norm`, `k = rms(k) * attn_k_norm`, eps 1e-5
+   (`:107-108`); RoPE on q and k only where `is_swa(il)` (`:87-88,
+   112-124`), base `rope_freq_base_train_swa` there (`llama-model.cpp:2748-2750`;
+   the file has no `freq_base_swa`, so 500000); scores `q.k * head_dim^-0.5`
+   (`:76`), causal, and on sliding layers keys with `p - key >= 2048` masked
+   (`llama-hparams.h:513-517`, STANDARD: a query at `p` sees keys
+   `max(0, p - 2047)..p`); query head `h` reads KV head
+   `h / (heads / kv_heads)`; the attention output is multiplied by
+   `sigmoid(gate)` (`:132-134`; `ggml-cpu/vec.h:936`: `1 / (1 + expf(-x))`)
+   **before** `Wo` (`:137`); then `rms(o) * attn_post_norm` with eps
+   **1e-8 fixed in code** (`:62-63, 141-142`), added to `x` (`:150`).
+3. **FFN block** (`:153-170`): `y = rms(x) * ffn_norm` (eps 1e-5),
+   `down(silu(gate(y)) * up(y))` (`:158-163`, `LLM_FFN_SILU` + `LLM_FFN_PAR`
+   = `ggml_swiglu_split`, `llama-graph.cpp:1988`; `silu(x) = x / (1 + expf(-x))`,
+   `ggml-cpu/vec.h:1065-1067`), `rms(.) * ffn_post_norm` with eps 1e-8
+   (`:166-167`), added to `x` (`:170`). Tap `l` is this `x` (`l_out`).
+4. **Head** (`:177-196`): `rms(x) * output_norm` (eps 1e-5, `:180`),
+   `output` (`:185`), `* f_logit_scale` (0.19611613, `:186`), then
+   `* (1/20)`, `tanh`, `* 20` (`:189-193`).
+5. **RMS norm form** (`ggml-cpu/ops.cpp:4211-4218`): sum of `x*x` products
+   (FP32 products) accumulated in double, `mean = (float)(sum / n)`,
+   `scale = 1/sqrtf(mean + eps)`, `y = x * scale`; the weight is a separate
+   multiply (`llama-graph.cpp:1741`). The engine does the same per row, with a
+   fixed tree order for the double sum.
+6. **RoPE angles** (`ggml-cpu/ops.cpp:6257-6288`, ext_factor 0, freq_scale
+   1, attention factor 1): `theta_scale = powf(base, -2/head_dim)`, `theta`
+   starts at the position and is multiplied by `theta_scale` once per pair,
+   `cosf`/`sinf` in FP32. The engine builds the same FP32 table on the host
+   (`gguf_plan.cpp` `RopeTables`).
+7. **K/V cache**: llama.cpp's default cache type is F16 for K and V
+   (`common/common.h:348`, `src/llama-context.cpp:4002`); the engine stores
+   binary16 (round to nearest even) by default, FP32 as a test option.
+
+`t_layer_inp[il] = inpL` (`:79-80`) is the layer input llama.cpp exposes for
+speculative drafts; the engine's taps are layer outputs, so the drafter's
+"layer input of layer l + 1" is tap `l`.
+
+### Differences from the transformers graph (`## Graph` above)
+
+| Point | transformers 5.17.0 (BF16) | GGUF graph (llama.cpp, this engine) | Effect |
+| --- | --- | --- | --- |
+| Weights | BF16 | K-quant blocks (Q4_K, Q5_K; Q6_K, Q8_0 accepted) computed on as stored | quantization error; the drift against `v1` is reported, not gated |
+| Activations | BF16 at every rounding point, FP32 inside norms and softmax | FP32 everywhere in this engine (llama.cpp CPU: FP32 activations, F16 K/V, and its matmuls quantize the activation side to the weight's dot type) | the GGUF capture `q4v1` is the reference, not `v1` |
+| RoPE layout | rotate_half (`i` with `i + 64`) | interleaved pairs, Q/K rows permuted by the converter | the same function of the same weights |
+| Layer norms | `x * r * (1 + w)` | `x * r * w_stored`, `w_stored = 1 + w` folded at conversion | rounding of `1 + w` to F32 once |
+| Q scale | weightless norm, then `* qk_scale_factor` | per-element norm weight 3.87 | the same product in FP32 |
+| Post-norm eps | `post_norm_eps` from config (1e-8) | 1e-8 fixed in code | none for this model |
+| Sliding pattern | `layer_types` | scalar 4 or bool array | none |
+| K/V | BF16 | binary16 (FP32 option) | about 1e-3 relative on K/V entries |
+| Soft-cap | each step rounded to BF16 | FP32 | ties less likely |
+| Embedding | BF16 table, norm in FP32 | Q4_K row dequantized exactly, norm in FP32 | quantization error |
+
+### What the engine adds (not in llama.cpp)
+
+- Every projection runs through the vendored Gufo sixteen-row K-quant kernel
+  on groups of sixteen rows (a shorter append is padded); attention is one
+  work-group per (row, head) with FP32 online softmax over fixed 64-key tiles
+  starting at the row's first visible key; norms are one work-group per row
+  with a fixed tree. A row's bits therefore depend only on its position and
+  the cached keys and values (G-inv, `docs/HARDWARE.md`).
+- `HeadArgmax` (DraftHost) is `output.weight` alone on rows that are already
+  normed: no final norm, no logit scale, no soft-cap (both monotonic), lowest
+  id on ties.
