@@ -1,0 +1,59 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 225
+    Start 225: muse_glimmer.gpu.parity
+
+225: Test command: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_parity_test
+225: Working Directory: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build
+225: Test timeout computed to be: 1500
+225: Muse-Glimmer device memory claim (context 8192, prefill chunk 512 rows):
+225:   weights              55709561856 bytes   55.710 GB
+225:   kv cache               436207616 bytes    0.436 GB
+225:   rope tables              2097152 bytes    0.002 GB
+225:   activations             88082432 bytes    0.088 GB
+225:   scores                 268435456 bytes    0.268 GB
+225:   repeated values         67108864 bytes    0.067 GB
+225:   blas workspace          83886080 bytes    0.084 GB
+225:   logits                  39645184 bytes    0.040 GB
+225:   kept rows              109051904 bytes    0.109 GB
+225:   total                56804076544 bytes   56.804 GB
+225: 
+225: Muse-Glimmer: device reports 130586374144 free of 137438953472 bytes before loading
+225: Muse-Glimmer: allocated 55709561856 device bytes for 627 text tensors; uploading
+225: Muse-Glimmer: uploaded 55709561856 weight bytes in 9.714454 s
+225: Muse-Glimmer: device reports 73292300288 bytes free after weights, caches and scratch
+225: open 13.2 s (weights 9.7 s); device free 130586374144 -> 73292300288 of 137438953472 bytes; prefill chunk 512 rows
+225: case arithmetic         71 tokens: prefill 0.54 s (131.7 tok/s), decode 32 in 7.69 s (4.03 tok/s), T4 pass
+225: case chinese            66 tokens: prefill 0.41 s (161.0 tok/s), decode 32 in 8.62 s (3.60 tok/s), T4 pass
+225: case code               69 tokens: prefill 0.40 s (172.1 tok/s), decode 32 in 8.65 s (3.58 tok/s), T4 pass
+225: case factual            70 tokens: prefill 0.48 s (145.2 tok/s), decode 32 in 8.82 s (3.51 tok/s), T4 pass
+225: case french             67 tokens: prefill 0.48 s (139.7 tok/s), decode 32 in 8.89 s (3.49 tok/s), T4 pass
+225: case long              110 tokens: prefill 0.53 s (208.2 tok/s), decode 32 in 9.09 s (3.41 tok/s), T4 pass
+225: case multiturn         101 tokens: prefill 0.57 s (178.5 tok/s), decode 32 in 8.65 s (3.58 tok/s), T4 pass
+225: case system             46 tokens: prefill 0.41 s (111.9 tok/s), decode 32 in 8.63 s (3.59 tok/s), T4 pass
+225: device dump: <work>/gpu-kit/out/muse-gpu-u1-20261213T034220Z/parity/parity-dump.safetensors
+225: score: tools/compare_reference.py --reference <capture dir> --device <dump> --gates T1,T2,T3,T5
+225: muse_glimmer.gpu.parity: T4 pass; dump written
+1/1 Test #225: muse_glimmer.gpu.parity ..........   Passed  164.18 sec
+
+The following tests passed:
+	muse_glimmer.gpu.parity
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         = 164.18 sec*proc (1 test)
+gpu             = 164.18 sec*proc (1 test)
+muse_glimmer    = 164.18 sec*proc (1 test)
+parity          = 164.18 sec*proc (1 test)
+real            = 164.18 sec*proc (1 test)
+
+Total Test time (real) = 164.20 sec
+ctest rc=0

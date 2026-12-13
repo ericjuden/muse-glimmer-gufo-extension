@@ -6,8 +6,8 @@ The v1 capture is transformers in BF16, the same precision as the device, so the
 two differ by rounding-order drift that grows with depth. To tell drift from a
 bug, this script runs the same model in FP32 on the CPU, one decoder layer at a
 time (each layer's and the head's BF16 weights are widened to FP32 just before
-they run and the mapped BF16 tensors are put back after, so the process holds
-about 8 GB besides the mapped weights), and
+they run and the mapped BF16 tensors are put back after; it ran within a
+16 GiB memory cap), and
 records for the same inputs as the v1 capture:
 
   taps_fp32.<case>        [6, H]   residual after layers 0, 13, 25, 37, 50, 51,
@@ -17,7 +17,7 @@ records for the same inputs as the v1 capture:
                                     (the 2 lens cases)
 
 With --image only: image_features_fp32.image [tokens, H], the projected image
-features (tower, adapter, projection, feature norm in FP32, about 8 GB) for
+features (tower, adapter, projection, feature norm in FP32) for
 the capture's pixel_values.image and grid.image, to calibrate V2.
 
 The token ids are read from the v1 capture (`ids.<case>`), so nothing is

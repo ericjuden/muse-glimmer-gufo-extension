@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Kit payload: the Muse-Glimmer-30B transformers reference capture "v1" on the CPU.
-# A heavy-memory CPU job (about 64 GB resident), no GPU use. $1 = kit output dir.
+# A CPU job, no GPU use: 59.8 GB resident, nearly all of it the mapped weights (free memory fell by
+# about 1.5 GiB; 1537 s measured). $1 = kit output dir.
 # Stage this file as <kit>/payloads/muse-ref-v1.sh and launch it from the machine you work on:
 #
 #   runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
-#     <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 76
+#     <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 16
 #
 # (exit 75/76: lane busy or production loaded a model: retry in 5 minutes.)
 # Layout derived from this file's own location: <kit> is <parity>/gpu-kit.
@@ -17,7 +18,7 @@ OUT=${1:?out dir}
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(dirname "$KIT")
 SRC=${MUSE_SRC:-$W/muse-glimmer-gufo-extension}
-LIB=${MUSE_LIBRARY:-/opt/models/weights}
+LIB=${MUSE_LIBRARY:?set MUSE_LIBRARY to the directory that holds the model folders}
 MODEL=$LIB/gufoext-muse-glimmer-30b
 LENS=$LIB/gufoext-muse-glimmer-30b-jacobian-lens
 REF=$W/muse-glimmer-gufo-extension.ref

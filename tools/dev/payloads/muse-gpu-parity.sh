@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # U1 step 3: muse_glimmer.gpu.parity on the real weights (writes the device dump and checks T4),
 # then tools/compare_reference.py for T1, T2, T3, T5. Needs the v1 capture ($REF/DONE).
-# kit: max_s 2400, need_GiB 70. $1 = kit output dir.
+# kit: max_s 2400, need_GiB 60 (measured GTT peak 57.2 GB). $1 = kit output dir.
 #   ... gpu_job.sh muse-gpu-parity $KIT/payloads/muse-gpu-parity.sh 2400 70
 set -uo pipefail
 OUT=${1:?out dir}

@@ -1,0 +1,66 @@
+{
+ "schema": "muse-glimmer-fp32-taps-v1",
+ "cases": {
+  "arithmetic": {
+   "tokens": 71,
+   "seconds": 21.3,
+   "top1_last": 328
+  },
+  "chinese": {
+   "tokens": 66,
+   "seconds": 18.8,
+   "top1_last": 328
+  },
+  "code": {
+   "tokens": 69,
+   "seconds": 18.7,
+   "top1_last": 328
+  },
+  "factual": {
+   "tokens": 70,
+   "seconds": 19.6,
+   "top1_last": 328
+  },
+  "french": {
+   "tokens": 67,
+   "seconds": 19.0,
+   "top1_last": 328
+  },
+  "long": {
+   "tokens": 110,
+   "seconds": 21.6,
+   "top1_last": 328
+  },
+  "multiturn": {
+   "tokens": 101,
+   "seconds": 25.4,
+   "top1_last": 328
+  },
+  "system": {
+   "tokens": 46,
+   "seconds": 20.2,
+   "top1_last": 328
+  },
+  "lens-code": {
+   "tokens": 11,
+   "seconds": 17.4,
+   "top1_last": 297
+  },
+  "lens-eiffel": {
+   "tokens": 11,
+   "seconds": 16.7,
+   "top1_last": 13796
+  }
+ },
+ "taps": [
+  0,
+  13,
+  25,
+  37,
+  50,
+  51
+ ],
+ "total_s": 199.3,
+ "max_rss_bytes": 37559156736,
+ "torch": "2.14.1"
+}

@@ -35,9 +35,11 @@ second pull request.
    `CARGO_HOME` must stop at configure with the fetch message. Check provider
    discovery (`gufo diagnose --section extensions`) and that the licences are in
    the installed tree. An in-tree build is not this check.
-6. Catalogue fields: `base_model` `meta-models/Muse-Glimmer-30B`, `quantization`
-   none (BF16 as published), `drafting` none, `image_input` true only if V1 to V3
-   passed on the device, otherwise false with the build text-only
+6. Catalogue fields: `base_model` `Muse-Glimmer 30B` (a model name, as the
+   registry's other entries use), `quantization` `["BF16"]` (the schema needs
+   at least one entry; BF16 as published), `drafting` `[]`, `image_input` true
+   only if V1 to V3 passed on the device (as written, or restated with the
+   numbers disclosed), otherwise false with the build text-only
    ([RECIPES.md](RECIPES.md), "Text-only build").
 
 ## Filing

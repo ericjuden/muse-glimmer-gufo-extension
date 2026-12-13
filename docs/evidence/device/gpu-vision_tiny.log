@@ -1,0 +1,34 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 229
+    Start 229: muse_glimmer.gpu.vision_tiny
+
+229: Test command: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_vision_test "tiny" "<work>/muse-glimmer-gufo-extension/tests/fixtures/tiny"
+229: Working Directory: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build
+229: Test timeout computed to be: 1500
+229: tiny window: device features rel L2 0.0105119 (torch bf16 0.00969912, gate 0.02), tower rel L2 0.00768809
+229: tiny small: device features rel L2 0.00755143 (torch bf16 0.00755143, gate 0.02), tower rel L2 0.00644329
+229: tiny square: device features rel L2 0.0116865 (torch bf16 0.0116865, gate 0.0233731), tower rel L2 0.00723546
+229: muse_glimmer.gpu.vision_tiny: 6/6 checks passed
+1/1 Test #229: muse_glimmer.gpu.vision_tiny .....   Passed    0.52 sec
+
+The following tests passed:
+	muse_glimmer.gpu.vision_tiny
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =   0.52 sec*proc (1 test)
+gpu             =   0.52 sec*proc (1 test)
+muse_glimmer    =   0.52 sec*proc (1 test)
+vision          =   0.52 sec*proc (1 test)
+
+Total Test time (real) =   0.54 sec
+ctest rc=0

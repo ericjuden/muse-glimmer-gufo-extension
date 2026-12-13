@@ -4,9 +4,49 @@ Labels used on every claim: **written** (in the tree, not built), **compiled**
 (built for gfx1151 in the in-tree build and through the SDK route; nothing
 executed on a device), **cpu-tested** (ran on the compute host's CPU with every
 device hidden), **reference-captured** (taken from transformers on the real
-weights), **measured** (run on the device), **assumed** (not checked). **Nothing
-in this file is measured on a device, and no real-weights reference capture
-exists yet.**
+weights), **measured** (run on the device), **assumed** (not checked). The
+package sections further down were written before the device round and keep
+their labels as they were then; the device round below supersedes them.
+
+## Device round (unit U1, 2026-12-13): measured
+
+gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0 (API 0.3.76). Every device step ran as a
+job of the shared GPU kit; "kit" names its output directory. A job marked
+`overlap` had a CPU-only job of another unit running beside it, so its speeds
+are not clean.
+
+| Step | Result | Kit |
+| --- | --- | --- |
+| Real-weights reference capture `v1` (transformers 5.17.0, BF16, CPU) | reference-captured: 8 chat cases, 2 lens cases, the image case; 1537 s (`docs/artifacts/reference-v1.json`) | `muse-ref-v1-20261213T023113Z` |
+| `muse_glimmer.gpu.tiny` G1 to G7 | measured, pass | `muse-gpu-tiny-20261213T022950Z`; again in `muse-gpu-u1-20261213T034220Z/tiny` |
+| `muse_glimmer.gpu.parity` (T4) and `compare_reference.py` (T1, T2, T3, T5) | measured: T1, T2, T3, T4 pass; T5 fails as written (0.107 against 5e-2) (`docs/artifacts/parity-report.json`) | `muse-gpu-u1-20261213T034220Z/parity` (overlap) |
+| All-layer bisect of the lens cases (`tools/bisect_taps.py`) | measured: no layer over 5e-2, no step (`docs/artifacts/bisect-taps.json`) | `muse-gpu-u2-20261213T035702Z/bisect` |
+| FP32 run of the same inputs (CPU, `capture_fp32_taps.py`), T5-fp32 | reference-captured, 199 s; T5-fp32 passes, worst ratio 1.76 against 2 (`docs/artifacts/t5-fp32.json`) | run under the reference lock, outside the kit |
+| `gpu.vision_tiny`, `gpu.vision` (V1, V2), `gpu.vision_v3` | measured: vision_tiny 6 of 6, V1 exact, V2 0.0557 (fails as written), V3 16 of 16 ids | `muse-gpu-u2-20261213T035702Z/vision`; `muse-gpu-u3-20261213T042249Z`/vision (V2 again, features dumped; V2-fp32 passes, ratio 1.25) |
+| `gufo serve llm` with `tools/serving_check.py` | measured: pass (all 13 checks, image request included); `gufo prompt` with Gufo's defaults also passes | `muse-gpu-u1-20261213T034220Z/serve` (refused: RAM cache), `muse-gpu-u2-20261213T035702Z/serve` (500: reconcile), `muse-gpu-u3-20261213T042249Z`/serve and /prompt (pass) |
+
+Fixes made in this round, each found by a device run:
+
+1. The bisect payload pointed at the probe's old path (rc 127 in u1).
+2. `gufo serve llm` refused the load: Gufo 0.41.0's RAM prompt cache gets a
+   zero grant from a runner with no restorable state and refuses the load.
+   `--cache-ram-bytes off` is now part of the documented command
+   (docs/RUNNER.md) and of `tools/serving_check.py`.
+3. Every chat request failed with 500 "Muse-Glimmer keeps no restorable cache
+   state": Gufo calls `ReconcileComponentState` after every cold start with
+   position 0, and the runner threw unconditionally. It now accepts position
+   0 and refuses any other (`src/muse_glimmer/runner.cpp`).
+4. `gufo prompt` and `gufo chat` cannot turn the RAM cache off, so with a zero
+   snapshot claim they could not load the model at all. The runner now claims
+   a fixed 16 MiB RAM cache that nothing fills (Gufo commits about 11 MB of
+   host pages for it); `gufo prompt` with Gufo's defaults then loads and
+   answers (measured).
+
+The code the u3 job measured (vision, serve, prompt) is the released code:
+the commits after it changed only documents, evidence files and comments in
+the development tools.
+
+No GPU reset, ring timeout or page fault appeared in any job's `kernel.txt`.
 
 ## Integration (package P8): what `main` contains
 
@@ -37,10 +77,11 @@ image request.
 **Vision default.** The documented switch is the CMake option
 `MUSE_GLIMMER_IMAGE_INPUT` (docs/RECIPES.md, "Text-only build"). It stays ON:
 the tower is uploaded lazily on the first image request, so text-only use
-holds no vision memory, and the CPU parts of P6 are exact. Image input is
-unproven on the device. U1 step 5 decides: if V2 or V3 fails, build with
-`-DMUSE_GLIMMER_IMAGE_INPUT=OFF` (or change the default) and file with
-`image_input: false`.
+holds no vision memory, and the CPU parts of P6 are exact. Device round
+decision: image input stays on. V1 and V3 pass; V2 fails as written (0.0557)
+and passes restated against FP32 (ratio 1.25), and the serve check's image
+request answered (docs/QUALITY.md). The release is filed with
+`image_input: true`.
 
 ### Integrated build and tests (compute host, commit of this tree)
 
@@ -50,8 +91,8 @@ unproven on the device. U1 step 5 decides: if V2 or V3 fails, build with
 | `ctest -L cpu -R '^muse_glimmer\.'`, one run under `ref.lock` in `runtime-test`, devices hidden: 11 of 11 passed with the model directory given (`weight_map_real` then checks the real shard headers); 10 passed and `weight_map_real` skipped without it | cpu-tested (`docs/evidence/ctest-main.log`, `ctest-main-no-model.log`) |
 | SDK-route `gufo extension install` into an empty store and empty HOME, no GPU visible | compiled: `Installed muse_glimmer 0.1.0`; `gufo diagnose --section extensions` lists provider `muse_glimmer` as available (`docs/evidence/sdk-install-main.log`, `diagnose-main.json`) |
 | `tools/dev/check.sh lint`; `clang-format --dry-run --Werror` over every C++ source | written; both clean (`docs/evidence/lint-main.log`) |
-| Real-weights reference capture (`v1`) | **not run** at the time of writing: the CPU-lane job was queued behind other jobs. Unit U1 step 1 runs it if `v1/DONE` is absent (docs/RECIPES.md). |
-| Every device step (gpu.tiny, gpu.parity, gpu.vision*, serve, speed, memory) | not run |
+| Real-weights reference capture (`v1`) | not run at the time of writing; run in the device round (above) |
+| Every device step (gpu.tiny, gpu.parity, gpu.vision*, serve, speed, memory) | not run at the time of writing; see the device round (above) |
 
 ### Scrub check
 

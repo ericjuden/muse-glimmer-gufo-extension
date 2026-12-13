@@ -1,0 +1,12 @@
+2026-12-13 06:11:54 [INFO] [loader] event=load_phase phase=sessions rss_mib=593 host_available_mib=41660
+[muse_glimmer cache] schema=component-cache-v1 event=transfer_resources native_streams=2 event_leases=19 allocation=eager restore_engine=sdma
+[muse_glimmer cache] schema=component-cache-v1 event=row_storage mode=backing
+2026-12-13 06:11:54 [INFO] [cache] schema=component-cache-v1 event=ram_admission requested_bytes=16777216 host_ceiling_bytes=16777216 owned_manifest_bytes=0 slot_pinned_bytes=0 staging_capacity_bytes=0 ledger_ram_bytes=25096 borrowable_bytes=0 proposed_grant_bytes=16777216 additional_bytes=16777216
+[muse_glimmer cache] schema=component-cache-v1 event=backing_prepared committed_bytes=11141120 long_term_pinned_bytes=0 capacity_bytes=11141120 backing=host_pages prepare_ms=6
+2026-12-13 06:11:54 [INFO] [cache] schema=component-cache-v1 event=configured sessions=1 snapshot_entries=128 capacity_bytes=16777216 staging_capacity_bytes=0 automatic_bytes=16777216 max_bytes=16777216 disk_capacity_bytes=0 disk_metadata_allowance_bytes=0 slot_pinned_bytes=0 owned_manifest_bytes=0 ram_cache=on disk_backing_bytes=0 borrowable_bytes=0 own_grant_bytes=16777216
+2026-12-13 06:11:54 [INFO] [loader] event=structured_output_prepared vocabulary_tokens=202048 prepare_ms=270.3 rss_delta_kib=64 rss_mib=605 host_available_mib=41608
+Model loaded in 14.6016 s
+2026-12-13 06:11:54 [INFO] [cache] schema=component-cache-v1 event=acquire reuse=none selected_tokens=0 restored_bytes=0 remapped_bytes=0
+
+[65 prompt tokens, 24 generated; prefill 193.036 tok/s, decode 3.38492 tok/s]
+2026-12-13 06:12:01 [INFO] [cache] schema=component-cache-v1 event=state_lending sheds=0

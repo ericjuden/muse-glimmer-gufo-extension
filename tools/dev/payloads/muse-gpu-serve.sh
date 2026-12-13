@@ -4,7 +4,7 @@
 # serves after refusal; one image request with MUSE_IMAGE=<png>), peak GTT and RSS, load time.
 # The module must be installed first: W=<work root> sh tools/dev/sdk-install.sh prints the store dir;
 # pass it as MUSE_MODULES=<that dir> (it holds home/ and store/).
-# kit: max_s 1500, need_GiB 70 (72 with an image). $1 = kit output dir.
+# kit: max_s 1500, need_GiB 60 (64 with an image; measured GTT peak 57.2 GB text). $1 = kit output dir.
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_common.inc"

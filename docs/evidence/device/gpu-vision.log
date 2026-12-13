@@ -1,0 +1,48 @@
+UpdateCTestConfiguration  from :<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-glimmer-gufo-extension.build/DartConfiguration.tcl
+Test project <work>/muse-glimmer-gufo-extension.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 230
+    Start 230: muse_glimmer.gpu.vision
+
+230: Test command: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_vision_test "v2"
+230: Working Directory: <work>/muse-glimmer-gufo-extension.build/extensions/build/muse_glimmer/build
+230: Test timeout computed to be: 1500
+230: V1: max abs 0, mean abs 0
+230: upload: 3843691520 bytes in 2.14787 s; scratch for 1024 patches: 176087040 bytes
+230: V2: rel L2 0.0557007, max abs 10.1406 (256 tokens in 0.493308 s)
+230: FAIL: V2 (reference pixel_values)
+230: device features written: 256 x 6656 float32
+230: V2 end to end (our pixel_values): rel L2 0.0557007
+230: FAIL: V2 (our pixel_values)
+230: muse_glimmer.gpu.vision: 2/4 checks passed
+1/1 Test #230: muse_glimmer.gpu.vision ..........***Failed    3.39 sec
+V1: max abs 0, mean abs 0
+upload: 3843691520 bytes in 2.14787 s; scratch for 1024 patches: 176087040 bytes
+V2: rel L2 0.0557007, max abs 10.1406 (256 tokens in 0.493308 s)
+FAIL: V2 (reference pixel_values)
+device features written: 256 x 6656 float32
+V2 end to end (our pixel_values): rel L2 0.0557007
+FAIL: V2 (our pixel_values)
+muse_glimmer.gpu.vision: 2/4 checks passed
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+gfx1151         =   3.39 sec*proc (1 test)
+gpu             =   3.39 sec*proc (1 test)
+muse_glimmer    =   3.39 sec*proc (1 test)
+vision          =   3.39 sec*proc (1 test)
+
+Total Test time (real) =   3.40 sec
+
+The following tests FAILED:
+	230 - muse_glimmer.gpu.vision (Failed)                  gfx1151 gpu muse_glimmer vision
+Errors while running CTest
+ctest rc=8
