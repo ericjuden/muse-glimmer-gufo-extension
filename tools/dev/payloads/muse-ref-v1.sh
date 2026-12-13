@@ -25,6 +25,14 @@ PY=$W/muse-glimmer-gufo-extension.pyenv/bin/python3   # transformers 5.17.0 + to
 [ -x "$PY" ] || PY=$W/venv/python/bin/python3          # same versions, no Pillow/torchvision: the image part is recorded as failed
 mkdir -p "$REF" "$W/muse-glimmer-gufo-extension.hf-home"
 
+# Idempotent: a finished capture is kept unless MUSE_REF_FORCE is set, so a second
+# launch (the night's runner and the hardware unit may both start this) is a no-op.
+if [ -f "$REF/v1/DONE" ] && [ -z "${MUSE_REF_FORCE:-}" ]; then
+  echo "v1 capture already present (DONE marker); set MUSE_REF_FORCE=1 to redo it" | tee "$OUT/skipped.txt"
+  [ -f "$REF/v1/capture.json" ] && cp "$REF/v1/capture.json" "$OUT/"
+  exit 0
+fi
+
 for shard in model-00001-of-00002.safetensors model-00002-of-00002.safetensors config.json tokenizer.json chat_template.jinja; do
   if [ ! -f "$MODEL/$shard" ]; then
     echo "weights incomplete: $MODEL/$shard is missing (library-fetch has not finished gufoext-muse-glimmer-30b)" | tee "$OUT/not-ready.txt"
