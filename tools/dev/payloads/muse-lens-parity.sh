@@ -14,6 +14,7 @@ record_env "$OUT"
 [ -f "$LENS/Muse-Glimmer-30B_jacobian_lens.pt" ] || { echo "no lens file in $LENS" | tee "$OUT/not-ready.txt"; exit 3; }
 start_gtt "$OUT"; trap 'kill $SAMP 2>/dev/null' EXIT
 GUFO_MUSE_GLIMMER_MODEL=$MODEL GUFO_MUSE_GLIMMER_REFERENCE=$REF GUFO_MUSE_GLIMMER_LENS=$LENS \
+  GUFO_MUSE_GLIMMER_LENS_DUMP=$OUT/cells.tsv \
   "$CTEST" --test-dir "$B" -R '^muse_glimmer\.gpu\.lens_parity$' --output-on-failure -V > "$OUT/ctest.log" 2>&1
 rc=$?
 echo "ctest rc=$rc" >> "$OUT/ctest.log"

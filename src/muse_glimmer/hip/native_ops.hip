@@ -161,6 +161,16 @@ __global__ void SoftcapKernel(const Bf16* head, float* logits,
   if (i < count)
     logits[i] = ReadBf16(numerics::SoftcapBf16(head[i], multiplier, cap));
 }
+// The lens formula in FP32, in the order of its reference
+// (tools/reference/capture_reference.py lens_readout): ((m * x) / cap), tanh,
+// times cap, with no intermediate rounding.
+__global__ void SoftcapF32Kernel(const Bf16* head, float* logits,
+                                 std::size_t count, float multiplier,
+                                 float cap) {
+  const auto i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (i < count)
+    logits[i] = cap * tanhf((multiplier * ReadBf16(head[i])) / cap);
+}
 __global__ void SiluTableKernel(const Bf16* input, Bf16* output,
                                 std::size_t count) {
   const auto i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -429,6 +439,14 @@ void Softcap(const void* head, float* logits, std::size_t count,
     SoftcapKernel<<<Blocks(count), kThreads, 0, stream>>>(
         static_cast<const Bf16*>(head), logits, count, multiplier, cap);
     Check(hipGetLastError(), "launch Muse-Glimmer softcap");
+  }
+}
+void SoftcapF32(const void* head, float* logits, std::size_t count,
+                float multiplier, float cap, hipStream_t stream) {
+  if (count) {
+    SoftcapF32Kernel<<<Blocks(count), kThreads, 0, stream>>>(
+        static_cast<const Bf16*>(head), logits, count, multiplier, cap);
+    Check(hipGetLastError(), "launch Muse-Glimmer FP32 softcap");
   }
 }
 void SiluTable(const void* input, void* output, std::size_t count,

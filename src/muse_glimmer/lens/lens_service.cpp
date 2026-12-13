@@ -93,18 +93,19 @@ Result LensService::Run(const Request& request) {
     return t.values.data() + row * d;
   };
 
-  // Rows for one head call: every requested layer, then the anchor (the
-  // model's own distribution), in the order the answer lists them.
+  // Rows of the lens read-out (every requested layer, in the order the answer
+  // lists them; the anchor layer, if asked for, with J = I) go through the
+  // lens head (soft-cap in FP32, the card's formula). The model's own
+  // distribution (model_top) goes through the model's head (BF16 soft-cap,
+  // as in generation).
   std::vector<float> head_rows;
-  head_rows.reserve((plan.layers.size() + 1) * n_pos * d);
+  head_rows.reserve(plan.layers.size() * n_pos * d);
   std::vector<float> gathered(n_pos * d);
   std::vector<float> transported;
-  std::size_t anchor_in_layers = plan.layers.size();
   for (std::size_t li = 0; li < plan.layers.size(); ++li) {
     const std::uint32_t layer = plan.layers[li];
     const TapLayer& tap = FindTap(taps, layer);
     if (layer == anchor) {
-      anchor_in_layers = li;
       for (std::size_t pi = 0; pi < n_pos; ++pi) {
         const float* r = row_of(tap, plan.positions[pi]);
         head_rows.insert(head_rows.end(), r, r + d);
@@ -122,18 +123,20 @@ Result LensService::Run(const Request& request) {
           "the J applier returned the wrong number of values");
     head_rows.insert(head_rows.end(), transported.begin(), transported.end());
   }
-  if (anchor_in_layers == plan.layers.size()) {
+  std::vector<float> anchor_rows;
+  anchor_rows.reserve(n_pos * d);
+  {
     const TapLayer& anchor_tap = FindTap(taps, anchor);
     for (std::size_t pi = 0; pi < n_pos; ++pi) {
       const float* r = row_of(anchor_tap, plan.positions[pi]);
-      head_rows.insert(head_rows.end(), r, r + d);
+      anchor_rows.insert(anchor_rows.end(), r, r + d);
     }
   }
-  // When the anchor is among the requested layers its rows are read out once,
-  // in their place, and the model's own rows are those same numbers.
   const std::size_t head_count = head_rows.size() / d;
-  const auto tops = engine_.HeadReadout(head_rows, head_count, request.top_k);
-  if (tops.size() != head_count)
+  const auto tops =
+      engine_.LensHeadReadout(head_rows, head_count, request.top_k);
+  const auto own = engine_.HeadReadout(anchor_rows, n_pos, request.top_k);
+  if (tops.size() != head_count || own.size() != n_pos)
     throw std::logic_error("the engine head returned the wrong row count");
 
   Result out;
@@ -149,12 +152,8 @@ Result LensService::Run(const Request& request) {
     for (std::size_t pi = 0; pi < n_pos; ++pi)
       out.readout.push_back({plan.layers[li], plan.positions[pi],
                              Items(tops[li * n_pos + pi], codec_)});
-  for (std::size_t pi = 0; pi < n_pos; ++pi) {
-    const std::size_t at = anchor_in_layers != plan.layers.size()
-                               ? anchor_in_layers * n_pos + pi
-                               : plan.layers.size() * n_pos + pi;
-    out.model_top.push_back({plan.positions[pi], Items(tops[at], codec_)});
-  }
+  for (std::size_t pi = 0; pi < n_pos; ++pi)
+    out.model_top.push_back({plan.positions[pi], Items(own[pi], codec_)});
   return out;
 }
 

@@ -10,8 +10,11 @@
 // position) cell of the captured lens prompts, top-1 agreement >= 95% and the
 // mean absolute difference of the top-1 probability <= 0.02.
 // Printed, not gated: the same numbers with the reference's own residuals fed
-// to the device J and head ("lens math alone"), the anchor (model_top) top-1
-// agreement, mean top-10 overlap, load and request times, device memory.
+// to the device J and lens head ("lens math alone"), the anchor (model_top)
+// top-1 agreement, mean top-10 overlap, the agreement split by the
+// reference's own top-1 / top-2 margin, load and request times, device
+// memory. GUFO_MUSE_GLIMMER_LENS_DUMP=<file> writes every cell's device and
+// reference top-2 as tab-separated text.
 //
 // Environment (exit 77 when one is unset or the capture has no lens part):
 //   GUFO_MUSE_GLIMMER_MODEL      the model directory
@@ -23,7 +26,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -83,14 +88,37 @@ public:
 
 struct Tally {
   std::size_t cells = 0, agree = 0, overlap_sum = 0;
+  // By the reference's own top-1 / top-2 margin z = log(p1 / p2): exact ties
+  // (z = 0, where any order is right), z < 0.05, and the rest.
+  std::size_t tie_cells = 0, tie_agree = 0, close_cells = 0, close_agree = 0;
   double prob_diff = 0;
   void Add(std::int32_t got_id, float got_p, std::int64_t want_id, float want_p,
-           std::size_t overlap) {
+           std::size_t overlap, float want_p2 = -1.0F) {
     ++cells;
-    if (got_id == want_id)
+    const bool same = got_id == want_id;
+    if (same)
       ++agree;
+    if (want_p2 >= 0.0F) {
+      const double z = std::log(static_cast<double>(want_p) / want_p2);
+      if (z == 0.0) {
+        ++tie_cells;
+        tie_agree += same;
+      } else if (z < 0.05) {
+        ++close_cells;
+        close_agree += same;
+      }
+    }
     prob_diff += std::abs(static_cast<double>(got_p) - want_p);
     overlap_sum += overlap;
+  }
+  std::string Margins() const {
+    const std::size_t rest = cells - tie_cells - close_cells;
+    const std::size_t rest_agree = agree - tie_agree - close_agree;
+    return "reference margin z = log(p1/p2): tied " +
+           std::to_string(tie_agree) + "/" + std::to_string(tie_cells) +
+           ", 0 < z < 0.05 " + std::to_string(close_agree) + "/" +
+           std::to_string(close_cells) + ", z >= 0.05 " +
+           std::to_string(rest_agree) + "/" + std::to_string(rest);
   }
   double Agree() const {
     return cells ? static_cast<double>(agree) / cells : 0;
@@ -162,6 +190,10 @@ int main() {
     (void)hipMemGetInfo(&free_bytes, &total_bytes);
     const double load_s = Seconds(t_load);
 
+    // Optional per-cell dump (device top-2 and reference top-2 per cell).
+    std::unique_ptr<std::ofstream> dump;
+    if (const char* d = std::getenv("GUFO_MUSE_GLIMMER_LENS_DUMP"); d && *d)
+      dump = std::make_unique<std::ofstream>(d);
     NoCodec codec;
     ServiceConfig config;
     config.model_id = "muse-glimmer-30b-jlens";
@@ -204,7 +236,15 @@ int main() {
           const auto& row = result.readout.at(l * T + p);
           const std::size_t at = (l * T + p) * 10;
           path.Add(row.top[0].id, row.top[0].prob, want_ids.i64[at],
-                   want_probs.f32[at], Overlap(row.top, &want_ids.i64[at], 10));
+                   want_probs.f32[at], Overlap(row.top, &want_ids.i64[at], 10),
+                   want_probs.f32[at + 1]);
+          if (dump)
+            *dump << "path\t" << name << "\t" << l << "\t" << p << "\t"
+                  << row.top[0].id << "\t" << row.top[0].prob << "\t"
+                  << row.top[1].id << "\t" << row.top[1].prob << "\t"
+                  << want_ids.i64[at] << "\t" << want_probs.f32[at] << "\t"
+                  << want_ids.i64[at + 1] << "\t" << want_probs.f32[at + 1]
+                  << "\n";
         }
       for (std::size_t p = 0; p < T; ++p) {
         const auto& row = result.model_top.at(p);
@@ -221,14 +261,15 @@ int main() {
             static_cast<std::uint32_t>(l),
             std::span<const float>(&resid.f32[l * T * kHidden], T * kHidden), T,
             &moved);
-        const auto tops = engine->HeadReadout(moved, T, 10);
+        const auto tops = engine->LensHeadReadout(moved, T, 10);
         for (std::size_t p = 0; p < T; ++p) {
           const std::size_t at = (l * T + p) * 10;
           std::vector<TopItem> items;
           for (const TopEntry& e : tops[p])
             items.push_back({e.id, {}, e.probability});
           alone.Add(tops[p][0].id, tops[p][0].probability, want_ids.i64[at],
-                    want_probs.f32[at], Overlap(items, &want_ids.i64[at], 10));
+                    want_probs.f32[at], Overlap(items, &want_ids.i64[at], 10),
+                    want_probs.f32[at + 1]);
         }
       }
     }
@@ -240,6 +281,10 @@ int main() {
               << " GiB, lens request time total " << request_s << " s over "
               << cases.size() << " prompts\n";
     std::cout << "L1 shipped path : " << path.Text() << "\n";
+    std::cout << "   shipped path by " << path.Margins()
+              << " (informational)\n";
+    std::cout << "   lens math alone by " << alone.Margins()
+              << " (informational)\n";
     std::cout << "   lens math alone: " << alone.Text() << " (informational)\n";
     std::cout << "   anchor (model_top): " << anchor.Text()
               << " (informational)\n";
