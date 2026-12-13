@@ -63,3 +63,4 @@ and V2-fp32), `fp32-taps-meta.json`, `fp32-image-meta.json`,
 | `device/q2-parity-lt2-positions.txt` | the positions behind the L-T2 figures, for Q6 and for the 0.3.0 Q4 dump |
 | `device/q2-ladder-q6-*` | load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kit `out/muse-q2-ladder-20261213T110234Z`) |
 | `device/q2-serve-q6-*` | `gufo serve llm` from the SDK-route install: `serving_check.py` with the drafter off and at 4 (receipts), `gufo prompt`, peak GTT (kit `out/muse-q2-serve-20261213T112122Z`) |
+| `device/q2-url-smoke-q6-*` | `gufo serve llm` from the module installed by URL from public `v0.3.1`, drafter at 4, `serving_check.py` receipt (kit `out/muse-q2-url-smoke-20261213T114514Z`) |

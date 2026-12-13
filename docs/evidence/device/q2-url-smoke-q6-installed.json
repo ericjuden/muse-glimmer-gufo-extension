@@ -1,0 +1,1 @@
+{"schema":1,"extensions":[{"name":"muse_glimmer","version":"0.3.1","source":{"kind":"git","location":"https://github.com/mecattaf/muse-glimmer-gufo-extension","revision":"a1dde25b4f817352a91f5ebe60c68441cf265f48"},"digest":"28d4d606d39d7eb22cd6c785a82eb66a07acee7145253e5b0fd4dbe9bd1fc5f9","replace_builtin":false}]}
