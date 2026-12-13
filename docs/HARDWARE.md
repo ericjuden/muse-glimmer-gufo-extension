@@ -258,7 +258,7 @@ Each step needs the one before it. All run through the GPU kit with
        muse_glimmer_q4_probe --gguf <GGUF dir> --ids 200000,9906,11 \
            --taps none --greedy 8 --out smoke.safetensors
 
-   Prints the claim (16.34 GB at 8192 computed, below), free memory before
+   Prints the claim (16.341 GB at 8192 computed, below), free memory before
    and after, load time, prefill and decode speed.
 5. **Parity, `muse_glimmer.gpu.q4_parity`** with `GUFO_MUSE_GLIMMER_GGUF`,
    `GUFO_MUSE_GLIMMER_Q4_REFERENCE` (the `q4v1` directory with `DONE`) and
@@ -280,16 +280,16 @@ Each step needs the one before it. All run through the GPU kit with
 | activations (one 64-row chunk, FP32) | 0.020 | 0.020 |
 | head batch (16 rows of hidden and vocabulary, FP32) | 0.013 | 0.013 |
 | kept residual rows (64) | 0.002 | 0.002 |
-| **total** | **16.340** | **17.662** |
+| **total** | **16.341** | **17.662** |
 
 The UD-Q5_K_XL and UD-Q6_K_XL files of the same repository hold only types
 the engine accepts (headers read on the compute host; 731 tensors each):
 Q5 is F32 313, Q5_K 104, Q6_K 150, Q8_0 164, 21.777 GB of tensors, total
 claim 22.252 GB at 8192; Q6 is F32 313, Q6_K 104, Q8_0 314, 26.252 GB, total
-26.727 GB at 8192. Those two need a larger `need_GiB` than the Q4 file's 22.
+26.728 GB at 8192. Those two need a larger `need_GiB` than the Q4 file's 22.
 
 With `keep_all_rows` (the parity test, the probe's `--logits all`) the kept
-rows grow to 0.218 GB at 8192 (total 16.556 GB). FP32 K/V doubles the cache.
+rows grow to 0.218 GB at 8192 (total 16.557 GB). FP32 K/V doubles the cache.
 The plan's estimate of about 17.3 GB at 8192 included a 1 GB scratch
 allowance; the engine needs none (no hipBLASLt workspace, no score matrix).
 The kit's `need_GiB` 22 leaves room for the HIP runtime and the drafter.

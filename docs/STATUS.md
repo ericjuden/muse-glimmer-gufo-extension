@@ -208,10 +208,10 @@ Details: [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "GGUF graph",
 
 | Item | State |
 | --- | --- |
-| `gguf/gguf_config.*`, `gguf/gguf_files.*`: every `muse-glimmer.*` key checked or refused, all 731 tensors by name, shape, type and size; accepted types F32, Q8_0, Q4_K, Q5_K, Q6_K; sliding pattern scalar or array | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: tiny GGUF images built in the test, 18 refused mutations and a truncated file; @@FILES_REAL@@) |
+| `gguf/gguf_config.*`, `gguf/gguf_files.*`: every `muse-glimmer.*` key checked or refused, all 731 tensors by name, shape, type and size; accepted types F32, Q8_0, Q4_K, Q5_K, Q6_K; sliding pattern scalar or array | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: tiny GGUF images built in the test, 18 refused mutations and a truncated file; `gguf_files_real`: the UD-Q4_K_XL file opens with 731 tensors, F32 313, Q4_K 410, Q5_K 8, 15,865,108,480 weight bytes, the official configuration) |
 | `gguf/gguf_plan.*`: 64-row chunks in 16-row groups, sliding first key, FP32 RoPE tables, memory claim | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: chunks, `FirstKey` against llama.cpp's STANDARD mask (window 8, positions 0-39; window 2048 end points), RoPE recurrence, memory numbers) |
-| Memory claim (computed): Q4 file 16.340 GB at 8192, 17.662 GB at 32768; Q5 file 22.252 GB, Q6 file 26.727 GB at 8192; logged before any allocation | written, cpu-tested (arithmetic) |
-| `third_party/gufo-qwen-kernels/` (Gufo v0.41.0 `06aea4c`, MIT): block decode, sixteen-row exact K-quant GEMM (wave64, the donor's options), quant and dense GEMV; test-only `ggml_dequant` | written, compiled, cpu-tested (`muse_glimmer.gguf_kquant_cpu`: the vendored decode equals the llama.cpp transcription and the vendored CPU dequantizer bit for bit on random, all-0xFF and all-zero blocks of Q4_K, Q5_K, Q6_K and Q8_0; CPU mirrors of the kernel's accumulation within 2e-6 of a double product; @@KQUANT_REAL@@) |
+| Memory claim (computed): Q4 file 16.341 GB at 8192, 17.662 GB at 32768; Q5 file 22.252 GB, Q6 file 26.728 GB at 8192; logged before any allocation | written, cpu-tested (arithmetic) |
+| `third_party/gufo-qwen-kernels/` (Gufo v0.41.0 `06aea4c`, MIT): block decode, sixteen-row exact K-quant GEMM (wave64, the donor's options), quant and dense GEMV; test-only `ggml_dequant` | written, compiled, cpu-tested (`muse_glimmer.gguf_kquant_cpu`: the vendored decode equals the llama.cpp transcription and the vendored CPU dequantizer bit for bit on random, all-0xFF and all-zero blocks of Q4_K, Q5_K, Q6_K and Q8_0; CPU mirrors of the kernel's accumulation within 2e-6 of a double product; `gguf_kquant_cpu_real`: the 8 (type, shape) classes of the UD-Q4_K_XL file at the first, middle and last rows, and 64 rows of `token_embd` and `output`, decode bit-exact, mirrors within 2.1e-8 of the double product) |
 | `gguf/hip/gguf_ops.*`: embedding decode and norm, RMS and per-head norms, RoPE (NORM), K/V write (binary16 or FP32), attention (per row and head, FP32 online softmax, 64-key tiles), gate, SwiGLU, soft-cap, softmax, argmax, `KQuantMatmul` | written, compiled |
 | `gguf/hip/gguf_device_model.*`: 731 tensors allocated first, the claim printed, then uploaded as stored through `WeightUpload` (descriptor only, no mapping); drain on failure | written, compiled |
 | `gguf/hip/gguf_engine_hip.*` (`GgufEngine : Engine, DraftHost`, `CreateGgufEngine`): llama.cpp b11719 graph, FP32 residual, binary16 K/V with truncate, 52-bit taps, overrides, `HeadReadout`, `AllLogits` for appends up to 64 rows, `EmbedRows` (normed), `RawEmbedRows` (drafter input), `HeadArgmax` (no norm, scale or cap), context 1..32768 (default 8192) | written, compiled |
@@ -221,9 +221,10 @@ Details: [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "GGUF graph",
 | `muse_glimmer.gpu.q4_kernels` (K2 1e-5 per class, row independence; grouped and GEMV bits reported) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_GGUF` |
 | `muse_glimmer.gpu.q4_parity` (dump for `compare_reference.py`, Q-T4 checked in the test) | written, compiled; exits 77 without the GGUF and the q4v1 capture |
 | UD-Q5_K_XL and UD-Q6_K_XL headers: only accepted types (Q5: F32 313, Q5_K 104, Q6_K 150, Q8_0 164; Q6: F32 313, Q6_K 104, Q8_0 314) | read on the compute host (header only); @@Q56_REAL@@ |
-| In-tree build of every manifest target | compiled (no warning from the new files) |
-| SDK-route install (provider module with the GGUF engine and the vendored kernels) | compiled |
-| `tools/dev/check.sh lint`, clang-format 21 on the new files | clean |
+| In-tree build of every manifest target | compiled, no warning from the new files (`docs/evidence/build-q4-engine.log`; the last build is incremental after clang-format, `build-q4-engine-full.log` the full one before it) |
+| `tools/dev/cpu-tests.sh` (`ctest -L cpu -R '^muse_glimmer\.'`, no device visible, `GUFO_MUSE_GLIMMER_GGUF` = the Q4 directory): 19 of 19 passed (the 15 of 0.2.0 plus `gguf_files`, `gguf_files_real`, `gguf_kquant_cpu`, `gguf_kquant_cpu_real`) | cpu-tested (`docs/evidence/ctest-q4-engine.log`) |
+| SDK-route install (provider module with the GGUF engine and the vendored kernels) | compiled (`docs/evidence/sdk-install-q4-engine.log`) |
+| `tools/dev/check.sh lint`, clang-format 21 over every C++ file outside `third_party/` | clean (`docs/evidence/lint-q4-engine.log`, `format-q4-engine.log`) |
 | Device timing, memory actually used, K1, K2, G-inv, Q-T1 to Q-T5 | not run |
 
 ## Model facts used (config.json at revision 1297fd7d)

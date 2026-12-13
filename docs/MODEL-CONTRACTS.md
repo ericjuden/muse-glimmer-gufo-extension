@@ -254,7 +254,7 @@ bound by `src/muse_glimmer/gguf/gguf_{config,files}.*`. Evidence label:
 | Tensors | `src/models/muse-glimmer.cpp:21-55`: `token_embd`, `output_norm`, `output` and 14 per layer | 731 = 3 + 14 x 52 checked by name, dimensions (ggml order), type and byte size; matrices Q4_K, Q5_K, Q6_K or Q8_0, norm weights F32; the UD-Q4_K_XL file is Q4_K 410, Q5_K 8 (`output.weight`, `blk.45-51.attn_output`), F32 313 (**measured**) |
 | Norm weights | `conversion/muse_glimmer.py:31-33, 54-56`: the four layer norms are stored as `1 + w`, the final norm as `w` | used as stored: `x * r * w_stored` for every norm |
 | Q/K norm weights | `conversion/muse_glimmer.py:64-76`: `attn_q_norm` = `qk_scale_factor` (3.87) in every element, `attn_k_norm` = ones, both synthesized | read from the file and applied as weights (never assumed) |
-| Q/K row order | `conversion/muse_glimmer.py:14-23, 58-62`: Q and K rows un-permuted from HF's rotate_half layout to ggml's NORM (interleaved) layout; `src/llama-model.cpp:3509` gives MUSE_GLIMMER `LLAMA_ROPE_TYPE_NORM` | RoPE on adjacent pairs `(x[2i], x[2i+1])` |
+| Q/K row order | `conversion/muse_glimmer.py:14-23, 58-62`: Q and K rows un-permuted from HF's rotate_half layout to ggml's NORM (interleaved) layout; `src/llama-model.cpp:3461, 3509-3534` (`llama_model_rope_type`) gives MUSE_GLIMMER `LLAMA_ROPE_TYPE_NORM` | RoPE on adjacent pairs `(x[2i], x[2i+1])` |
 
 ### Graph (per position; `x` is the FP32 residual stream)
 
