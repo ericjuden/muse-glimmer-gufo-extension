@@ -68,6 +68,18 @@ void Attention(const float* q, const void* k_cache, const void* v_cache,
                std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
                std::size_t window, float scale, bool fp32, hipStream_t stream);
 
+// Diagnostic only, never on a served path: the same attention with the
+// arithmetic of llama.cpp's CPU flash attention on a binary16 cache (q
+// rounded to binary16, keys one at a time, the value accumulator kept in
+// binary16), to measure how much of the distance to the llama.cpp capture is
+// that arithmetic (GgufEngineOptions::emulate_llama_cpu_attention).
+// Binary16 caches only; dim a power of two up to 256.
+void AttentionLlamaCpuF16(const float* q, const void* k_cache,
+                          const void* v_cache, float* out, std::size_t rows,
+                          std::size_t start, std::size_t q_heads,
+                          std::size_t kv_heads, std::size_t dim,
+                          std::size_t window, float scale, hipStream_t stream);
+
 // values *= 1 / (1 + exp(-gate)).
 void SigmoidMul(float* values, const float* gate, std::size_t count,
                 hipStream_t stream);

@@ -297,6 +297,57 @@ __global__ void AttentionKernel(const float* q, const void* k_cache,
   out[(r * q_heads + h) * dim + t] = acc / l;
 }
 
+// Diagnostic only (gguf_ops.hpp, AttentionLlamaCpuF16): llama.cpp's CPU
+// flash attention with a binary16 cache, as in ggml-cpu ops.cpp
+// ggml_compute_forward_flash_attn_ext_f16_one_chunk: q rounded to binary16,
+// one key at a time in order, running max M and sum S in FP32, the value
+// accumulator VKQ16 kept in binary16 (rounded after every scale and every
+// multiply-add), out = VKQ16 * (1 / S). One work-group per (row, query
+// head), blockDim.x == dim, a fixed tree for the q.k dot.
+__global__ void AttentionLlamaCpuF16Kernel(
+    const float* q, const __half* k_cache, const __half* v_cache, float* out,
+    std::size_t start, std::size_t q_heads, std::size_t kv_heads,
+    std::size_t dim, std::size_t window, float scale) {
+  __shared__ float reduce[256];
+  const std::size_t r = blockIdx.x;
+  const std::size_t h = blockIdx.y;
+  const std::size_t t = threadIdx.x;
+  const std::size_t position = start + r;
+  const std::size_t kv = h / (q_heads / kv_heads);
+  const std::size_t width = kv_heads * dim;
+  const std::size_t first = gguf_plan::FirstKey(position, window);
+  const float qv =
+      __half2float(__float2half_rn(q[(r * q_heads + h) * dim + t]));
+  float m = -INFINITY;
+  float s_sum = 0.0F;
+  __half acc = __float2half_rn(0.0F);
+  for (std::size_t key = first; key <= position; ++key) {
+    reduce[t] = qv * __half2float(k_cache[key * width + kv * dim + t]);
+    __syncthreads();
+    for (std::size_t half = blockDim.x / 2; half > 0; half >>= 1) {
+      if (t < half)
+        reduce[t] = reduce[t] + reduce[t + half];
+      __syncthreads();
+    }
+    const float s = reduce[0] * scale;
+    __syncthreads();
+    const float m_old = m;
+    float ms = 1.0F;
+    float vs = 1.0F;
+    if (s > m) {
+      m = s;
+      ms = expf(m_old - m);
+      acc = __float2half_rn(__half2float(acc) * ms);
+    } else {
+      vs = expf(s - m);
+    }
+    const float value = __half2float(v_cache[key * width + kv * dim + t]);
+    acc = __float2half_rn(__half2float(acc) + value * vs);
+    s_sum = s_sum * ms + vs;
+  }
+  out[(r * q_heads + h) * dim + t] = __half2float(acc) * (1.0F / s_sum);
+}
+
 __device__ std::size_t PointIndex() {
   return (static_cast<std::size_t>(blockIdx.y) * gridDim.x + blockIdx.x) *
              blockDim.x +
@@ -541,6 +592,26 @@ void Attention(const float* q, const void* k_cache, const void* v_cache,
     AttentionKernel<false><<<grid, dim, shared, stream>>>(
         q, k_cache, v_cache, out, start, q_heads, kv_heads, dim, window, scale);
   CheckLaunch("attention");
+}
+
+void AttentionLlamaCpuF16(const float* q, const void* k_cache,
+                          const void* v_cache, float* out, std::size_t rows,
+                          std::size_t start, std::size_t q_heads,
+                          std::size_t kv_heads, std::size_t dim,
+                          std::size_t window, float scale,
+                          hipStream_t stream) {
+  if (!rows)
+    return;
+  if (dim > 256 || (dim & (dim - 1)) || q_heads % kv_heads)
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF llama.cpp attention emulation: head size must be a "
+        "power of two up to 256");
+  const dim3 grid(static_cast<unsigned>(rows), static_cast<unsigned>(q_heads));
+  AttentionLlamaCpuF16Kernel<<<grid, static_cast<unsigned>(dim), 0, stream>>>(
+      q, static_cast<const __half*>(k_cache),
+      static_cast<const __half*>(v_cache), out, start, q_heads, kv_heads, dim,
+      window, scale);
+  CheckLaunch("llama.cpp attention emulation");
 }
 
 void SigmoidMul(float* values, const float* gate, std::size_t count,

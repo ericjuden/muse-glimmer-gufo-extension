@@ -20,11 +20,13 @@ prc=$?; echo "probe rc=$prc" >> "$OUT/probe-smoke.log"; [ $prc -eq 0 ] || rc=$pr
 if [ "${MUSE_Q4_SKIP_K2:-}" != 1 ]; then
   ct q4_kernels '^muse_glimmer\.gpu\.q4_kernels$' GUFO_MUSE_GLIMMER_GGUF="$GGUF"; [ $CTRC -eq 0 ] || rc=$CTRC
 fi
-# 3. parity dump and Q-T4.
-ct q4_parity '^muse_glimmer\.gpu\.q4_parity$' GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
-  GUFO_MUSE_GLIMMER_DUMP="$OUT/parity-dump.safetensors"; [ $CTRC -eq 0 ] || rc=$CTRC
+# 3. parity dump and Q-T4 (MUSE_Q4_DIAG_ONLY=1 skips 3 to 5: a diagnostics-only rerun).
+if [ "${MUSE_Q4_DIAG_ONLY:-}" != 1 ]; then
+  ct q4_parity '^muse_glimmer\.gpu\.q4_parity$' GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
+    GUFO_MUSE_GLIMMER_DUMP="$OUT/parity-dump.safetensors"; [ $CTRC -eq 0 ] || rc=$CTRC
+fi
 # 4. scoring (CPU, but short): Q-T2, Q-T3, Q-T5 and the drift report.
-if [ -f "$OUT/parity-dump.safetensors" ]; then
+if [ "${MUSE_Q4_DIAG_ONLY:-}" != 1 ] && [ -f "$OUT/parity-dump.safetensors" ]; then
   drift=(); [ -f "$V1/DONE" ] && drift=(--drift-vs v1 --v1 "$V1")
   "$PY" -I "$EXT/tools/compare_reference.py" --reference "$REF" --device "$OUT/parity-dump.safetensors" \
     --gates Q-T2,Q-T3,Q-T5 "${drift[@]}" --report "$OUT/report.json" > "$OUT/compare.log" 2>&1
@@ -45,15 +47,26 @@ print("tensors compared:", len(set(a) | set(b)))
 print("bit-identical" if not diff else "DIFFER: " + ", ".join(diff))
 PYEOF
 fi
-# 6. optional diagnostic (MUSE_Q4_DIAG_Q8K=1): the parity run again with every projection input rounded
-#    through llama.cpp's Q8_K activation format, scored the same way. Information only: it does not change rc.
-if [ "${MUSE_Q4_DIAG_Q8K:-}" = 1 ]; then
-  ct q4_parity_q8k '^muse_glimmer\.gpu\.q4_parity$' GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
-    GUFO_MUSE_GLIMMER_DUMP="$OUT/parity-dump-q8k.safetensors" GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1
-  if [ -f "$OUT/parity-dump-q8k.safetensors" ]; then
-    "$PY" -I "$EXT/tools/compare_reference.py" --reference "$REF" --device "$OUT/parity-dump-q8k.safetensors" \
-      --gates Q-T2,Q-T3,Q-T5 --report "$OUT/report-q8k.json" > "$OUT/compare-q8k.log" 2>&1
-    echo "compare rc=$?" >> "$OUT/compare-q8k.log"
+# 6. optional diagnostics (information only, they do not change rc): the parity run again with parts of
+#    llama.cpp's CPU arithmetic emulated, scored the same way. MUSE_Q4_DIAG is a list of
+#    q8k (every projection input rounded through llama.cpp's Q8_K activation format),
+#    fa16 (attention with llama.cpp's CPU flash-attention arithmetic on the binary16 cache) and
+#    both. MUSE_Q4_DIAG_Q8K=1 is the same as MUSE_Q4_DIAG=q8k.
+diags=${MUSE_Q4_DIAG:-}
+[ "${MUSE_Q4_DIAG_Q8K:-}" = 1 ] && diags="$diags q8k"
+for d in $diags; do
+  case $d in
+    q8k) ev=(GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1) ;;
+    fa16) ev=(GUFO_MUSE_GLIMMER_Q4_EMULATE_FA16=1) ;;
+    both) ev=(GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1 GUFO_MUSE_GLIMMER_Q4_EMULATE_FA16=1) ;;
+    *) echo "unknown diagnostic $d" >> "$OUT/not-ready.txt"; continue ;;
+  esac
+  ct "q4_parity_$d" '^muse_glimmer\.gpu\.q4_parity$' GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" \
+    GUFO_MUSE_GLIMMER_DUMP="$OUT/parity-dump-$d.safetensors" "${ev[@]}"
+  if [ -f "$OUT/parity-dump-$d.safetensors" ]; then
+    "$PY" -I "$EXT/tools/compare_reference.py" --reference "$REF" --device "$OUT/parity-dump-$d.safetensors" \
+      --gates Q-T2,Q-T3,Q-T5 --report "$OUT/report-$d.json" > "$OUT/compare-$d.log" 2>&1
+    echo "compare rc=$?" >> "$OUT/compare-$d.log"
   fi
-fi
+done
 exit $rc

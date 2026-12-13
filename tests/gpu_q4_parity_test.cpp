@@ -137,16 +137,23 @@ int Main() {
   const auto files = muse_glimmer::OpenGgufFiles(*main);
   muse_glimmer::GgufEngineOptions options;
   options.keep_all_rows = true;
-  // Diagnostic: GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1 rounds every projection
-  // input through llama.cpp's Q8_K activation format (never a served path);
-  // with GUFO_MUSE_GLIMMER_Q4_GEMV=0 every product is a sixteen-row launch.
+  // Diagnostics (never a served path): GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K=1
+  // rounds every projection input through llama.cpp's Q8_K activation
+  // format; GUFO_MUSE_GLIMMER_Q4_EMULATE_FA16=1 runs attention with the
+  // arithmetic of llama.cpp's CPU flash attention on a binary16 cache; with
+  // GUFO_MUSE_GLIMMER_Q4_GEMV=0 every product is a sixteen-row launch.
   const char* emulate = std::getenv("GUFO_MUSE_GLIMMER_Q4_EMULATE_Q8K");
   options.emulate_q8k_activations = emulate && std::string(emulate) == "1";
+  const char* fa16 = std::getenv("GUFO_MUSE_GLIMMER_Q4_EMULATE_FA16");
+  options.emulate_llama_cpu_attention = fa16 && std::string(fa16) == "1";
   const char* gemv = std::getenv("GUFO_MUSE_GLIMMER_Q4_GEMV");
   if (gemv && std::string(gemv) == "0")
     options.gemv_decode = false;
-  std::printf("options: gemv_decode %d, emulate_q8k_activations %d\n",
-              int(options.gemv_decode), int(options.emulate_q8k_activations));
+  std::printf(
+      "options: gemv_decode %d, emulate_q8k_activations %d, "
+      "emulate_llama_cpu_attention %d\n",
+      int(options.gemv_decode), int(options.emulate_q8k_activations),
+      int(options.emulate_llama_cpu_attention));
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   const auto open_start = Clock::now();
   auto engine = GgufEngine::Open(files, options);
@@ -200,6 +207,8 @@ int Main() {
   writer.Metadata("gemv_decode", options.gemv_decode ? "1" : "0");
   writer.Metadata("emulate_q8k_activations",
                   options.emulate_q8k_activations ? "1" : "0");
+  writer.Metadata("emulate_llama_cpu_attention",
+                  options.emulate_llama_cpu_attention ? "1" : "0");
   writer.Write(dump);
   std::cout << "device dump: " << dump.string() << "\n"
             << "score: tools/compare_reference.py --reference <q4v1 dir> "

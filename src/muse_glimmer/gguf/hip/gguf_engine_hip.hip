@@ -103,6 +103,10 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer GGUF context must be 1.." +
                                   std::to_string(plan::kMaxContext));
     context = options.context;
+    if (options.emulate_llama_cpu_attention && options.kv_fp32)
+      throw std::invalid_argument(
+          "Muse-Glimmer GGUF: the llama.cpp attention emulation needs the "
+          "binary16 cache");
     if (t.head_dim < 64 || t.head_dim > 256 || t.head_dim % 32 ||
         t.heads % t.kv_heads || t.hidden % 16 || t.mlp % 16)
       throw std::invalid_argument(
@@ -238,10 +242,16 @@ struct GgufEngine::Impl {
                          c.start, F(cos_table), F(sin_table), stream);
     gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
                       c.start, options.kv_fp32, stream);
-    gguf_ops::Attention(F(q), keys[l].data(), values[l].data(), F(attention),
-                        rows, c.start, t.heads, t.kv_heads, t.head_dim,
-                        t.Sliding(l) ? t.window : 0, scale, options.kv_fp32,
-                        stream);
+    if (options.emulate_llama_cpu_attention)
+      gguf_ops::AttentionLlamaCpuF16(
+          F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
+          t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
+          stream);
+    else
+      gguf_ops::Attention(F(q), keys[l].data(), values[l].data(),
+                          F(attention), rows, c.start, t.heads, t.kv_heads,
+                          t.head_dim, t.Sliding(l) ? t.window : 0, scale,
+                          options.kv_fp32, stream);
     gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
     Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), rows,
             padded);

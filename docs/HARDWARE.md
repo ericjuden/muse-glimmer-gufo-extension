@@ -234,6 +234,32 @@ There is no dequantization at load and no hipBLASLt in this engine.
 - Truncate only moves the length; re-appended positions overwrite the cache
   with the same bits.
 
+### Q4: decode route
+
+The first device run (kit `muse-q4-parity-20261213T074717Z`) decoded at 5.5
+to 6.7 tokens/s with every product on the padded sixteen-row kernel: one
+token paid for sixteen rows of arithmetic. The same run's
+`muse_glimmer.gpu.q4_kernels` reported "GEMV bits same" for all eight (type,
+shape) classes of the file, the head and the embedding included: the
+vendored single-row GEMV (Gufo's decode kernel) gives the bits of the
+sixteen-row kernel. Since then `GgufEngineOptions::gemv_decode` (on by
+default; probe `--gemv 0|1`) sends every one-row product (a one-token append
+and the one-row head of `LastLogits`) to the GEMV, and keeps the sixteen-row
+kernel for every append of two rows or more (prefill chunks, the drafter's
+verification block, `AllLogits`). G-inv is therefore now also a statement
+about two kernels, and it is checked three ways on the device:
+`gpu.q4_tiny` (one-token appends against 5- and 16-row appends, bit for
+bit), the parity dump of the rerun against the first run's dump (bit for
+bit), and the speed step (128 greedy ids with and without the route). D1
+(drafted against undrafted ids on the real file) checks it once more.
+
+`GgufEngineOptions::emulate_q8k_activations` is a diagnostic, off by default
+and never set by the provider: it rounds every projection input through
+llama.cpp's Q8_K activation format, which is what llama.cpp's CPU matmul does
+before each K-quant dot product. The parity payload runs it with
+`MUSE_Q4_DIAG_Q8K=1` to show how much of the distance to the llama.cpp
+capture (gate Q-T5) is that rounding.
+
 ### Ordered device steps (for the GPU lane)
 
 Each step needs the one before it. All run through the GPU kit with

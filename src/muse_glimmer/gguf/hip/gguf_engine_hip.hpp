@@ -62,6 +62,10 @@ struct GgufEngineOptions {
   // (gguf_ops::Q8KRoundTrip), to measure how much of the distance to the
   // llama.cpp CPU reference (gate Q-T5) comes from that rounding.
   bool emulate_q8k_activations = false;
+  // Diagnostic only, never set by the provider: attention with the
+  // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
+  // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
+  bool emulate_llama_cpu_attention = false;
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
