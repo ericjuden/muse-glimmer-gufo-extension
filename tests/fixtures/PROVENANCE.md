@@ -25,9 +25,9 @@ The four JSON files equal the hashes pinned in `models.lock.json`.
 
 ## Tiny fixture (`tiny/`), added by package P3
 
-Generated, not downloaded. Regeneration (compute-host, CPU, under `ref.lock`):
+Generated, not downloaded. Regeneration (CPU, in a Python environment with the versions below):
 
-    /var/tmp/extension-tests/venv/python/bin/python -I tools/reference/make_tiny.py --out tests/fixtures/tiny
+    python3 -I tools/reference/make_tiny.py --out tests/fixtures/tiny
 
 Environment: Python 3.13.16, torch 2.14.1 (CPU), transformers 5.17.0, safetensors 0.8.0;
 seed 20261213 (each parameter is seeded by seed XOR crc32(parameter name)). Model

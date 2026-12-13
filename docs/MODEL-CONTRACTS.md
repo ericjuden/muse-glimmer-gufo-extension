@@ -32,7 +32,7 @@ reference on compute-host; **read** = taken from the modeling file.
    information, RoPE is applied to q and k (rotate_half convention: element i
    pairs with i + head_dim/2; angle `pos * theta^(-2i/head_dim)`; cos/sin in
    FP32; `theta = rope_parameters.rope_theta`). K/V are cached after norm and
-   RoPE. Scores are `q.k * head_dim^-0.5` (:312, :269), masked, softmax in FP32.
+   RoPE. Scores are `q.k * head_dim^-0.5` (:301, :269), masked, softmax in FP32.
    Head `h` reads KV head `h / (heads / kv_heads)` (`repeat_kv`).
    The attention output (heads x head_dim) is multiplied elementwise by
    `sigmoid(h Wgate^T)` (gate_proj of the same normed input, width heads x
