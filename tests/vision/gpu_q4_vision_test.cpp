@@ -94,8 +94,9 @@ std::vector<std::uint8_t> PatternV1(std::size_t size) {
 #if defined(MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY)
 // Only for builds with an image switch OFF: the provider (which holds the
 // engine and the vision sources) is not linked, so stage B cannot run.
-std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
-    const fs::path&, std::uint32_t, std::string* error) {
+std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(const fs::path&,
+                                                          std::uint32_t,
+                                                          std::string* error) {
   if (error)
     *error = "stage A only: an image-input switch is OFF in this build";
   return nullptr;
@@ -132,11 +133,12 @@ int Run() {
     return kSkip;
   }
   t::Checker check;
-  const auto mmproj = v::MmprojFile::Open(fs::path(gguf) / "mmproj-kquant.gguf");
+  const auto mmproj =
+      v::MmprojFile::Open(fs::path(gguf) / "mmproj-kquant.gguf");
   const auto& geometry = mmproj->geometry();
   const auto image = PatternV1(448);
-  const auto prepared = v::PrepareImage(v::RgbView{448, 448, image},
-                                        mmproj->ProcessorConfig());
+  const auto prepared =
+      v::PrepareImage(v::RgbView{448, 448, image}, mmproj->ProcessorConfig());
 
   // ---- stage A: features through the mmproj tower ----
   v::ImageFeatures from_gguf;
@@ -243,8 +245,8 @@ int Run() {
     check.Expect(true, "V-Q");
   } else {
     const double margin = first < margins.size() ? margins[first] : 1e9;
-    std::cout << "V-Q: first difference at " << first
-              << " (reference margin " << margin << ")\n";
+    std::cout << "V-Q: first difference at " << first << " (reference margin "
+              << margin << ")\n";
     check.Expect(margin < kMargin, "V-Q first difference at a small margin");
   }
   return check.Finish("muse_glimmer.gpu.q4_vision");

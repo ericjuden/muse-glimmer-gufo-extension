@@ -22,7 +22,8 @@ Speculator::Speculator(Engine& engine, Drafter* drafter, DraftHost* host,
   options_.prefill_chunk = std::max<std::size_t>(options_.prefill_chunk, 1);
   for (const auto layer : tap_layers_)
     if (layer >= 64)
-      throw std::invalid_argument("Speculator: tap layer outside the 64-bit mask");
+      throw std::invalid_argument(
+          "Speculator: tap layer outside the 64-bit mask");
 }
 
 bool Speculator::DraftingEnabled() const {
@@ -62,7 +63,8 @@ void Speculator::FeedDrafter(const TapOutput& taps, std::size_t first_row,
     const auto& layer = taps.layers[l];
     if (layer.layer != tap_layers_[l] ||
         layer.values.size() < (first_row + rows) * hidden)
-      throw std::runtime_error("Speculator: the engine returned unexpected taps");
+      throw std::runtime_error(
+          "Speculator: the engine returned unexpected taps");
     for (std::size_t r = 0; r < rows; ++r)
       std::copy_n(layer.values.begin() + (first_row + r) * hidden, hidden,
                   features.begin() + (r * tap_layers_.size() + l) * hidden);
@@ -103,8 +105,9 @@ void Speculator::Prefill(const Prompt& prompt, const CancelCheck& cancelled) {
     }
     TapOutput taps;
     try {
-      AppendRows(std::span<const std::int32_t>(prompt.ids).subspan(at, end - at),
-                 overrides, drafting ? &taps : nullptr);
+      AppendRows(
+          std::span<const std::int32_t>(prompt.ids).subspan(at, end - at),
+          overrides, drafting ? &taps : nullptr);
       if (drafting)
         FeedDrafter(taps, 0, end - at, at);
     } catch (...) {
@@ -219,7 +222,8 @@ GenerationResult Speculator::Generate(
     const auto all = engine_.AllLogits();
     if (all.empty() || all.size() % rows != 0)
       throw std::runtime_error(
-          "Speculator: the engine did not return one logits row per appended row");
+          "Speculator: the engine did not return one logits row per appended "
+          "row");
     const std::size_t vocab = all.size() / rows;
 
     // Sample-then-match, row by row. Row m holds the logits after ids[m]; its

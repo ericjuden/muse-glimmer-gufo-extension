@@ -36,8 +36,8 @@ struct SpeculationOptions {
 
 class Speculator {
 public:
-  // `drafter` and `host` may be null: drafting is then off. `tap_layers` are the
-  // engine tap layers whose rows the drafter wants, in the order of
+  // `drafter` and `host` may be null: drafting is then off. `tap_layers` are
+  // the engine tap layers whose rows the drafter wants, in the order of
   // dflash.target_layers (DflashConfig::TapLayers(), 1, 13, 25, 37, 49).
   // `stop_ids` are the ids that end generation (Session's stop ids).
   Speculator(Engine& engine, Drafter* drafter, DraftHost* host,
@@ -64,7 +64,8 @@ public:
 
 private:
   void AppendRows(std::span<const std::int32_t> ids,
-                  std::span<const EmbeddingOverride> overrides, TapOutput* taps);
+                  std::span<const EmbeddingOverride> overrides,
+                  TapOutput* taps);
   void FeedDrafter(const TapOutput& taps, std::size_t first_row,
                    std::size_t rows, std::size_t first_position);
   bool IsStop(std::int32_t id) const;

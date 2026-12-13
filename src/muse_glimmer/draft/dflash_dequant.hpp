@@ -19,10 +19,12 @@ inline constexpr std::size_t kKQuantBlockElements = 256;
 inline float HalfToFloat(std::uint16_t half) {
   return gufo_quant::Fp16ToFloat(half);
 }
-inline void DequantizeQ4K(const void* blocks, float* out, std::size_t elements) {
+inline void DequantizeQ4K(const void* blocks, float* out,
+                          std::size_t elements) {
   gufo_quant::DequantizeQ4_K(blocks, out, elements);
 }
-inline void DequantizeQ6K(const void* blocks, float* out, std::size_t elements) {
+inline void DequantizeQ6K(const void* blocks, float* out,
+                          std::size_t elements) {
   gufo_quant::DequantizeQ6_K(blocks, out, elements);
 }
 

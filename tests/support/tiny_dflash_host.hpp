@@ -16,7 +16,8 @@ namespace muse_glimmer::testing {
 
 inline constexpr std::size_t kTinyVocab = 512;
 inline constexpr std::size_t kTinyHidden = 256;
-inline constexpr std::uint64_t kStreamEmbed = 1, kStreamHead = 2, kStreamTaps = 3;
+inline constexpr std::uint64_t kStreamEmbed = 1, kStreamHead = 2,
+                               kStreamTaps = 3;
 
 inline std::uint64_t SplitMix64(std::uint64_t x) {
   std::uint64_t z = x + 0x9E3779B97F4A7C15ULL;
@@ -26,7 +27,8 @@ inline std::uint64_t SplitMix64(std::uint64_t x) {
 }
 
 // (h >> 40 - 2^23) / 2^23 * scale in float32, exactly as the Python side.
-inline float StreamValue(std::uint64_t stream, std::uint64_t index, float scale) {
+inline float StreamValue(std::uint64_t stream, std::uint64_t index,
+                         float scale) {
   const std::uint64_t h = SplitMix64((stream << 40) + index);
   const auto v = static_cast<std::int64_t>(h >> 40) - (std::int64_t{1} << 23);
   return static_cast<float>(v) / 8388608.0F * scale;
@@ -50,7 +52,8 @@ public:
         throw std::invalid_argument("tiny host: id outside the vocabulary");
       for (std::size_t d = 0; d < kTinyHidden; ++d)
         rows[r * kTinyHidden + d] = StreamValue(
-            kStreamEmbed, static_cast<std::size_t>(ids[r]) * kTinyHidden + d, 1.0F);
+            kStreamEmbed, static_cast<std::size_t>(ids[r]) * kTinyHidden + d,
+            1.0F);
     }
     return rows;
   }
@@ -67,7 +70,8 @@ public:
         double sum = 0.0;
         for (std::size_t d = 0; d < kTinyHidden; ++d)
           sum += static_cast<double>(normed_rows[r * kTinyHidden + d]) *
-                 static_cast<double>(StreamValue(kStreamHead, j * kTinyHidden + d, 1.0F));
+                 static_cast<double>(
+                     StreamValue(kStreamHead, j * kTinyHidden + d, 1.0F));
         if (best_id < 0 || sum > best) {
           best = sum;
           best_id = static_cast<TokenId>(j);

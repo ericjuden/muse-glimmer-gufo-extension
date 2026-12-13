@@ -38,7 +38,8 @@ public:
   // tokenizer.json and tokenizer_config.json come from `dir`; the template,
   // BOS and stop ids from `source`. Everything else is as for the directory
   // form above.
-  Tokenizer(const std::filesystem::path& dir, const GgufTokenizerSource& source);
+  Tokenizer(const std::filesystem::path& dir,
+            const GgufTokenizerSource& source);
   ~Tokenizer();
   Tokenizer(Tokenizer&&) noexcept;
   Tokenizer& operator=(Tokenizer&&) noexcept;

@@ -29,7 +29,6 @@ std::unique_ptr<Engine> MakeEngine(const Components& components,
   }
 }
 
-
 namespace {
 
 // The five taps the drafter reads: outputs of layers 1, 13, 25, 37 and 49
@@ -68,9 +67,9 @@ public:
   }
   std::vector<std::int32_t> Propose(std::int32_t anchor, std::size_t position,
                                     std::size_t n) override {
-    const auto ids = drafter_->Propose(anchor,
-                                       static_cast<std::uint32_t>(position),
-                                       static_cast<std::uint32_t>(n), *host_);
+    const auto ids =
+        drafter_->Propose(anchor, static_cast<std::uint32_t>(position),
+                          static_cast<std::uint32_t>(n), *host_);
     return std::vector<std::int32_t>(ids.begin(), ids.end());
   }
 
@@ -118,6 +117,5 @@ std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
     return nullptr;
   }
 }
-
 
 }  // namespace muse_glimmer::gguf

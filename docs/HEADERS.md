@@ -36,3 +36,8 @@ outlives the load). The Gufo kernels the GGUF engine runs are vendored
 (`third_party/gufo-qwen-kernels/`), not included: the family headers are not
 part of `<gufo/ext/...>`. Only `experimental/weight_upload.hpp` is
 outside the promise; `tools/dev/check.sh lint` refuses any other.
+
+Release 0.3.0 adds no header outside the promise: `experimental/weight_upload.hpp`
+is used by the engine and the drafter as listed in the table above, and the
+Gufo kernels are vendored. The integrated tree's header list was checked by
+`tools/dev/check.sh lint` (its allow-list and this table agree).

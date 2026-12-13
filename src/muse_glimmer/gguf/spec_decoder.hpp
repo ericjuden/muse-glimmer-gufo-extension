@@ -45,8 +45,8 @@ public:
 };
 
 struct StepConfig {
-  std::size_t draft_max = 0;   // 0: no proposals
-  std::size_t valid_vocab = 0; // ids the sampler may pick (the tokenizer's)
+  std::size_t draft_max = 0;    // 0: no proposals
+  std::size_t valid_vocab = 0;  // ids the sampler may pick (the tokenizer's)
   bool stop_at_eos = true;
 };
 

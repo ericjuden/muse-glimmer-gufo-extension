@@ -45,8 +45,8 @@ v::ImageProcessorConfig ReadProcessorConfig(const ModelFiles& files) {
 class VisionImageHook final : public ImageHook {
 public:
   explicit VisionImageHook(const ModelFiles& files)
-      : inner_(ReadProcessorConfig(files), v::GeometryFromConfig(files.config()),
-               [&files] {
+      : inner_(ReadProcessorConfig(files),
+               v::GeometryFromConfig(files.config()), [&files] {
                  return std::make_unique<v::DeviceVisionEncoder>(
                      v::RecordsFromModel(files),
                      v::GeometryFromConfig(files.config()));

@@ -306,3 +306,104 @@ SCRATCH/vision-python/bin/python3 -I tools/reference/make_tiny_vision.py \
 ```
 
 Then update the hashes in `tests/fixtures/PROVENANCE.md`.
+
+## 8. Q4: the quantized model with the drafter (release 0.3.0, unit `muse-q4`)
+
+Everything the hardware unit needs, in order, from a checkout of branch `q4-int`
+of the development repository. Extra placeholders: `GGUFDIR` is
+`$LIB/gufoext-muse-glimmer-30b-unsloth-q4` (holds `Muse-Glimmer-30B-UD-Q4_K_XL.gguf`,
+`dflash-kquant.gguf`, `mmproj-kquant.gguf`), `MODEL` is
+`$LIB/gufoext-muse-glimmer-30b` (the tokenizer files and the official weights
+the vision tests compare with), `REF` is `$W/muse-q4.ref/q4v1` (the llama.cpp
+capture: `capture.safetensors`, `capture.json`, `draft_llama.json`, `DONE`).
+Weights are never copied; the files are read where they are.
+
+### Stage
+
+```sh
+ssh HOST "test ! -e $W/gpu-kit/STOP"                  # STOP present: start nothing
+rsync -a --delete --exclude .git/ SRC/ HOST:$W/muse-q4/
+git -C SRC rev-parse HEAD | ssh HOST "cat > $W/muse-q4/staged-head.txt"
+ssh HOST "cp $W/muse-q4/tools/dev/payloads/{_q4.inc,muse-q4-*.sh} $W/gpu-kit/payloads/"
+```
+
+The helper scripts of `tools/dev` take `W` and `NAME` (`NAME=muse-q4` stages
+under `$W/muse-q4`, builds in `$W/muse-q4.build`); set `MUSE_CARGO_HOME` to the
+fetched crates (the crates of 0.1.0 are the same; section 1, "Prepare the
+crates").
+
+### Build and CPU tests
+
+```sh
+ssh HOST "cd $W/muse-q4 && W=$W NAME=muse-q4 MUSE_CARGO_HOME=$W/muse-glimmer-gufo-extension.cargo-home sh tools/dev/build.sh"
+ssh HOST "cd $W/muse-q4 && W=$W NAME=muse-q4 MUSE_CARGO_HOME=... \
+  GUFO_MUSE_GLIMMER_GGUF=$GGUFDIR GUFO_MUSE_GLIMMER_MODEL=$MODEL GUFO_MUSE_GLIMMER_TOKENIZER=$MODEL \
+  sh tools/dev/cpu-tests.sh"
+```
+
+`build.sh` runs under `build.lock` (one build at a time, 32 GiB cap, 24 jobs)
+and builds every manifest target, the HIP provider and the six GPU tests
+included. `cpu-tests.sh` runs `ctest -L cpu -R '^muse_glimmer\.'` once under
+`ref.lock` (16 GiB cap, runtime-test, no GPU visible); `LOCK_WAIT=<s>` bounds
+the wait for the lock (default 3600). Tests that need a file skip (exit 77)
+when their variable is unset: do not leave them unset.
+
+SDK route (what a user runs), into an empty store and HOME, no GPU visible:
+
+```sh
+ssh HOST "cd $W/muse-q4 && W=$W NAME=muse-q4 MUSE_CARGO_HOME=... sh tools/dev/sdk-install.sh"   # prints the store dir M
+```
+
+### Kit jobs
+
+All six are `gpu_job.sh` jobs (section 2 shows the wrapper); put
+`MUSE_LIBRARY=<LIB>` in the `env`. Launch each in the background and wait for
+its completion notice. They share `_q4.inc` (paths only through `W`, `LIB` and
+`MUSE_LIBRARY`); `MUSE_EXT` and `MUSE_BUILD` override the staged tree and build
+directory.
+
+| Step | Payload | max_s | need_GiB | What it does and decides |
+| --- | --- | ---: | ---: | --- |
+| `muse-q4-tiny` | `muse-q4-tiny.sh` | 300 | 4 | `gpu.q4_tiny` (K1, G-inv, truncate, DraftHost) and `gpu.dflash_tiny` (device drafter against its CPU reference; D1 on the tiny pair). A failure is a kernel or graph error: fix against the CPU reference before anything else. |
+| `muse-q4-parity` | `muse-q4-parity.sh` | 1500 | 22 | probe load smoke (claim, memory before and after, load time), `gpu.q4_kernels` (K2), `gpu.q4_parity` (parity dump, Q-T4), then `compare_reference.py --gates Q-T2,Q-T3,Q-T5 --drift-vs v1`. K2 tells kernels from graph; on a parity failure bisect with the probe (`--taps all --logits all`) against the q4v1 taps. At most two fix rounds, then the relaxed-gate rule, or the Q8_0 fallback if K2 is what fails. |
+| `muse-q4-speed` | `muse-q4-speed.sh` | 900 | 22 | no drafter: 128 greedy tokens after a 6-token prompt, prefill of 512 ids, peak GTT (`gtt_peak.txt`). Rerun alone when the kit wrote `overlap`. |
+| `muse-q4-dflash` | `muse-q4-dflash.sh` | 1800 | 22 | `gpu.dflash`: D1 at maxima 4 and 15, D2; then `--bench`: prose and tool-calling prompts at maxima 0, 3, 4, 8, 15 (tokens/s, rounds, drafted, accepted). If D2 is below 4, rerun with `MUSE_Q4_EMBED=normed` in the `env`; if that passes, make the normed row the default in `HipDrafterOptions`. One fix round. If D1 fails after it, ship without the drafter (`drafting` stays empty). |
+| `muse-q4-serve` | `muse-q4-serve.sh` | 1200 | 26 | `gufo serve llm` from the SDK-route install (`MUSE_MODULES=<M>`): `serving_check.py` with draft 0, then 4 and 15 with `--compare-with` the draft-0 receipt (equal greedy text), `bench_decode.py`, `gufo prompt` once. A reasoning-effort request is not scripted: send one by hand (`reasoning_effort` low/medium/high) and record it. |
+| `muse-q4-vision` | `muse-q4-vision.sh` | 900 | 26 | only if steps 3 to 6 passed and 25 lane minutes remain: `gpu.q4_vision` stage A (features against the official tower) and stage B (V-Q), then one image request through the served path when `MUSE_MODULES` is given. One fix round; else the quantized model ships text-only and the catalogue's `image_input` stays as it was. |
+
+Exit 3 means a precondition is missing (nothing ran); 4 means a test skipped
+itself (also nothing ran); neither is a pass. Order of the unit: restage and
+rebuild, CPU tests, then the six steps as listed (steps 2 to 7 of the plan).
+Warm the weights outside the lane first (`cat $GGUFDIR/*.gguf > /dev/null`).
+
+The payloads exit nonzero if any part failed, and keep every log in the kit
+output directory (`ctest-*.log`, `gates.log`, `bench.log`, `serving-d*/receipt.json`,
+`compare.log` and `report.json`).
+
+### Serve and bench by hand
+
+```sh
+M=<store dir printed by sdk-install.sh>
+HOME=$M/home GUFO_EXTENSIONS_DIR=$M/store $GUFO serve llm --model $GGUFDIR --sessions 1 \
+  --muse-tokenizer $MODEL --muse-draft-max 4 --muse-ctx 8192
+python3 -I tools/serving_check.py --gufo-bin $GUFO --extensions-dir $M/store --model-dir $GGUFDIR \
+  --tokenizer-dir $MODEL --draft-model $GGUFDIR/dflash-kquant.gguf --model muse-glimmer-30b-ud-q4-k-xl \
+  --draft-max 15 --out <new dir>
+python3 -I tools/bench_decode.py --prompts <file> --out <new dir> --gufo-bin $GUFO --extensions-dir $M/store \
+  --model-dir $GGUFDIR --tokenizer-dir $MODEL --draft-model $GGUFDIR/dflash-kquant.gguf --draft-maxes 0,3,4,8,15
+```
+
+### Restage after a fix
+
+Edit in the checkout, commit, then repeat the `rsync`, the `staged-head.txt`
+line and the payload copy; the build directory is a sibling, so only changed
+files recompile. Rerun `cpu-tests.sh` before any device step, and the failed
+step alone (its output directory is new each time).
+
+### Other model files
+
+UD-Q5_K_XL and UD-Q6_K_XL (`gufoext-muse-glimmer-30b-unsloth-q5`, `-q6` in the
+library) open and decode on the CPU side (every tensor type is in the engine's
+accepted set) and need `need_GiB` 28 and 32. This release declares no model id
+for them; to try one, point `--model` at its file with the same drafter and
+projector, and say in the notes that the id served is still the Q4 one.

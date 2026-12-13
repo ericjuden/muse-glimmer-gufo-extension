@@ -30,7 +30,8 @@
 //       image is fed to the tower as two equal temporal frames, so the sum is
 //       equivalent; the tower's two slices are each given half of it (exact
 //       in BF16), which keeps the tensor's shape and its rank-1 behaviour.
-//   mm.0 / mm.1 / mm.2 .weight             -> adapter fc1, fc2, vision projection
+//   mm.0 / mm.1 / mm.2 .weight             -> adapter fc1, fc2, vision
+//   projection
 // Everything is delivered to the tower as BF16 (F32 rounded to nearest even;
 // the checkpoint's BF16 values survive F32 exactly).
 #pragma once
@@ -96,8 +97,7 @@ public:
   // Reads and validates the header only (no tensor data). Throws
   // std::runtime_error with a message naming the first problem.
   static std::shared_ptr<const MmprojFile> Open(
-      const std::filesystem::path& file,
-      const MmprojExpectation& expect = {});
+      const std::filesystem::path& file, const MmprojExpectation& expect = {});
 
   const std::filesystem::path& path() const { return path_; }
   const VisionGeometry& geometry() const { return geometry_; }

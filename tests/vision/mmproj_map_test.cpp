@@ -57,10 +57,10 @@ struct Spec {
   v::MmprojExpectation expect;
   std::string projector = "muse-glimmer";
   std::uint32_t block_count_meta = 2;
-  std::string drop;                      // a tensor left out
-  std::string retype_name;               // a tensor written with another type
+  std::string drop;         // a tensor left out
+  std::string retype_name;  // a tensor written with another type
   std::uint32_t retype = 0;
-  std::string reshape_name;              // a tensor written with other dims
+  std::string reshape_name;  // a tensor written with other dims
   std::uint64_t truncate_by = 0;
   bool bad_magic = false;
   double std_value = 0.5;
@@ -171,8 +171,8 @@ std::vector<Tensor> SyntheticTensors(const v::MmprojExpectation& e) {
     add(b + "attn_v.weight", {e.hidden, e.hidden}, 14);
     add(b + "ffn_up.weight", {e.hidden, e.mlp}, 12);
     add(b + "ffn_down.weight", {e.mlp, e.hidden}, 14);
-    for (const char* bias : {"attn_q", "attn_k", "attn_v", "attn_out",
-                             "ffn_down", "ln1", "ln2"})
+    for (const char* bias :
+         {"attn_q", "attn_k", "attn_v", "attn_out", "ffn_down", "ln1", "ln2"})
       add(b + bias + std::string(".bias"), {e.hidden}, 0);
     add(b + "ffn_up.bias", {e.mlp}, 0);
     for (const char* norm : {"ln1", "ln2"})
@@ -190,7 +190,7 @@ std::vector<Tensor> SyntheticTensors(const v::MmprojExpectation& e) {
   return out;
 }
 
-template <typename T>
+template<typename T>
 void Put(std::vector<std::uint8_t>& out, T value) {
   const auto* p = reinterpret_cast<const std::uint8_t*>(&value);
   out.insert(out.end(), p, p + sizeof(T));
@@ -221,8 +221,7 @@ void KvBool(std::vector<std::uint8_t>& out, const std::string& k, bool v) {
   Put<std::uint32_t>(out, 7);
   Put<std::uint8_t>(out, v ? 1 : 0);
 }
-void KvF32Array(std::vector<std::uint8_t>& out, const std::string& k,
-                float v) {
+void KvF32Array(std::vector<std::uint8_t>& out, const std::string& k, float v) {
   PutString(out, k);
   Put<std::uint32_t>(out, 9);
   Put<std::uint32_t>(out, 6);
@@ -254,16 +253,23 @@ void WriteGguf(const fs::path& path, const Spec& spec) {
   KvString(head, "general.architecture", "clip");
   KvString(head, "general.type", "mmproj");
   KvBool(head, "clip.has_vision_encoder", true);
-  KvU32(head, "clip.vision.projection_dim", static_cast<std::uint32_t>(e.projection));
-  KvU32(head, "clip.vision.image_size", static_cast<std::uint32_t>(e.image_size));
+  KvU32(head, "clip.vision.projection_dim",
+        static_cast<std::uint32_t>(e.projection));
+  KvU32(head, "clip.vision.image_size",
+        static_cast<std::uint32_t>(e.image_size));
   KvU32(head, "clip.vision.patch_size", static_cast<std::uint32_t>(e.patch));
-  KvU32(head, "clip.vision.embedding_length", static_cast<std::uint32_t>(e.hidden));
-  KvU32(head, "clip.vision.feed_forward_length", static_cast<std::uint32_t>(e.mlp));
+  KvU32(head, "clip.vision.embedding_length",
+        static_cast<std::uint32_t>(e.hidden));
+  KvU32(head, "clip.vision.feed_forward_length",
+        static_cast<std::uint32_t>(e.mlp));
   KvU32(head, "clip.vision.block_count", spec.block_count_meta);
-  KvU32(head, "clip.vision.attention.head_count", static_cast<std::uint32_t>(e.heads));
+  KvU32(head, "clip.vision.attention.head_count",
+        static_cast<std::uint32_t>(e.heads));
   KvString(head, "clip.projector_type", spec.projector);
-  KvF32(head, "clip.vision.attention.layer_norm_epsilon", 9.999999747378752e-06f);
-  KvU32(head, "clip.vision.spatial_merge_size", static_cast<std::uint32_t>(e.merge));
+  KvF32(head, "clip.vision.attention.layer_norm_epsilon",
+        9.999999747378752e-06f);
+  KvU32(head, "clip.vision.spatial_merge_size",
+        static_cast<std::uint32_t>(e.merge));
   KvF32Array(head, "clip.vision.image_mean", 0.5f);
   KvF32Array(head, "clip.vision.image_std", static_cast<float>(spec.std_value));
   std::uint64_t offset = 0;
@@ -285,14 +291,12 @@ void WriteGguf(const fs::path& path, const Spec& spec) {
   std::ofstream out(path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(head.data()),
             static_cast<std::streamsize>(head.size()));
-  std::uint64_t written = 0;
   for (const auto& tensor : tensors) {
     out.write(reinterpret_cast<const char*>(tensor.bytes.data()),
               static_cast<std::streamsize>(tensor.bytes.size()));
     const auto pad = (32 - tensor.bytes.size() % 32) % 32;
     const char zero[32] = {};
     out.write(zero, static_cast<std::streamsize>(pad));
-    written += tensor.bytes.size() + pad;
   }
   out.close();
   if (spec.truncate_by)
@@ -376,7 +380,7 @@ std::vector<float> RefValues(const Tensor& tensor) {
     const std::size_t size = tensor.type == 12 ? 144 : 210;
     for (std::size_t b = 0; b < n / 256; ++b)
       (tensor.type == 12 ? RefQ4K : RefQ6K)(tensor.bytes.data() + b * size,
-                                             out.data() + b * 256);
+                                            out.data() + b * 256);
   }
   return out;
 }
@@ -421,7 +425,10 @@ int Synthetic() {
   fs::create_directories(dir);
   struct Cleanup {
     fs::path path;
-    ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+    ~Cleanup() {
+      std::error_code ignored;
+      fs::remove_all(path, ignored);
+    }
   } cleanup{dir};
 
   Spec good;
@@ -467,7 +474,8 @@ int Synthetic() {
       const auto name = v::MmprojFile::TensorName(kind, l);
       const auto& tensor = *by_name.at(name);
       auto want_values = RefValues(tensor);
-      if (kind == v::VisionTensor::kQWeight || kind == v::VisionTensor::kKWeight ||
+      if (kind == v::VisionTensor::kQWeight ||
+          kind == v::VisionTensor::kKWeight ||
           kind == v::VisionTensor::kQBias || kind == v::VisionTensor::kKBias) {
         // llama.cpp's interleaved RoPE order back to the checkpoint's:
         // file index 2j holds j, 2j+1 holds j + half, per head.
@@ -511,9 +519,9 @@ int Synthetic() {
     v::MmprojWeightSource small(file, 1500);
     for (const auto kind :
          {v::VisionTensor::kQWeight, v::VisionTensor::kVWeight,
-          v::VisionTensor::kKWeight,
-          v::VisionTensor::kFc1Weight, v::VisionTensor::kFc2Weight,
-          v::VisionTensor::kPatchEmbed, v::VisionTensor::kAdapterFc2}) {
+          v::VisionTensor::kKWeight, v::VisionTensor::kFc1Weight,
+          v::VisionTensor::kFc2Weight, v::VisionTensor::kPatchEmbed,
+          v::VisionTensor::kAdapterFc2}) {
       std::size_t chunks = 0;
       bool ordered = false;
       const auto got = StreamAll(small, kind, 1, &chunks, &ordered);
@@ -620,10 +628,11 @@ int Real(const char* gguf_dir, const char* model_dir) {
   for (const auto& [name, info] : file->tensors())
     ++types[info.type];
   std::cout << "types: F32 " << types[Type::kF32] << ", Q4_K "
-            << types[Type::kQ4K] << ", Q6_K " << types[Type::kQ6K]
-            << ", BF16 " << types[Type::kBF16] << "\n";
+            << types[Type::kQ4K] << ", Q6_K " << types[Type::kQ6K] << ", BF16 "
+            << types[Type::kBF16] << "\n";
   check.Expect(types[Type::kF32] + types[Type::kQ4K] + types[Type::kQ6K] +
-                       types[Type::kBF16] == 809,
+                       types[Type::kBF16] ==
+                   809,
                "only the four tensor types");
   const auto& g = file->geometry();
   check.Expect(g.layers == 50 && g.hidden == 1536 && g.mlp == 8960 &&
@@ -649,8 +658,8 @@ int Real(const char* gguf_dir, const char* model_dir) {
       const auto gguf_name = v::MmprojFile::TensorName(kind, l);
       const auto& info = file->Find(gguf_name);
       const auto got = ToFloat(StreamAll(source, kind, l));
-      const auto want = v::ReadRecordAsFloat(
-          v::RequireVisionTensor(records, g, kind, l));
+      const auto want =
+          v::ReadRecordAsFloat(v::RequireVisionTensor(records, g, kind, l));
       check.Expect(got.size() == want.size(), gguf_name + ": element count");
       if (got.size() != want.size())
         continue;
@@ -662,8 +671,8 @@ int Real(const char* gguf_dir, const char* model_dir) {
       entry.min_cosine = std::min(entry.min_cosine, cosine);
       entry.sum_l2 += l2;
       entry.max_l2 = std::max(entry.max_l2, l2);
-      entry.type = info.type == Type::kQ4K   ? "Q4_K"
-                   : info.type == Type::kQ6K ? "Q6_K"
+      entry.type = info.type == Type::kQ4K    ? "Q4_K"
+                   : info.type == Type::kQ6K  ? "Q6_K"
                    : info.type == Type::kBF16 ? "BF16"
                                               : "F32";
       check.Expect(cosine >= kMinCosine,
@@ -689,8 +698,9 @@ int Real(const char* gguf_dir, const char* model_dir) {
                   << "\n";
         check.Expect(sum_l2 <= 5e-3, "patch embedding frame sum (BF16 only)");
       } else if (info.type == Type::kF32 || info.type == Type::kBF16) {
-        check.Expect(l2 <= 1e-6, gguf_name + ": unquantized tensor differs, "
-                                                 "relative L2 " +
+        check.Expect(l2 <= 1e-6, gguf_name +
+                                     ": unquantized tensor differs, "
+                                     "relative L2 " +
                                      std::to_string(l2));
       } else {
         check.Expect(l2 <= 0.25, gguf_name + ": K-quant relative L2 " +
@@ -727,8 +737,10 @@ int main(int argc, char** argv) try {
   }
   if (mode == "real") {
     // Test-only: the directories come from the environment.
-    const char* gguf = argc > 2 ? argv[2] : std::getenv("GUFO_MUSE_GLIMMER_GGUF");
-    const char* model = argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_MODEL");
+    const char* gguf =
+        argc > 2 ? argv[2] : std::getenv("GUFO_MUSE_GLIMMER_GGUF");
+    const char* model =
+        argc > 3 ? argv[3] : std::getenv("GUFO_MUSE_GLIMMER_MODEL");
     if (!gguf || !*gguf || !model || !*model) {
       std::cout << "skipped: set GUFO_MUSE_GLIMMER_GGUF (directory with "
                    "mmproj-kquant.gguf) and GUFO_MUSE_GLIMMER_MODEL\n";

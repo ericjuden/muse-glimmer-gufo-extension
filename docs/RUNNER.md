@@ -84,7 +84,7 @@ earlier providers are unchanged (`muse_glimmer`: the BF16 safetensors model;
 | --- | --- | --- | --- |
 | main GGUF | `--model` (file or directory) | `general.architecture muse-glimmer` | yes |
 | DFlash drafter | `--muse-dflash <file>` | `general.architecture dflash` | no: drafting is off without it |
-| vision projector | `--muse-mmproj <file>` | `clip` with `clip.projector_type muse-glimmer` | no; validated, not used in this release (text only) |
+| vision projector | `--muse-mmproj <file>` | `clip` with `clip.projector_type muse-glimmer` | no; validated, and used for image input on the first image (the BF16 tower fed from the file); text-only without it |
 | tokenizer | `--muse-tokenizer <dir or tokenizer.json>` | `tokenizer.json` and `tokenizer_config.json` in the model's directory | yes |
 
 An explicit path wins and is checked by GGUF header, not by file name; a wrong
@@ -150,17 +150,18 @@ is active and the released decode path is unchanged.
 ### Seams to the device packages
 
 `gguf/runner_seams.cpp` is the only file that touches the engine and drafter
-packages. With their headers present (`muse_glimmer/gguf/gguf_engine.hpp`,
-`muse_glimmer/draft/drafter.hpp`; `__has_include`) it calls
-`CreateGgufEngine(GgufFiles(path), context, &error)` and
-`CreateHipDrafter(DflashFiles(path), context, &error)` and wraps the drafter's
-`AppendContext/Truncate/Propose/BlockSize` in a `DraftSource`; without them
-it returns stand-ins that fail at load with the package named. **The two real
-blocks were written from the "Seams" section of plans/muse-q4.md and not
-compiled** (the headers were not on this branch): the integrator checks the
-namespaces, the constructors of `GgufFiles`/`DflashFiles` and the return types.
-It also relies on `Engine::AllLogits()` returning every row of the last append
-in production (the interface calls it "tests only").
+packages. It calls `OpenGgufFiles(path)` and `CreateGgufEngine(files, context,
+&error)` (`gguf/gguf_engine.hpp`), and `DflashFiles::Open(path, &error)`, a
+check of the drafter's tap layers against 1, 13, 25, 37, 49, and
+`CreateHipDrafter(files, context, &error)` (`draft/drafter.hpp`), and wraps the
+drafter's `AppendContext/Truncate/Propose/BlockSize` in a `DraftSource`. At
+integration the `__has_include` stand-ins were removed: both blocks are
+compiled in the HIP provider. The served loop relies on `Engine::AllLogits()`
+returning every row of the last append (up to 64 rows), which `GgufEngine`
+supports. Image input: `CreateGgufRunner` passes the discovered projector to
+`CreateGgufImageHook(path, &error)` (`vision/gguf_hook.hpp`); without the file
+(or with `MUSE_GLIMMER_GGUF_IMAGE_INPUT` OFF) the runner is text-only and the
+refusal names the reason.
 
 ### Template and reasoning control
 
@@ -181,8 +182,8 @@ quantized model exists yet to test a splitter against.
 
 ### Limits of this provider
 
-Text only (a projector is validated but image parts are refused with a clear
-message); the native `tools` field and tool messages are refused as in 0.1.0
+Image input through the projector (written, compiled, mapping cpu-tested; V-Q
+not yet run on the device, so the catalogue does not claim it); the native `tools` field and tool messages are refused as in 0.1.0
 (tool definitions as system text work); one session; prefix reuse by
 truncation as in 0.1.0 (a pending speculative token never survives a new
 prompt).
@@ -192,4 +193,4 @@ prompt).
 field is a clear client error, and `--compare-with RECEIPT` (greedy text equal
 across draft maxima). `tools/bench_decode.py` measures tokens per second after
 the first token and the acceptance from the usage counters over loopback for a
-prompts file and a list of draft maxima. Neither has been run against a model.
+prompts file and a list of draft maxima. Neither has been run against a model (the hardware unit runs both).

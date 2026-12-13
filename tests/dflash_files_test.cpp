@@ -4,6 +4,8 @@
 // GUFO_MUSE_GLIMMER_GGUF (the directory holding the three GGUF files), on the
 // header of the released dflash-kquant.gguf; without the variable the real
 // part exits 77 (skipped).
+#include "muse_glimmer/draft/dflash_files.hpp"
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -13,8 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "muse_glimmer/draft/dflash_files.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -56,7 +56,8 @@ void ExpectRefusal(const std::filesystem::path& file, const DflashConfig& want,
 void TestTiny(const std::filesystem::path& directory) {
   const auto file = directory / "tiny_dflash.gguf";
   std::string error;
-  const auto files = DflashFiles::OpenWithExpectation(file, TinyConfig(), &error);
+  const auto files =
+      DflashFiles::OpenWithExpectation(file, TinyConfig(), &error);
   Require(files != nullptr, "tiny drafter file refused: " + error);
   const auto& c = files->config();
   Require(c.blocks == 2 && c.hidden == 256 && c.target_layers.size() == 2 &&
@@ -75,7 +76,8 @@ void TestTiny(const std::filesystem::path& directory) {
           "norm vectors are F32");
   Require(files->blocks().size() == 2, "two blocks");
   const auto& b = files->blocks()[1];
-  Require(b.attn_v.type == GgmlType::kQ6_K && b.ffn_down.type == GgmlType::kQ6_K &&
+  Require(b.attn_v.type == GgmlType::kQ6_K &&
+              b.ffn_down.type == GgmlType::kQ6_K &&
               b.attn_q.type == GgmlType::kQ4_K && b.attn_k_norm.in == 128,
           "block tensor types");
   Require(b.attn_q.in == 256 && b.attn_q.out == 256 && b.attn_k.out == 128 &&
@@ -84,15 +86,16 @@ void TestTiny(const std::filesystem::path& directory) {
           "block tensor shapes");
   // Bytes: Q4_K rows are 144 bytes per 256, Q6_K 210.
   const std::size_t q4 = 144, q6 = 210, f = 4;
-  const std::size_t block_bytes =
-      256 * f + 256 * 1 * q4 + 128 * 1 * q4 + 128 * 1 * q6 + 256 * 1 * q4 +
-      128 * f * 2 + 256 * f + 512 * 1 * q4 * 2 + 256 * 2 * q6;
+  const std::size_t block_bytes = 256 * f + 256 * 1 * q4 + 128 * 1 * q4 +
+                                  128 * 1 * q6 + 256 * 1 * q4 + 128 * f * 2 +
+                                  256 * f + 512 * 1 * q4 * 2 + 256 * 2 * q6;
   const std::size_t total = 256 * 2 * q4 + 2 * 256 * f + 2 * block_bytes;
   Require(files->tensor_bytes() == total,
-          "tensor bytes " + std::to_string(files->tensor_bytes()) + " != " +
-              std::to_string(total));
-  Require(files->fc().data != nullptr && files->blocks()[0].ffn_up.data != nullptr,
-          "bound tensors point into the file");
+          "tensor bytes " + std::to_string(files->tensor_bytes()) +
+              " != " + std::to_string(total));
+  Require(
+      files->fc().data != nullptr && files->blocks()[0].ffn_up.data != nullptr,
+      "bound tensors point into the file");
 
   // Refusals: each names the offending value.
   auto wrong = TinyConfig();
@@ -113,7 +116,8 @@ void TestTiny(const std::filesystem::path& directory) {
   wrong = TinyConfig();
   wrong.sliding_window = 16;
   ExpectRefusal(file, wrong, "sliding_window", "window");
-  // The released file's values are the default expectation: the tiny file is not it.
+  // The released file's values are the default expectation: the tiny file is
+  // not it.
   std::string default_error;
   Require(!DflashFiles::Open(file, &default_error) &&
               default_error.find("dflash.") != std::string::npos,
@@ -137,7 +141,7 @@ void TestTiny(const std::filesystem::path& directory) {
   bytes[at + sizeof needle - 1] = 'x';
   std::string memory_error;
   auto reader = gufo::core::GgufReader::OpenMemory(bytes.data(), bytes.size(),
-                                                    &memory_error);
+                                                   &memory_error);
   Require(reader != nullptr, "patched copy still parses: " + memory_error);
   std::string bind_error;
   Require(!DflashFiles::Bind(std::move(reader), TinyConfig(), &bind_error) &&
@@ -156,14 +160,15 @@ void TestReal() {
   const auto files = DflashFiles::Open(file, &error);
   Require(files != nullptr, "released drafter file refused: " + error);
   const auto& c = files->config();
-  Require(c.blocks == 5 && c.hidden == 6656 && c.ffn == 19968 && c.heads == 32 &&
-              c.kv_heads == 8 && c.head_dim == 128 && c.block_size == 16 &&
-              c.sliding_window == 2048 && c.mask_token_id == 201818 &&
-              c.tensor_count == 58,
+  Require(c.blocks == 5 && c.hidden == 6656 && c.ffn == 19968 &&
+              c.heads == 32 && c.kv_heads == 8 && c.head_dim == 128 &&
+              c.block_size == 16 && c.sliding_window == 2048 &&
+              c.mask_token_id == 201818 && c.tensor_count == 58,
           "released drafter values");
   const auto taps = c.TapLayers();
   Require((taps == std::vector<std::uint32_t>{1, 13, 25, 37, 49}),
-          "target layers [2, 14, 26, 38, 50] are the taps of layers 1, 13, 25, 37, 49");
+          "target layers [2, 14, 26, 38, 50] are the taps of layers 1, 13, 25, "
+          "37, 49");
   Require(files->fc().type == GgmlType::kQ4_K && files->fc().in == 33280 &&
               files->fc().out == 6656,
           "fc.weight Q4_K 33280 -> 6656");
@@ -173,16 +178,18 @@ void TestReal() {
           "norm vectors");
   for (std::size_t i = 0; i < files->blocks().size(); ++i) {
     const auto& b = files->blocks()[i];
-    Require(b.attn_q.type == GgmlType::kQ4_K && b.attn_k.type == GgmlType::kQ4_K &&
+    Require(b.attn_q.type == GgmlType::kQ4_K &&
+                b.attn_k.type == GgmlType::kQ4_K &&
                 b.attn_output.type == GgmlType::kQ4_K &&
                 b.attn_v.type == GgmlType::kQ6_K &&
                 b.ffn_gate.type == GgmlType::kQ4_K &&
                 b.ffn_up.type == GgmlType::kQ4_K &&
                 b.ffn_down.type == GgmlType::kQ6_K,
             "block " + std::to_string(i) + " tensor types");
-    Require(b.attn_q.out == 4096 && b.attn_k.out == 1024 && b.attn_v.out == 1024 &&
-                b.attn_output.in == 4096 && b.ffn_gate.out == 19968 &&
-                b.ffn_down.in == 19968 && b.attn_q_norm.in == 128,
+    Require(b.attn_q.out == 4096 && b.attn_k.out == 1024 &&
+                b.attn_v.out == 1024 && b.attn_output.in == 4096 &&
+                b.ffn_gate.out == 19968 && b.ffn_down.in == 19968 &&
+                b.attn_q_norm.in == 128,
             "block " + std::to_string(i) + " tensor shapes");
   }
   // Sum of the 58 tensor sizes read from the header with gguf-py.

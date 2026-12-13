@@ -46,7 +46,7 @@ public:
     in_.seekg(static_cast<std::streamoff>(n), std::ios::cur);
     position_ += n;
   }
-  template <typename T>
+  template<typename T>
   T Pod() {
     T value{};
     Need(sizeof(T));
@@ -82,51 +82,87 @@ private:
 
 double Scalar(Reader& r, std::uint32_t type) {
   switch (type) {
-    case 0: return r.Pod<std::uint8_t>();
-    case 1: return r.Pod<std::int8_t>();
-    case 2: return r.Pod<std::uint16_t>();
-    case 3: return r.Pod<std::int16_t>();
-    case 4: return r.Pod<std::uint32_t>();
-    case 5: return r.Pod<std::int32_t>();
-    case 6: return r.Pod<float>();
-    case 7: return r.Pod<std::uint8_t>() ? 1.0 : 0.0;
-    case 10: return static_cast<double>(r.Pod<std::uint64_t>());
-    case 11: return static_cast<double>(r.Pod<std::int64_t>());
-    case 12: return r.Pod<double>();
-    default: Refuse("unknown metadata value type " + std::to_string(type));
+    case 0:
+      return r.Pod<std::uint8_t>();
+    case 1:
+      return r.Pod<std::int8_t>();
+    case 2:
+      return r.Pod<std::uint16_t>();
+    case 3:
+      return r.Pod<std::int16_t>();
+    case 4:
+      return r.Pod<std::uint32_t>();
+    case 5:
+      return r.Pod<std::int32_t>();
+    case 6:
+      return r.Pod<float>();
+    case 7:
+      return r.Pod<std::uint8_t>() ? 1.0 : 0.0;
+    case 10:
+      return static_cast<double>(r.Pod<std::uint64_t>());
+    case 11:
+      return static_cast<double>(r.Pod<std::int64_t>());
+    case 12:
+      return r.Pod<double>();
+    default:
+      Refuse("unknown metadata value type " + std::to_string(type));
   }
 }
 
 std::size_t ScalarWidth(std::uint32_t type) {
   switch (type) {
-    case 0: case 1: case 7: return 1;
-    case 2: case 3: return 2;
-    case 4: case 5: case 6: return 4;
-    case 10: case 11: case 12: return 8;
-    default: return 0;
+    case 0:
+    case 1:
+    case 7:
+      return 1;
+    case 2:
+    case 3:
+      return 2;
+    case 4:
+    case 5:
+    case 6:
+      return 4;
+    case 10:
+    case 11:
+    case 12:
+      return 8;
+    default:
+      return 0;
   }
 }
 
 std::uint64_t TypeBytes(Type type, std::uint64_t elements) {
   switch (type) {
-    case Type::kF32: return elements * 4;
-    case Type::kBF16: return elements * 2;
-    case Type::kQ4K: return elements / 256 * kquant::kQ4KBlockBytes;
-    case Type::kQ6K: return elements / 256 * kquant::kQ6KBlockBytes;
+    case Type::kF32:
+      return elements * 4;
+    case Type::kBF16:
+      return elements * 2;
+    case Type::kQ4K:
+      return elements / 256 * kquant::kQ4KBlockBytes;
+    case Type::kQ6K:
+      return elements / 256 * kquant::kQ6KBlockBytes;
   }
   Refuse("unsupported tensor type");
 }
 
-bool IsKQuant(Type type) { return type == Type::kQ4K || type == Type::kQ6K; }
+bool IsKQuant(Type type) {
+  return type == Type::kQ4K || type == Type::kQ6K;
+}
 
 const char* TypeName(std::uint32_t type) {
   switch (type) {
-    case 0: return "F32";
-    case 1: return "F16";
-    case 12: return "Q4_K";
-    case 14: return "Q6_K";
-    case 30: return "BF16";
-    default: return "an unsupported type";
+    case 0:
+      return "F32";
+    case 1:
+      return "F16";
+    case 12:
+      return "Q4_K";
+    case 14:
+      return "Q6_K";
+    case 30:
+      return "BF16";
+    default:
+      return "an unsupported type";
   }
 }
 
@@ -183,8 +219,9 @@ void PreadExact(int fd, std::byte* dst, std::uint64_t bytes,
                 std::uint64_t offset, const std::string& what) {
   std::uint64_t have = 0;
   while (have < bytes) {
-    const auto got = ::pread(fd, dst + have, static_cast<std::size_t>(bytes - have),
-                             static_cast<off_t>(offset + have));
+    const auto got =
+        ::pread(fd, dst + have, static_cast<std::size_t>(bytes - have),
+                static_cast<off_t>(offset + have));
     if (got < 0 && errno == EINTR)
       continue;
     if (got <= 0)
@@ -213,31 +250,56 @@ std::string MmprojFile::TensorName(VisionTensor tensor, std::size_t layer) {
   using V = VisionTensor;
   const std::string block = "v.blk." + std::to_string(layer) + ".";
   switch (tensor) {
-    case V::kPatchEmbed: return "v.patch_embd.weight";
-    case V::kPositionTable: return "v.position_embd.weight";
-    case V::kLnPreWeight: return "v.pre_ln.weight";
-    case V::kLnPreBias: return "v.pre_ln.bias";
-    case V::kLnPostWeight: return "v.post_ln.weight";
-    case V::kLnPostBias: return "v.post_ln.bias";
-    case V::kAdapterFc1: return "mm.0.weight";
-    case V::kAdapterFc2: return "mm.1.weight";
-    case V::kProjection: return "mm.2.weight";
-    case V::kNorm1Weight: return block + "ln1.weight";
-    case V::kNorm1Bias: return block + "ln1.bias";
-    case V::kNorm2Weight: return block + "ln2.weight";
-    case V::kNorm2Bias: return block + "ln2.bias";
-    case V::kQWeight: return block + "attn_q.weight";
-    case V::kQBias: return block + "attn_q.bias";
-    case V::kKWeight: return block + "attn_k.weight";
-    case V::kKBias: return block + "attn_k.bias";
-    case V::kVWeight: return block + "attn_v.weight";
-    case V::kVBias: return block + "attn_v.bias";
-    case V::kProjWeight: return block + "attn_out.weight";
-    case V::kProjBias: return block + "attn_out.bias";
-    case V::kFc1Weight: return block + "ffn_up.weight";
-    case V::kFc1Bias: return block + "ffn_up.bias";
-    case V::kFc2Weight: return block + "ffn_down.weight";
-    case V::kFc2Bias: return block + "ffn_down.bias";
+    case V::kPatchEmbed:
+      return "v.patch_embd.weight";
+    case V::kPositionTable:
+      return "v.position_embd.weight";
+    case V::kLnPreWeight:
+      return "v.pre_ln.weight";
+    case V::kLnPreBias:
+      return "v.pre_ln.bias";
+    case V::kLnPostWeight:
+      return "v.post_ln.weight";
+    case V::kLnPostBias:
+      return "v.post_ln.bias";
+    case V::kAdapterFc1:
+      return "mm.0.weight";
+    case V::kAdapterFc2:
+      return "mm.1.weight";
+    case V::kProjection:
+      return "mm.2.weight";
+    case V::kNorm1Weight:
+      return block + "ln1.weight";
+    case V::kNorm1Bias:
+      return block + "ln1.bias";
+    case V::kNorm2Weight:
+      return block + "ln2.weight";
+    case V::kNorm2Bias:
+      return block + "ln2.bias";
+    case V::kQWeight:
+      return block + "attn_q.weight";
+    case V::kQBias:
+      return block + "attn_q.bias";
+    case V::kKWeight:
+      return block + "attn_k.weight";
+    case V::kKBias:
+      return block + "attn_k.bias";
+    case V::kVWeight:
+      return block + "attn_v.weight";
+    case V::kVBias:
+      return block + "attn_v.bias";
+    case V::kProjWeight:
+      return block + "attn_out.weight";
+    case V::kProjBias:
+      return block + "attn_out.bias";
+    case V::kFc1Weight:
+      return block + "ffn_up.weight";
+    case V::kFc1Bias:
+      return block + "ffn_up.bias";
+    case V::kFc2Weight:
+      return block + "ffn_down.weight";
+    case V::kFc2Bias:
+      return block + "ffn_down.bias";
   }
   throw std::logic_error("unknown vision tensor");
 }
@@ -371,7 +433,8 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
   if (std::abs(Number(meta, "clip.vision.attention.layer_norm_epsilon") -
                expect.eps) > expect.eps * 1e-3)
     Refuse("clip.vision.attention.layer_norm_epsilon is " +
-           std::to_string(Number(meta, "clip.vision.attention.layer_norm_epsilon")) +
+           std::to_string(
+               Number(meta, "clip.vision.attention.layer_norm_epsilon")) +
            ", expected " + std::to_string(expect.eps));
   for (const char* key : {"clip.vision.image_mean", "clip.vision.image_std"}) {
     const auto at = meta.find(key);
@@ -422,8 +485,9 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
         Refuse("tensor " + info.name + " has an empty dimension");
     if (IsKQuant(info.type) && info.ne[0] % kquant::kBlockElements != 0)
       Refuse("tensor " + info.name + " is " +
-             TypeName(static_cast<std::uint32_t>(info.type)) + " with row length " +
-             std::to_string(info.ne[0]) + ", not a multiple of 256");
+             TypeName(static_cast<std::uint32_t>(info.type)) +
+             " with row length " + std::to_string(info.ne[0]) +
+             ", not a multiple of 256");
     info.bytes = TypeBytes(info.type, info.elements());
     if (p.relative % alignment != 0)
       Refuse("tensor " + info.name + " is not aligned");
@@ -464,7 +528,8 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
 
 MmprojWeightSource::MmprojWeightSource(std::shared_ptr<const MmprojFile> file,
                                        std::size_t chunk_bytes)
-    : file_(std::move(file)), chunk_bytes_(std::max<std::size_t>(chunk_bytes, 1)) {
+    : file_(std::move(file)),
+      chunk_bytes_(std::max<std::size_t>(chunk_bytes, 1)) {
   if (!file_)
     throw std::invalid_argument("Muse-Glimmer mmproj: no file");
 }
@@ -477,9 +542,9 @@ std::uint64_t MmprojWeightSource::Bytes(VisionTensor tensor,
     elements *= d;
   // The file's patch embedding holds one temporal slice (see the header).
   const std::uint64_t file_elements =
-      info.elements() *
-      (tensor == VisionTensor::kPatchEmbed ? file_->geometry().temporal_patch
-                                           : 1);
+      info.elements() * (tensor == VisionTensor::kPatchEmbed
+                             ? file_->geometry().temporal_patch
+                             : 1);
   if (file_elements != elements)
     Refuse("tensor " + info.name + " has the wrong element count");
   return elements * 2;
@@ -510,15 +575,14 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
   // llama.cpp's converter stores the rows of q and k (and the q/k biases) in
   // its interleaved RoPE order; the tower, like the checkpoint, uses the
   // half-split order. Undo it per head (see MmprojQkSource in the header).
-  const bool qk = tensor == VisionTensor::kQWeight ||
-                  tensor == VisionTensor::kQBias ||
-                  tensor == VisionTensor::kKWeight ||
-                  tensor == VisionTensor::kKBias;
+  const bool qk =
+      tensor == VisionTensor::kQWeight || tensor == VisionTensor::kQBias ||
+      tensor == VisionTensor::kKWeight || tensor == VisionTensor::kKBias;
   const std::uint64_t head_dim = g.head_dim();
-  const std::uint64_t cols = patch ? info.ne[0] * info.ne[1] * info.ne[2]
-                                   : info.ne[0];
+  const std::uint64_t cols =
+      patch ? info.ne[0] * info.ne[1] * info.ne[2] : info.ne[0];
   const std::uint64_t rows = info.elements() / cols;
-  const bool permute_rows = qk && rows > 1;      // weights: whole rows move
+  const bool permute_rows = qk && rows > 1;       // weights: whole rows move
   const bool permute_elements = qk && rows == 1;  // biases: values move
   if (permute_rows && rows % head_dim != 0)
     Refuse("tensor " + info.name + " is not a whole number of heads");
@@ -530,8 +594,8 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
   std::uint64_t per_chunk = std::max<std::uint64_t>(
       1, std::min({rows, chunk_bytes_ / packed_row, chunk_bytes_ / out_row}));
   if (permute_rows)  // whole heads per chunk
-    per_chunk = std::min(rows, std::max<std::uint64_t>(1, per_chunk / head_dim) *
-                                   head_dim);
+    per_chunk = std::min(
+        rows, std::max<std::uint64_t>(1, per_chunk / head_dim) * head_dim);
   // reserve() first: resize() alone may grow the capacity geometrically.
   packed_.reserve(static_cast<std::size_t>(per_chunk * packed_row));
   packed_.resize(static_cast<std::size_t>(per_chunk * packed_row));

@@ -1,5 +1,81 @@
 # Quality
 
+## Quantized model (release 0.3.0)
+
+### In short
+
+To be filled by the hardware unit, weakest result first. At the time of this
+integration nothing of the quantized model has run on a device: every gate
+below is **written before results**, and the "not run" list names what is open.
+The CPU side (the reference capture, the tiny model, the file readers, the
+tokenizer, the speculation loop on scripted engines) is tested and listed in
+[STATUS.md](STATUS.md).
+
+### Gates (written before results; copied from the plan, 2026-12-13)
+
+The oracle is llama.cpp b11719 (`5aeac37a3`) on the CPU with the same GGUF. It
+is not an exact oracle for the device: llama.cpp's CPU matmul quantizes
+activations to Q8_K before the K-quant dot, and the device uses FP32
+activations. Hence two levels: K1 and K2 are tight against exact dequantization,
+Q-T2 and Q-T3 are margin-aware against llama.cpp.
+
+| Gate | Statement |
+| --- | --- |
+| K1 | The tiny K-quant model on the device against its FP32 CPU reference: relative L2 <= 1e-4 on every tap and on the logits, greedy ids equal. |
+| G-inv | Appends of 1, 5 and 16 rows are bit-identical to single-token appends; Truncate then re-append is bit-identical to a fresh run. |
+| K2 | On the real file, one tensor of each (type, shape) class plus 64 head rows and 64 embedding rows: the device product against exact CPU dequantization for a fixed FP32 input, relative L2 <= 1e-5. |
+| Q-T1 | The bridge's token ids equal llama.cpp's tokenization of the rendered prompts, 8 of 8 (CPU). |
+| Q-T2 | Teacher-forced top-1 equal at >= 99% of the positions whose reference margin is >= 1.0; last-position logits relative L2 <= 5e-2. |
+| Q-T3 | 32 greedy ids identical on >= 6 of 8 prompts, each differing prompt first differing where the reference margin is < 0.5; all listed. |
+| Q-T4 | Two device runs identical. |
+| Q-T5 | Residual relative L2 <= 5e-2 at the captured layers 1, 13, 25, 37, 49 and 51 (layer 51 before the final norm). |
+| D1 | Drafted greedy ids equal undrafted greedy ids, 8 prompts x 64 tokens, at draft maximum 4 and 15, and equality on the tiny pair on CPU and device. |
+| D2 | Drafter sanity: on the tool-calling prompt at maximum 15, mean accepted draft tokens per round >= 4 (llama.cpp's own CPU run gave about 5.7; the article implies about 10). Below 4 the drafter graph is treated as wrong. |
+| V-Q | An image prompt: 16 greedy ids equal to llama.cpp CPU with the same projector, or the first difference at reference margin < 0.5; image features relative L2 against llama.cpp's <= 1e-1 if they can be captured. |
+
+Information only, never gated: drift of the llama.cpp capture and of the device
+against the BF16 transformers capture `v1` (top-1 agreement, greedy agreement).
+Measured on the reference side already: top-1 agreement 0.870 over all positions
+and 0.978 where the v1 margin is >= 1.0; greedy ids identical on 5 of 8 prompts.
+A gate that has to be relaxed is restated with the measured numbers and the
+original wording is kept.
+
+### Measured on the device
+
+Not run yet. The tables of [README.md](../README.md) and this section are filled
+from the kit output directories of the steps `muse-q4-tiny`, `muse-q4-parity`,
+`muse-q4-speed`, `muse-q4-dflash`, `muse-q4-serve` and `muse-q4-vision`
+([RECIPES.md](RECIPES.md), "Q4").
+
+### What ran (CPU, no device)
+
+| Check | Result | Label |
+| --- | --- | --- |
+| `muse_glimmer.gguf_files` (+ `_real` on the UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL files) | every key and all tensors checked or refused | cpu-tested |
+| `muse_glimmer.gguf_kquant_cpu` (+ `_real`) | the vendored block decode equals llama.cpp's and Gufo's dequantizer bit for bit; CPU mirrors of the kernel accumulation within 2.1e-8 of a double product | cpu-tested |
+| `muse_glimmer.gguf_reference_tiny` | the FP32 CPU graph against the capture of an independent torch graph: worst tap 1.28e-6 (gate 1e-5), 8 negative controls fail | cpu-tested |
+| `muse_glimmer.dflash_files`, `dflash_reference_tiny`, `dflash_plan`, `speculation` | the drafter file, its CPU reference (hidden rel L2 under 5e-7) and the round loop on scripted engines equal the undrafted loop | cpu-tested |
+| `muse_glimmer.gguf_session`, `chat_template_gguf` | discovery, option errors, draft on/off parity, stop ids; the GGUF's template on the 22 chat goldens (20 equal, two known differences) | cpu-tested |
+| `muse_glimmer.mmproj_map_synthetic`, `mmproj_map` | all 809 projector tensors mapped; against the official BF16 tensors cosine 0.9956 to 1.0 | cpu-tested |
+| Q-T1 on the reference side | 8 of 8 | cpu-tested |
+| llama.cpp CPU against the tiny model | same greedy ids (information) | cpu-tested |
+
+### Not run
+
+- Every device gate: K1, G-inv, K2, Q-T2 to Q-T5, D1, D2, V-Q.
+- Any speed, memory or load figure of the quantized model; `gufo serve llm`,
+  `gufo prompt` and `gufo chat` with it; a drafted request through the host.
+- UD-Q5_K_XL and UD-Q6_K_XL on the device (the files and the engine's accepted
+  types are CPU-checked only); model ids for them.
+- The vision projector on the device; image features against llama.cpp's (no
+  such capture exists).
+- Prefill faster than the 64-row chunked path; contexts above 32768.
+- The reasoning-channel split; the official chat template (the GGUF carries an
+  older one).
+- Task-quality benchmarks of any kind.
+
+## BF16 model and lens (releases 0.1.0 and 0.2.0)
+
 ## In short
 
 Measured on the device (gfx1151, Gufo 0.41.0, Linux 7.4.0-rc6, 2026-12-13),

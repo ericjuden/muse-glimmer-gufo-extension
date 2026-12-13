@@ -3,10 +3,11 @@
 // reference (dflash_reference.hpp) and the speculation loop (speculation.hpp)
 // all code against this header.
 //
-// The drafter follows llama.cpp b11719's plain DFlash graph (docs/MODEL-CONTRACTS.md,
-// "DFlash drafter graph"): features of the target's layer inputs are fused by
-// fc and enc.output_norm into per-layer K/V of the drafter, and one forward pass
-// over [anchor, mask, ..., mask] predicts every block position at once.
+// The drafter follows llama.cpp b11719's plain DFlash graph
+// (docs/MODEL-CONTRACTS.md, "DFlash drafter graph"): features of the target's
+// layer inputs are fused by fc and enc.output_norm into per-layer K/V of the
+// drafter, and one forward pass over [anchor, mask, ..., mask] predicts every
+// block position at once.
 #pragma once
 
 #include <cstddef>
@@ -17,7 +18,6 @@
 #include <vector>
 
 #include "../engine.hpp"
-
 #include "../gguf/draft_host.hpp"
 
 // DraftHost (gguf/draft_host.hpp) is the one declaration of the seam between

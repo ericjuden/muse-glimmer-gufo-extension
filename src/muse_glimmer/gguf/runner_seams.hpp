@@ -1,8 +1,10 @@
 // The two seams between the GGUF runner and the packages that supply the
 // device code. Own work (MIT).
 //
-//  - the engine: package Q2's `CreateGgufEngine` (muse_glimmer/gguf/gguf_engine.hpp);
-//  - the drafter: package Q7's `CreateHipDrafter` (muse_glimmer/draft/drafter.hpp).
+//  - the engine: package Q2's `CreateGgufEngine`
+//  (muse_glimmer/gguf/gguf_engine.hpp);
+//  - the drafter: package Q7's `CreateHipDrafter`
+//  (muse_glimmer/draft/drafter.hpp).
 //
 // Both are compiled in (the integrated tree has no stand-ins): the engine is
 // the device engine, the drafter the HIP drafter.

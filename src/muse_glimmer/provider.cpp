@@ -4,9 +4,8 @@
 
 #if defined(MUSE_GLIMMER_PROVIDER_RUNTIME)
 #include <gufo/ext/generated/muse_glimmer_constants.hpp>
-#include <gufo/ext/text.hpp>
-
 #include <gufo/ext/gguf_reader.hpp>
+#include <gufo/ext/text.hpp>
 
 #include "config.hpp"
 #include "gguf/components.hpp"

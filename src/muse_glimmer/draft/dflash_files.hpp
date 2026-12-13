@@ -17,15 +17,15 @@
 namespace muse_glimmer {
 
 struct DflashConfig {
-  std::uint32_t blocks = 5;         // dflash.block_count
-  std::uint32_t hidden = 6656;      // dflash.embedding_length
-  std::uint32_t ffn = 19968;        // dflash.feed_forward_length
-  std::uint32_t heads = 32;         // dflash.attention.head_count
-  std::uint32_t kv_heads = 8;       // dflash.attention.head_count_kv
-  std::uint32_t head_dim = 128;     // key_length == value_length
-  float rope_base = 500000.0F;      // dflash.rope.freq_base
-  float rms_eps = 1e-5F;            // dflash.attention.layer_norm_rms_epsilon
-  std::uint32_t block_size = 16;    // dflash.block_size
+  std::uint32_t blocks = 5;       // dflash.block_count
+  std::uint32_t hidden = 6656;    // dflash.embedding_length
+  std::uint32_t ffn = 19968;      // dflash.feed_forward_length
+  std::uint32_t heads = 32;       // dflash.attention.head_count
+  std::uint32_t kv_heads = 8;     // dflash.attention.head_count_kv
+  std::uint32_t head_dim = 128;   // key_length == value_length
+  float rope_base = 500000.0F;    // dflash.rope.freq_base
+  float rms_eps = 1e-5F;          // dflash.attention.layer_norm_rms_epsilon
+  std::uint32_t block_size = 16;  // dflash.block_size
   std::uint32_t sliding_window = 2048;
   std::uint32_t mask_token_id = 201818;  // tokenizer.ggml.mask_token_id
   // dflash.target_layers: layer-INPUT indices of the target (the converter adds

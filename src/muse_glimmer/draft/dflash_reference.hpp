@@ -1,8 +1,8 @@
 // TEST-ONLY FP32 CPU implementation of the DFlash drafter, written from
 // llama.cpp b11719's plain DFlash graph as recorded in docs/MODEL-CONTRACTS.md
 // ("DFlash drafter graph"). Own work (MIT). It dequantizes every matrix to FP32
-// when it is built, so it is meant for the tiny fixture; it is never a source of
-// a provider target (extension.cmake lists it only in test targets).
+// when it is built, so it is meant for the tiny fixture; it is never a source
+// of a provider target (extension.cmake lists it only in test targets).
 #pragma once
 
 #include <cstddef>
@@ -17,9 +17,10 @@ namespace muse_glimmer {
 // Switches that deliberately break the graph, for the negative controls of
 // muse_glimmer.dflash_reference_tiny. Every one must change the result.
 struct DflashReferenceOptions {
-  bool ignore_window = false;   // attend to the whole context (no sliding window)
-  bool causal_block = false;    // causal mask inside the block (DFlash is not)
-  bool skip_enc_norm = false;   // skip enc.output_norm after fc
+  bool ignore_window =
+      false;                  // attend to the whole context (no sliding window)
+  bool causal_block = false;  // causal mask inside the block (DFlash is not)
+  bool skip_enc_norm = false;  // skip enc.output_norm after fc
 };
 
 class DflashReference final : public Drafter {

@@ -6,6 +6,8 @@
 // on a Session); the counters rounds / drafted / accepted must equal an
 // independent simulation where the drafter makes that possible and satisfy the
 // token-count identity everywhere.
+#include "muse_glimmer/draft/speculation.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -16,15 +18,14 @@
 #include <string>
 #include <vector>
 
-#include "muse_glimmer/draft/speculation.hpp"
-
 namespace {
 using namespace muse_glimmer;
 namespace s = gufo::sampling;
 
 constexpr std::size_t kVocab = 64;
 constexpr std::size_t kHidden = 4;
-constexpr std::size_t kBlock = 6;  // drafter block size: at most 5 drafts per round
+constexpr std::size_t kBlock =
+    6;  // drafter block size: at most 5 drafts per round
 const std::vector<std::uint32_t> kTapLayers{1, 5};
 const std::vector<std::int32_t> kStops{7, 13};
 
@@ -49,8 +50,9 @@ std::vector<float> Row(const std::vector<std::int32_t>& history) {
     key = Mix(key ^ static_cast<std::uint64_t>(id + 1));
   std::vector<float> logits(kVocab);
   for (std::size_t v = 0; v < kVocab; ++v)
-    logits[v] = static_cast<float>((Mix(key ^ (v * 0x51ED27ULL + 99)) >> 40) & 0xFFFF) /
-                65536.0F * 8.0F;
+    logits[v] =
+        static_cast<float>((Mix(key ^ (v * 0x51ED27ULL + 99)) >> 40) & 0xFFFF) /
+        65536.0F * 8.0F;
   return logits;
 }
 
@@ -87,14 +89,16 @@ public:
     rows_.clear();
     for (const auto id : ids) {
       if (id < 0 || static_cast<std::size_t>(id) >= kVocab)
-        throw std::invalid_argument("scripted engine: id outside the vocabulary");
+        throw std::invalid_argument(
+            "scripted engine: id outside the vocabulary");
       ids_.push_back(id);
       rows_.push_back(Row(ids_));
     }
     valid_ = true;
     if (options.taps.Any()) {
       Require(taps != nullptr, "taps requested without an output");
-      Require(options.taps.rows == TapRows::kAll, "the loop asks for every row");
+      Require(options.taps.rows == TapRows::kAll,
+              "the loop asks for every row");
       ++tap_requests;
       taps->rows = ids.size();
       taps->hidden = kHidden;
@@ -116,13 +120,15 @@ public:
   }
   void Truncate(std::size_t n) override {
     if (n > ids_.size())
-      throw std::invalid_argument("scripted engine: truncate beyond the length");
+      throw std::invalid_argument(
+          "scripted engine: truncate beyond the length");
     ids_.resize(n);
     valid_ = false;  // logits of dropped positions are gone, as on the device
     truncates.push_back(n);
   }
   std::vector<float> LastLogits() override {
-    Require(valid_ && !rows_.empty(), "LastLogits after Truncate or on an empty engine");
+    Require(valid_ && !rows_.empty(),
+            "LastLogits after Truncate or on an empty engine");
     return rows_.back();
   }
   std::vector<float> AllLogits() override {
@@ -132,7 +138,8 @@ public:
       all.insert(all.end(), row.begin(), row.end());
     return all;
   }
-  std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float>, std::size_t,
+  std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float>,
+                                                 std::size_t,
                                                  std::size_t) override {
     return {};
   }
@@ -158,7 +165,8 @@ private:
 class NullHost final : public DraftHost {
 public:
   std::vector<float> EmbedRows(std::span<const TokenId>) override { return {}; }
-  std::vector<TokenId> HeadArgmax(std::span<const float>, std::size_t) override {
+  std::vector<TokenId> HeadArgmax(std::span<const float>,
+                                  std::size_t) override {
     return {};
   }
 };
@@ -172,21 +180,25 @@ class ScriptedDrafter final : public Drafter {
 public:
   ScriptedDrafter(Kind kind, std::uint32_t seed) : kind_(kind), rng_(seed) {}
 
-  void AppendContext(std::span<const float> rows, std::uint32_t first) override {
+  void AppendContext(std::span<const float> rows,
+                     std::uint32_t first) override {
     const std::size_t width = kTapLayers.size() * kHidden;
-    Require(rows.size() % width == 0 && !rows.empty(), "context rows have the wrong size");
+    Require(rows.size() % width == 0 && !rows.empty(),
+            "context rows have the wrong size");
     Require(first == history_.size(),
-            "AppendContext at " + std::to_string(first) + " but the context holds " +
-                std::to_string(history_.size()));
+            "AppendContext at " + std::to_string(first) +
+                " but the context holds " + std::to_string(history_.size()));
     for (std::size_t r = 0; r < rows.size() / width; ++r) {
       std::int32_t token = -1;
       for (std::size_t l = 0; l < kTapLayers.size(); ++l) {
         const float* v = rows.data() + r * width + l * kHidden;
         Require(static_cast<std::size_t>(v[1]) == first + r, "row position");
-        Require(static_cast<std::uint32_t>(v[2]) == kTapLayers[l], "row layer order");
+        Require(static_cast<std::uint32_t>(v[2]) == kTapLayers[l],
+                "row layer order");
         if (l == 0)
           token = static_cast<std::int32_t>(v[0]);
-        Require(static_cast<std::int32_t>(v[0]) == token, "row token across layers");
+        Require(static_cast<std::int32_t>(v[0]) == token,
+                "row token across layers");
       }
       history_.push_back(token);
     }
@@ -196,8 +208,8 @@ public:
     Require(n <= history_.size(), "drafter Truncate beyond the context");
     history_.resize(n);
   }
-  std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position, std::uint32_t n,
-                               DraftHost& host) override {
+  std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
+                               std::uint32_t n, DraftHost& host) override {
     (void)host;
     Require(n >= 1 && n + 1 <= kBlock, "Propose n out of range");
     Require(position == history_.size(),
@@ -212,7 +224,8 @@ public:
       TokenId pick = truth;
       if (kind_ == Kind::kWrong) {
         pick = (truth + 1) % static_cast<TokenId>(kVocab);
-        while (pick == truth || std::find(kStops.begin(), kStops.end(), pick) != kStops.end())
+        while (pick == truth ||
+               std::find(kStops.begin(), kStops.end(), pick) != kStops.end())
           pick = (pick + 1) % static_cast<TokenId>(kVocab);
       } else if (kind_ == Kind::kRandom && rng_() % 3 == 0) {
         pick = static_cast<TokenId>(rng_() % kVocab);
@@ -239,7 +252,8 @@ struct Case {
   std::size_t max_tokens = 40;
   bool stop_at_eos = true;
   s::SamplingConfig sampling;
-  std::size_t cancel_after = 0;  // on_token returns false from this token on; 0: never
+  std::size_t cancel_after =
+      0;  // on_token returns false from this token on; 0: never
 };
 
 struct Result {
@@ -300,7 +314,8 @@ Result RunDrafted(const Case& c, Kind kind, std::size_t draft_max,
   for (const auto& call : engine.calls)
     r.max_append_rows = std::max(r.max_append_rows, call.count);
   if (with_drafter && spec.DraftingEnabled())
-    Require(drafter.history() == engine.history(), "drafter context differs from the engine's");
+    Require(drafter.history() == engine.history(),
+            "drafter context differs from the engine's");
   return r;
 }
 
@@ -320,8 +335,8 @@ SpeculationCounters Simulate(const Case& c, Kind kind, std::size_t draft_max,
     const std::size_t out = a + 1;
     if (out >= c.max_tokens || length >= c.limit)
       return k;
-    const std::size_t n = std::min({draft_max, kBlock - 1, c.limit - length - 1,
-                                    c.max_tokens - out - 1});
+    const std::size_t n = std::min(
+        {draft_max, kBlock - 1, c.limit - length - 1, c.max_tokens - out - 1});
     if (n == 0) {
       ++k.steps;
       ++length;
@@ -371,24 +386,29 @@ struct Totals {
 void Compare(const Case& c, const Result& want, const Result& got,
              const std::string& label, Totals& totals) {
   Require(got.generation.tokens == want.generation.tokens,
-          label + ": tokens differ from the undrafted loop (" + Describe(got) + " vs " +
-              Describe(want) + ")");
+          label + ": tokens differ from the undrafted loop (" + Describe(got) +
+              " vs " + Describe(want) + ")");
   Require(got.generation.finish == want.generation.finish,
-          label + ": finish reason differs (" + Describe(got) + " vs " + Describe(want) + ")");
-  Require(got.callbacks == want.callbacks, label + ": callback sequence differs");
+          label + ": finish reason differs (" + Describe(got) + " vs " +
+              Describe(want) + ")");
+  Require(got.callbacks == want.callbacks,
+          label + ": callback sequence differs");
   Require(got.history == want.history, label + ": engine history differs");
   // Counter identity: the first anchor, then one token per step or round plus
   // its accepted drafts; a final stop pick is not output. (A cancelled run
   // stops between rows, so it is exempt.)
   const auto& k = got.counters;
-  if (!want.generation.tokens.empty() && got.generation.finish != FinishReason::kCancelled) {
-    const std::size_t expected = 1 + k.steps + k.rounds + k.accepted -
-                                 (got.generation.finish == FinishReason::kStop ? 1 : 0);
+  if (!want.generation.tokens.empty() &&
+      got.generation.finish != FinishReason::kCancelled) {
+    const std::size_t expected =
+        1 + k.steps + k.rounds + k.accepted -
+        (got.generation.finish == FinishReason::kStop ? 1 : 0);
     Require(want.generation.tokens.size() == expected,
             label + ": token count identity broke: " +
-                std::to_string(want.generation.tokens.size()) + " tokens, steps " +
-                std::to_string(k.steps) + " rounds " + std::to_string(k.rounds) +
-                " accepted " + std::to_string(k.accepted));
+                std::to_string(want.generation.tokens.size()) +
+                " tokens, steps " + std::to_string(k.steps) + " rounds " +
+                std::to_string(k.rounds) + " accepted " +
+                std::to_string(k.accepted));
   }
   Require(k.accepted <= k.drafted, label + ": accepted above drafted");
   ++totals.runs;
@@ -396,10 +416,18 @@ void Compare(const Case& c, const Result& want, const Result& got,
   totals.drafted += k.drafted;
   totals.accepted += k.accepted;
   switch (got.generation.finish) {
-    case FinishReason::kStop: ++totals.stops; break;
-    case FinishReason::kContext: ++totals.contexts; break;
-    case FinishReason::kLength: ++totals.lengths; break;
-    case FinishReason::kCancelled: ++totals.cancels; break;
+    case FinishReason::kStop:
+      ++totals.stops;
+      break;
+    case FinishReason::kContext:
+      ++totals.contexts;
+      break;
+    case FinishReason::kLength:
+      ++totals.lengths;
+      break;
+    case FinishReason::kCancelled:
+      ++totals.cancels;
+      break;
   }
   (void)c;
 }
@@ -419,7 +447,8 @@ void TestMatrix() {
        {std::pair<std::string, s::SamplingConfig>{"greedy", greedy},
         {"seeded", seeded},
         {"penalised", penalised}}) {
-    for (const std::size_t max_tokens : {std::size_t{1}, std::size_t{2}, std::size_t{9}, std::size_t{48}}) {
+    for (const std::size_t max_tokens :
+         {std::size_t{1}, std::size_t{2}, std::size_t{9}, std::size_t{48}}) {
       Case c;
       c.name = sname + " max " + std::to_string(max_tokens);
       c.sampling = sampling;
@@ -461,41 +490,58 @@ void TestMatrix() {
   Totals totals;
   for (const auto& c : cases) {
     const auto want = RunUndrafted(c);
-    for (const std::size_t draft_max : {std::size_t{1}, std::size_t{3}, std::size_t{4}, std::size_t{15}}) {
+    for (const std::size_t draft_max :
+         {std::size_t{1}, std::size_t{3}, std::size_t{4}, std::size_t{15}}) {
       for (const Kind kind : {Kind::kRight, Kind::kWrong, Kind::kRandom}) {
-        const std::string label = c.name + ", max " + std::to_string(draft_max) +
-                                  ", drafter " +
-                                  (kind == Kind::kRight ? "right" : kind == Kind::kWrong ? "wrong" : "random");
-        const auto got = RunDrafted(c, kind, draft_max, 7 + static_cast<std::uint32_t>(draft_max));
+        const std::string label = c.name + ", max " +
+                                  std::to_string(draft_max) + ", drafter " +
+                                  (kind == Kind::kRight   ? "right"
+                                   : kind == Kind::kWrong ? "wrong"
+                                                          : "random");
+        const auto got = RunDrafted(c, kind, draft_max,
+                                    7 + static_cast<std::uint32_t>(draft_max));
         Compare(c, want, got, label, totals);
-        Require(got.max_append_rows <= std::max<std::size_t>(4, std::min(draft_max, kBlock - 1) + 1),
-                label + ": a verification pass is longer than the draft maximum + 1");
+        Require(
+            got.max_append_rows <=
+                std::max<std::size_t>(4, std::min(draft_max, kBlock - 1) + 1),
+            label +
+                ": a verification pass is longer than the draft maximum + 1");
         Require(got.drafter_length == got.history.size(),
-                label + ": drafter context " + std::to_string(got.drafter_length) +
-                    " != engine length " + std::to_string(got.history.size()));
+                label + ": drafter context " +
+                    std::to_string(got.drafter_length) + " != engine length " +
+                    std::to_string(got.history.size()));
         // Greedy runs: exact counters for the two deterministic drafters.
         if (c.sampling.temperature == 0.0F && c.cancel_after == 0 &&
             kind != Kind::kRandom) {
           const auto sim = Simulate(c, kind, draft_max, want);
-          Require(got.counters.rounds == sim.rounds && got.counters.drafted == sim.drafted &&
-                      got.counters.accepted == sim.accepted && got.counters.steps == sim.steps,
+          Require(got.counters.rounds == sim.rounds &&
+                      got.counters.drafted == sim.drafted &&
+                      got.counters.accepted == sim.accepted &&
+                      got.counters.steps == sim.steps,
                   label + ": counters rounds/drafted/accepted/steps " +
-                      std::to_string(got.counters.rounds) + "/" + std::to_string(got.counters.drafted) +
-                      "/" + std::to_string(got.counters.accepted) + "/" + std::to_string(got.counters.steps) +
-                      " but the simulation says " + std::to_string(sim.rounds) + "/" +
-                      std::to_string(sim.drafted) + "/" + std::to_string(sim.accepted) + "/" +
+                      std::to_string(got.counters.rounds) + "/" +
+                      std::to_string(got.counters.drafted) + "/" +
+                      std::to_string(got.counters.accepted) + "/" +
+                      std::to_string(got.counters.steps) +
+                      " but the simulation says " + std::to_string(sim.rounds) +
+                      "/" + std::to_string(sim.drafted) + "/" +
+                      std::to_string(sim.accepted) + "/" +
                       std::to_string(sim.steps));
           if (kind == Kind::kWrong)
-            Require(got.counters.accepted == 0, label + ": a wrong drafter was accepted");
+            Require(got.counters.accepted == 0,
+                    label + ": a wrong drafter was accepted");
         }
       }
     }
   }
-  std::cout << "  " << totals.runs << " drafted runs equal the undrafted loop: " << totals.lengths
-            << " length, " << totals.stops << " stop, " << totals.contexts << " context, "
-            << totals.cancels << " cancelled; rounds " << totals.rounds << ", drafted "
-            << totals.drafted << ", accepted " << totals.accepted << "\n";
-  Require(totals.stops > 0 && totals.contexts > 0 && totals.lengths > 0 && totals.cancels > 0,
+  std::cout << "  " << totals.runs
+            << " drafted runs equal the undrafted loop: " << totals.lengths
+            << " length, " << totals.stops << " stop, " << totals.contexts
+            << " context, " << totals.cancels << " cancelled; rounds "
+            << totals.rounds << ", drafted " << totals.drafted << ", accepted "
+            << totals.accepted << "\n";
+  Require(totals.stops > 0 && totals.contexts > 0 && totals.lengths > 0 &&
+              totals.cancels > 0,
           "the matrix reached every finish reason");
   Require(totals.accepted > 0 && totals.accepted < totals.drafted,
           "the matrix has accepted and rejected drafts");
@@ -506,27 +552,35 @@ void TestOff() {
   c.name = "off";
   c.max_tokens = 30;
   const auto want = RunUndrafted(c);
-  // Maximum 0: drafting off, no taps requested, single-row appends after the prefill.
+  // Maximum 0: drafting off, no taps requested, single-row appends after the
+  // prefill.
   const auto zero = RunDrafted(c, Kind::kRight, 0, 1);
-  Require(zero.generation.tokens == want.generation.tokens && zero.history == want.history,
+  Require(zero.generation.tokens == want.generation.tokens &&
+              zero.history == want.history,
           "draft maximum 0 changes the output");
-  Require(zero.counters.rounds == 0 && zero.counters.drafted == 0 && zero.counters.accepted == 0,
+  Require(zero.counters.rounds == 0 && zero.counters.drafted == 0 &&
+              zero.counters.accepted == 0,
           "draft maximum 0 counted a round");
   Require(zero.tap_requests == 0, "draft maximum 0 requested taps");
-  Require(zero.max_append_rows <= 4, "draft maximum 0 appended more than the prefill chunk");
+  Require(zero.max_append_rows <= 4,
+          "draft maximum 0 appended more than the prefill chunk");
   // No drafter at all.
   const auto none = RunDrafted(c, Kind::kRight, 4, 1, /*with_drafter=*/false);
-  Require(none.generation.tokens == want.generation.tokens && none.history == want.history,
+  Require(none.generation.tokens == want.generation.tokens &&
+              none.history == want.history,
           "no drafter changes the output");
-  Require(none.counters.rounds == 0 && none.tap_requests == 0, "no drafter drafted");
+  Require(none.counters.rounds == 0 && none.tap_requests == 0,
+          "no drafter drafted");
   // Drafting on: taps are asked for, in the prefill too.
   const auto on = RunDrafted(c, Kind::kRight, 4, 1);
-  Require(on.tap_requests > 0 && on.counters.rounds > 0, "drafting did not run");
+  Require(on.tap_requests > 0 && on.counters.rounds > 0,
+          "drafting did not run");
   std::cout << "  drafting off at maximum 0 and without a drafter\n";
 }
 
 void TestClampsAndRoom() {
-  // The draft length is min(maximum, block size - 1, room, tokens still wanted).
+  // The draft length is min(maximum, block size - 1, room, tokens still
+  // wanted).
   Case c;
   c.name = "clamps";
   c.max_tokens = 64;
@@ -537,8 +591,9 @@ void TestClampsAndRoom() {
   Require(got.generation.tokens == want.generation.tokens &&
               got.generation.finish == FinishReason::kContext,
           "tight context output");
-  Require(got.max_append_rows == kBlock, "the widest pass is the block size: " +
-                                             std::to_string(got.max_append_rows));
+  Require(got.max_append_rows == kBlock,
+          "the widest pass is the block size: " +
+              std::to_string(got.max_append_rows));
   Require(got.history.size() == c.limit, "the context ends exactly full");
   std::cout << "  draft length clamped to the block size and the room\n";
 }
@@ -556,17 +611,21 @@ void TestPrefillOverrides() {
   p.rows.push_back({1, std::vector<float>(8, 0.5F)});
   p.rows.push_back({6, std::vector<float>(8, 0.25F)});
   spec.Prefill(p, {});
-  Require(engine.Length() == p.ids.size() && drafter.history().size() == p.ids.size() &&
+  Require(engine.Length() == p.ids.size() &&
+              drafter.history().size() == p.ids.size() &&
               drafter.history() == p.ids,
           "prefill context");
-  Require((engine.override_positions == std::vector<std::size_t>{1, 6}), "override positions");
-  Require(engine.calls.size() == 3 && engine.calls[0].count == 4 && engine.calls[2].count == 2,
+  Require((engine.override_positions == std::vector<std::size_t>{1, 6}),
+          "override positions");
+  Require(engine.calls.size() == 3 && engine.calls[0].count == 4 &&
+              engine.calls[2].count == 2,
           "prefill chunks of 4");
   // A second prefill starts from scratch on both sides.
   Prompt q;
   q.ids = {20, 21, 22};
   spec.Prefill(q, {});
-  Require(engine.history() == q.ids && drafter.history() == q.ids, "prefill resets both");
+  Require(engine.history() == q.ids && drafter.history() == q.ids,
+          "prefill resets both");
   // Refusals.
   bool threw = false;
   try {

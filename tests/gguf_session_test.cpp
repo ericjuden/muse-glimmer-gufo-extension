@@ -12,6 +12,8 @@
 //      and the drafter's context following every truncation;
 //   4. the template-independent parts of the reasoning control are in the
 //      tokenizer test (chat-gguf), which needs the model's tokenizer files.
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -24,8 +26,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include <unistd.h>
 
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
@@ -44,7 +44,7 @@ void Require(bool condition, const std::string& message) {
     throw std::runtime_error(message);
 }
 
-template <class F>
+template<class F>
 void RequireThrows(F&& body, const std::string& needle,
                    const std::string& what) {
   try {
@@ -63,16 +63,20 @@ void RequireThrows(F&& body, const std::string& needle,
 // ---------------------------------------------------------------------------
 struct Kv {
   std::string key;
-  std::string text;                    // type 8
-  std::optional<std::uint32_t> u32;    // type 4
-  std::size_t strings = 0;             // type 9 of strings, `strings` entries
+  std::string text;                  // type 8
+  std::optional<std::uint32_t> u32;  // type 4
+  std::size_t strings = 0;           // type 9 of strings, `strings` entries
 };
 
 void Put(std::string& out, const void* data, std::size_t n) {
   out.append(static_cast<const char*>(data), n);
 }
-void PutU32(std::string& out, std::uint32_t v) { Put(out, &v, 4); }
-void PutU64(std::string& out, std::uint64_t v) { Put(out, &v, 8); }
+void PutU32(std::string& out, std::uint32_t v) {
+  Put(out, &v, 4);
+}
+void PutU64(std::string& out, std::uint64_t v) {
+  Put(out, &v, 8);
+}
 void PutStr(std::string& out, const std::string& v) {
   PutU64(out, v.size());
   out += v;
@@ -121,7 +125,9 @@ std::vector<Kv> MainMeta(const std::string& arch = "muse-glimmer") {
   return meta;
 }
 
-void Touch(const fs::path& path) { std::ofstream(path) << "{}"; }
+void Touch(const fs::path& path) {
+  std::ofstream(path) << "{}";
+}
 
 struct Dir {
   fs::path path;
@@ -134,8 +140,8 @@ struct Dir {
   ~Dir() { fs::remove_all(path); }
 };
 
-void WriteSet(const fs::path& dir, bool drafter, bool projector,
-              bool tokenizer, const std::string& main_name = "main.gguf") {
+void WriteSet(const fs::path& dir, bool drafter, bool projector, bool tokenizer,
+              const std::string& main_name = "main.gguf") {
   WriteGguf(dir / main_name, MainMeta());
   if (drafter)
     WriteGguf(dir / "dflash-kquant.gguf",
@@ -168,7 +174,8 @@ void TestDiscovery() {
             "drafter found beside the model");
     Require(found.mmproj && found.mmproj->filename() == "mmproj-kquant.gguf",
             "projector found beside the model");
-    Require(found.tokenizer_dir == dir.path, "tokenizer found beside the model");
+    Require(found.tokenizer_dir == dir.path,
+            "tokenizer found beside the model");
     Require(found.dflash_bytes > 0, "drafter size recorded");
     // --model may name the file itself.
     const auto by_file =
@@ -198,26 +205,27 @@ void TestDiscovery() {
     Touch(other.path / "tokenizer_config.json");
     const auto found = g::Discover({dir.path.string(),
                                     (other.path / "my-draft.gguf").string(),
-                                    {}, other.path.string()});
+                                    {},
+                                    other.path.string()});
     Require(found.dflash->parent_path() == other.path,
             "--muse-dflash wins over the file beside the model");
     Require(found.tokenizer_dir == other.path, "--muse-tokenizer wins");
     RequireThrows(
         [&] {
-          g::Discover({dir.path.string(), (dir.path / "main.gguf").string(),
-                       {}, {}});
+          g::Discover(
+              {dir.path.string(), (dir.path / "main.gguf").string(), {}, {}});
         },
         "is not a DFlash drafter", "--muse-dflash with the main file");
     RequireThrows(
         [&] {
-          g::Discover({dir.path.string(), {}, (dir.path / "main.gguf").string(),
-                       {}});
+          g::Discover(
+              {dir.path.string(), {}, (dir.path / "main.gguf").string(), {}});
         },
         "is not a muse-glimmer vision projector", "--muse-mmproj mismatch");
     RequireThrows(
         [&] {
-          g::Discover({dir.path.string(), (dir.path / "nope.gguf").string(), {},
-                       {}});
+          g::Discover(
+              {dir.path.string(), (dir.path / "nope.gguf").string(), {}, {}});
         },
         "is not a file", "--muse-dflash missing file");
     RequireThrows(
@@ -251,7 +259,9 @@ void TestDiscovery() {
     Require(!g::ProbeDirectory(wrong.path.string()),
             "directory probe refuses another architecture");
     RequireThrows(
-        [&] { g::Discover({(wrong.path / "llama.gguf").string(), {}, {}, {}}); },
+        [&] {
+          g::Discover({(wrong.path / "llama.gguf").string(), {}, {}, {}});
+        },
         "architecture 'llama'", "a file of another architecture");
 
     Dir foreign("foreign");
@@ -320,15 +330,16 @@ void TestDraftOptions() {
           "host backend with the provider default");
   Require(g::ResolveDraft(dflash(7), std::nullopt, false, true).max_tokens == 7,
           "host max_draft_tokens is honoured");
-  Require(g::ResolveDraft(dflash(31), std::nullopt, false, true).max_tokens ==
-              15,
-          "host max_draft_tokens is clamped to 15");
+  Require(
+      g::ResolveDraft(dflash(31), std::nullopt, false, true).max_tokens == 15,
+      "host max_draft_tokens is clamped to 15");
   Require(g::ResolveDraft(dflash(7), 3, false, true).max_tokens == 3,
           "--muse-draft-max wins over the host");
   RequireThrows([&] { g::ResolveDraft(dflash(4), std::nullopt, false, false); },
                 "drafting needs", "the host asks for DFlash without a drafter");
-  RequireThrows([&] { g::ResolveDraft(dflash(4, 2), std::nullopt, false, true); },
-                "--min-draft-tokens 1", "min-draft-tokens other than 1");
+  RequireThrows(
+      [&] { g::ResolveDraft(dflash(4, 2), std::nullopt, false, true); },
+      "--min-draft-tokens 1", "min-draft-tokens other than 1");
   for (const auto backend : {Backend::kMtp, Backend::kDSpark}) {
     gufo::ext::TextSpeculativeConfig host;
     host.backend = backend;
@@ -349,7 +360,8 @@ void RowLogits(std::int32_t token, std::size_t position,
                const std::map<std::size_t, std::int32_t>& script,
                std::vector<float>& out) {
   out.assign(kVocab, 0.0F);
-  const auto best = static_cast<std::int32_t>((token * 31 + position) % 50) + 20;
+  const auto best =
+      static_cast<std::int32_t>((token * 31 + position) % 50) + 20;
   const auto second =
       static_cast<std::int32_t>((token * 17 + position * 3) % 50) + 20;
   out[static_cast<std::size_t>(best)] = 10.0F;
@@ -584,13 +596,13 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
     run.rounds += out.draft_rounds;
     run.drafted += out.draft_tokens;
     run.accepted += out.draft_accepted_tokens;
-    Require(out.draft_accepted_tokens <= out.draft_tokens, "accepted <= drafted");
+    Require(out.draft_accepted_tokens <= out.draft_tokens,
+            "accepted <= drafted");
     // The engine holds every published token but the pending one; the
     // drafter's context is exactly the engine's.
     Require(drafter.rows() == engine.Length(),
             "the drafter's context follows the engine");
-    Require(decoder.PublishedLength() ==
-                prompt.ids.size() + run.tokens.size(),
+    Require(decoder.PublishedLength() == prompt.ids.size() + run.tokens.size(),
             "the published length counts the pending token");
     if (out.stop) {
       run.finish = FinishReason::kStop;
@@ -614,8 +626,8 @@ void TestSpeculation() {
     Require(reference.tokens.size() == kTokens, "reference ran to the limit");
     for (const auto mode :
          {Mode::kRight, Mode::kWrong, Mode::kPartial, Mode::kRandom}) {
-      for (const std::size_t draft_max : {std::size_t{1}, std::size_t{4},
-                                          std::size_t{15}}) {
+      for (const std::size_t draft_max :
+           {std::size_t{1}, std::size_t{4}, std::size_t{15}}) {
         for (const std::size_t budget :
              {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{5},
               std::size_t{64}}) {
@@ -624,7 +636,8 @@ void TestSpeculation() {
           SameRun(run, reference,
                   "mode " + std::to_string(static_cast<int>(mode)) + " max " +
                       std::to_string(draft_max) + " budget " +
-                      std::to_string(budget) + (sample ? " sampled" : " greedy"));
+                      std::to_string(budget) +
+                      (sample ? " sampled" : " greedy"));
         }
       }
     }
@@ -656,8 +669,8 @@ void TestSpeculation() {
 
   {  // A stop id inside a block ends the request at the right token.
     for (const auto stop : {kStopA, kStopB}) {
-      for (const std::size_t at : {std::size_t{6}, std::size_t{7},
-                                   std::size_t{9}, std::size_t{12}}) {
+      for (const std::size_t at :
+           {std::size_t{6}, std::size_t{7}, std::size_t{9}, std::size_t{12}}) {
         std::map<std::size_t, std::int32_t> script;
         script[at] = stop;  // the model picks `stop` after (length at - 1) rows
         const auto reference = Undrafted(script, 256, prompt, 64, false);
@@ -672,8 +685,8 @@ void TestSpeculation() {
         }
         // stop_at_eos off: the stop id is an ordinary token.
         const auto plain = Undrafted(script, 256, prompt, 20, false, false);
-        const auto drafted_plain = Drafted(script, 256, prompt, 20, false,
-                                           Mode::kRight, 8, 64, false);
+        const auto drafted_plain =
+            Drafted(script, 256, prompt, 20, false, Mode::kRight, 8, 64, false);
         SameRun(drafted_plain, plain, "ignored stop at " + std::to_string(at));
       }
     }
@@ -693,8 +706,8 @@ void TestSpeculation() {
         // samples a token from the last row before it can know the context is
         // full. Everything the undrafted loop produced is a prefix.
         Require(run.tokens.size() >= reference.tokens.size() &&
-                    std::equal(reference.tokens.begin(),
-                               reference.tokens.end(), run.tokens.begin()),
+                    std::equal(reference.tokens.begin(), reference.tokens.end(),
+                               run.tokens.begin()),
                 "the undrafted output is a prefix of the drafted output");
         Require(run.tokens.size() <= reference.tokens.size() + 1,
                 "at most one token beyond the undrafted loop");
@@ -782,9 +795,9 @@ void TestSessionBlocks() {
               session.HasFrontier(),
           "a block returns every row's logits");
   session.TruncateTo(4);
-  Require(session.Length() == 4 && !session.HasFrontier() &&
-              engine.Length() == 4,
-          "truncation keeps the first rows and loses the frontier");
+  Require(
+      session.Length() == 4 && !session.HasFrontier() && engine.Length() == 4,
+      "truncation keeps the first rows and loses the frontier");
   RequireThrows([&] { session.TruncateTo(9); }, "beyond", "truncate past end");
   const std::int32_t too_many[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
   RequireThrows([&] { (void)session.AppendBlock(too_many, {}); }, "full",

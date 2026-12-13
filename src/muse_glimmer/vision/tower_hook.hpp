@@ -8,13 +8,12 @@
 #pragma once
 
 #include <functional>
+#include <gufo/ext/text.hpp>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
-
-#include <gufo/ext/text.hpp>
 
 #include "../image_hook.hpp"
 #include "geometry.hpp"

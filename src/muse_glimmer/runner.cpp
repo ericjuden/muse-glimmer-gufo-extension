@@ -218,10 +218,10 @@ struct RunnerState final : e::TextRunnerState {
     cancelled = check;
   }
   e::TextRunnerMeasuredResources MeasuredResources() const noexcept override {
-    return {.per_request_state_bytes =
-                slot.engine_->ContextLimit() *
-                (kStateBytesPerToken + drafter_state_bytes),
-            .temporary_scratch_bytes = std::nullopt};
+    return {
+        .per_request_state_bytes = slot.engine_->ContextLimit() *
+                                   (kStateBytesPerToken + drafter_state_bytes),
+        .temporary_scratch_bytes = std::nullopt};
   }
   MuseSlot& slot;
   std::size_t drafter_state_bytes = 0;
@@ -270,9 +270,9 @@ struct RunnerSetup {
 
 class Runner final : public e::HipTextModelRunner {
 public:
-  Runner(std::unique_ptr<ModelFiles> files, std::unique_ptr<Tokenizer> tokenizer,
-         std::shared_ptr<Engine> engine, std::size_t context,
-         RunnerSetup setup)
+  Runner(std::unique_ptr<ModelFiles> files,
+         std::unique_ptr<Tokenizer> tokenizer, std::shared_ptr<Engine> engine,
+         std::size_t context, RunnerSetup setup)
       : files_(std::move(files)),
         engine_(std::move(engine)),
         tokenizer_(std::move(tokenizer)),
@@ -286,8 +286,8 @@ public:
     stop_ids_ = setup_.stop_ids;
     image_hook_ = setup_.image_hook;
     image_error_ = setup_.image_error;
-    const auto material = setup_.state_abi + "\nctx=" +
-                          std::to_string(context_) +
+    const auto material = setup_.state_abi +
+                          "\nctx=" + std::to_string(context_) +
                           "\nbytes=" + std::to_string(setup_.identity_bytes) +
                           setup_.identity_extra + "\n";
     identity_.assign(material.begin(), material.end());
@@ -359,7 +359,8 @@ public:
         throw std::invalid_argument(
             "Muse-Glimmer image prompts are prepared through PreparePrompt");
     return Fit(CheckedTokens(
-        tokenizer_->Encode(tokenizer_->RenderChat(request), false), vocabulary_));
+        tokenizer_->Encode(tokenizer_->RenderChat(request), false),
+        vocabulary_));
   }
   std::optional<e::TextPreparedPrompt> PreparePrompt(
       const e::ChatRequest& request) const override {
@@ -486,19 +487,18 @@ public:
     auto& state = State(value);
     std::lock_guard lock(execution_mutex_);
     if (state.slot.spec && state.slot.spec->HasPending())
-      state.slot.spec->Consume([&state] {
-        return state.cancelled && state.cancelled();
-      });
+      state.slot.spec->Consume(
+          [&state] { return state.cancelled && state.cancelled(); });
     const auto logits = state.slot.session.Logits();
     const auto pick = SelectToken(
         logits, tokenizer_->VocabularySize(), sampler,
         [&](std::int32_t id) { return state.slot.session.IsStop(id); },
         value.stop_at_eos());
-    return {
-        .stop = pick.stop,
-        .token = static_cast<Token>(pick.token),
-        .piece = pick.stop ? std::string{} : tokenizer_->Pieces().at(pick.token),
-        .logprobs = pick.logprobs};
+    return {.stop = pick.stop,
+            .token = static_cast<Token>(pick.token),
+            .piece =
+                pick.stop ? std::string{} : tokenizer_->Pieces().at(pick.token),
+            .logprobs = pick.logprobs};
   }
   void Advance(e::TextRunnerState& value, Token token) const override {
     auto& state = State(value);
@@ -512,8 +512,10 @@ public:
   }
 
   // Speculative decoding (GGUF provider with a drafter): the host calls this
-  // instead of SelectNext/Advance because the descriptor says multi_token_decode.
-  e::TextDecodeStep DecodeStep(e::TextRunnerState& value, std::size_t max_tokens,
+  // instead of SelectNext/Advance because the descriptor says
+  // multi_token_decode.
+  e::TextDecodeStep DecodeStep(e::TextRunnerState& value,
+                               std::size_t max_tokens,
                                s::SamplerState& sampler) const override {
     auto& state = State(value);
     if (!state.slot.spec)
@@ -529,11 +531,10 @@ public:
     step.draft_tokens = out.draft_tokens;
     step.draft_accepted_tokens = out.draft_accepted_tokens;
     for (auto& pick : out.selections)
-      step.selections.push_back(
-          {.stop = false,
-           .token = static_cast<Token>(pick.token),
-           .piece = tokenizer_->Pieces().at(pick.token),
-           .logprobs = std::move(pick.logprobs)});
+      step.selections.push_back({.stop = false,
+                                 .token = static_cast<Token>(pick.token),
+                                 .piece = tokenizer_->Pieces().at(pick.token),
+                                 .logprobs = std::move(pick.logprobs)});
     return step;
   }
 
@@ -571,8 +572,7 @@ private:
     return gufo::hip::CreateHipComponentCacheResources(
         std::make_unique<MuseAdapter>(engine_, stop_ids_, identity_,
                                       setup_.speculation),
-        ledger,
-        std::move(hooks));
+        ledger, std::move(hooks));
   }
 
   std::unique_ptr<ModelFiles> files_;  // null for the GGUF provider
@@ -730,7 +730,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     // (temperature 1.0, top_p 0.95, top_k 64), which the GGUF does not carry.
     setup.sampling = SamplingDefaultsFor(GenerationConfig{});
     // Image input: the released BF16 tower fed from mmproj-kquant.gguf (null,
-    // with the reason in image_error, without the file or in a text-only build).
+    // with the reason in image_error, without the file or in a text-only
+    // build).
     if (components.mmproj) {
       std::string image_error;
       setup.image_hook = CreateGgufImageHook(*components.mmproj, &image_error);

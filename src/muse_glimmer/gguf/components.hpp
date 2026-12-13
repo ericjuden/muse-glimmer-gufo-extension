@@ -23,10 +23,10 @@ struct ModelInfo {
   std::filesystem::path path;
   std::uint64_t tensor_bytes = 0;  // sum of the tensors' stored sizes
   std::size_t tensor_count = 0;
-  std::size_t vocabulary = 0;       // tokenizer.ggml.tokens
-  std::size_t context_length = 0;   // muse-glimmer.context_length
-  std::string chat_template;        // tokenizer.chat_template
-  std::int32_t bos_id = 0;          // tokenizer.ggml.bos_token_id
+  std::size_t vocabulary = 0;          // tokenizer.ggml.tokens
+  std::size_t context_length = 0;      // muse-glimmer.context_length
+  std::string chat_template;           // tokenizer.chat_template
+  std::int32_t bos_id = 0;             // tokenizer.ggml.bos_token_id
   std::vector<std::int32_t> stop_ids;  // eos and eot, ascending, unique
 };
 
@@ -34,8 +34,9 @@ struct Components {
   ModelInfo model;
   std::optional<std::filesystem::path> dflash;
   std::optional<std::filesystem::path> mmproj;
-  std::filesystem::path tokenizer_dir;  // holds tokenizer.json and tokenizer_config.json
-  std::uint64_t dflash_bytes = 0;       // 0 without a drafter
+  std::filesystem::path
+      tokenizer_dir;  // holds tokenizer.json and tokenizer_config.json
+  std::uint64_t dflash_bytes = 0;  // 0 without a drafter
 };
 
 // Explicit paths from --muse-dflash, --muse-mmproj, --muse-tokenizer.

@@ -38,8 +38,8 @@ std::vector<fs::path> GgufFilesIn(const fs::path& directory) {
 
 FileHeader KindOf(const gufo::core::GgufReader& reader) {
   FileHeader header;
-  header.architecture =
-      std::string(reader.GetMetadataString("general.architecture").value_or(""));
+  header.architecture = std::string(
+      reader.GetMetadataString("general.architecture").value_or(""));
   if (header.architecture == kMainArchitecture)
     header.kind = FileKind::kMain;
   else if (header.architecture == kDrafterArchitecture)
@@ -124,7 +124,8 @@ fs::path ResolveTokenizer(const std::optional<std::string>& option,
   }
   if (!HasTokenizerFiles(beside))
     throw std::invalid_argument(
-        "tokenizer.json and tokenizer_config.json are not beside the model in " +
+        "tokenizer.json and tokenizer_config.json are not beside the model "
+        "in " +
         beside.string() +
         "; give the directory that holds them with --muse-tokenizer "
         "(gufo model install places it)");
@@ -160,21 +161,22 @@ ModelInfo ReadModelInfo(const fs::path& file) {
   std::string error;
   const auto reader = Open(file, &error);
   if (!reader)
-    throw std::invalid_argument(file.string() + " is not a readable GGUF: " +
-                                error);
+    throw std::invalid_argument(file.string() +
+                                " is not a readable GGUF: " + error);
   if (KindOf(*reader).kind != FileKind::kMain)
     throw std::invalid_argument(
         file.string() + " is not " + Describe(FileKind::kMain) +
         " (GGUF architecture '" +
-        std::string(reader->GetMetadataString("general.architecture")
-                        .value_or("")) +
+        std::string(
+            reader->GetMetadataString("general.architecture").value_or("")) +
         "')");
   ModelInfo info;
   info.path = file;
   for (const auto& tensor : reader->GetTensors())
     info.tensor_bytes += tensor.size_bytes;
   info.tensor_count = reader->GetTensors().size();
-  info.vocabulary = reader->GetMetadataStringArray("tokenizer.ggml.tokens").size();
+  info.vocabulary =
+      reader->GetMetadataStringArray("tokenizer.ggml.tokens").size();
   info.context_length = static_cast<std::size_t>(
       reader->GetMetadataUint64("muse-glimmer.context_length").value_or(0));
   const auto bos = reader->GetMetadataUint32("tokenizer.ggml.bos_token_id");
@@ -182,7 +184,8 @@ ModelInfo ReadModelInfo(const fs::path& file) {
   const auto eot = reader->GetMetadataUint32("tokenizer.ggml.eot_token_id");
   const auto tmpl = reader->GetMetadataString("tokenizer.chat_template");
   if (info.vocabulary == 0)
-    throw std::invalid_argument(file.string() + " has no tokenizer.ggml.tokens");
+    throw std::invalid_argument(file.string() +
+                                " has no tokenizer.ggml.tokens");
   if (!bos)
     throw std::invalid_argument(file.string() +
                                 " has no tokenizer.ggml.bos_token_id");
@@ -230,9 +233,9 @@ Components Discover(const ComponentRequest& request) {
       std::string names;
       for (const auto& file : mains)
         names += (names.empty() ? "" : ", ") + file.filename().string();
-      throw std::invalid_argument(
-          given.string() + " holds more than one muse-glimmer GGUF (" + names +
-          "); pass the file with --model");
+      throw std::invalid_argument(given.string() +
+                                  " holds more than one muse-glimmer GGUF (" +
+                                  names + "); pass the file with --model");
     }
     main = mains.front();
   } else if (fs::is_regular_file(given, ec)) {
@@ -246,13 +249,13 @@ Components Discover(const ComponentRequest& request) {
   Components result;
   result.model = ReadModelInfo(main);
   if (request.dflash)
-    result.dflash = RequireFile(*request.dflash, FileKind::kDrafter,
-                                "--muse-dflash");
+    result.dflash =
+        RequireFile(*request.dflash, FileKind::kDrafter, "--muse-dflash");
   else
     result.dflash = FindBeside(directory, FileKind::kDrafter, main);
   if (request.mmproj)
-    result.mmproj = RequireFile(*request.mmproj, FileKind::kProjector,
-                                "--muse-mmproj");
+    result.mmproj =
+        RequireFile(*request.mmproj, FileKind::kProjector, "--muse-mmproj");
   else
     result.mmproj = FindBeside(directory, FileKind::kProjector, main);
   result.tokenizer_dir = ResolveTokenizer(request.tokenizer, directory);

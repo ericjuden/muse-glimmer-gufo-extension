@@ -54,7 +54,7 @@ std::vector<std::int64_t> IntegerArray(const core::GgufReader& reader,
   return out;
 }
 
-template <typename T>
+template<typename T>
 void Expect(const std::string& key, T got, T want) {
   if (got != want) {
     std::ostringstream message;
@@ -67,13 +67,13 @@ void Expect(const std::string& key, T got, T want) {
 // has none of them; a file that does is a different drafter.
 void RefuseVariants(const core::GgufReader& reader, std::uint32_t head_dim) {
   static const char* const kAbsent[] = {
-      "dflash.conv_kernel_size",     "dflash.conv_group_size",
-      "dflash.selector_rank",        "dflash.selector_top_k",
-      "dflash.attention.scale",      "dflash.attention.value_scale",
-      "dflash.embedding_scale",      "dflash.logit_scale",
+      "dflash.conv_kernel_size",        "dflash.conv_group_size",
+      "dflash.selector_rank",           "dflash.selector_top_k",
+      "dflash.attention.scale",         "dflash.attention.value_scale",
+      "dflash.embedding_scale",         "dflash.logit_scale",
       "dflash.final_logit_softcapping", "dflash.rope.dimension_sections",
       "dflash.hyper_connection.count",  "lilicorr.hidden_size",
-      "lilicorr.candidate_topk",     "dflash.attention.q_lora_rank"};
+      "lilicorr.candidate_topk",        "dflash.attention.q_lora_rank"};
   for (const char* key : kAbsent)
     if (reader.FindMetadata(key))
       Fail(std::string("unsupported DFlash variant: key '") + key +
@@ -86,8 +86,8 @@ void RefuseVariants(const core::GgufReader& reader, std::uint32_t head_dim) {
     Fail("unsupported DFlash variant: dflash.sample_from_anchor is false");
   if (const auto act = reader.GetMetadataString("dflash.hidden_activation");
       act && *act != "silu")
-    Fail("unsupported DFlash variant: hidden activation '" +
-         std::string(*act) + "'");
+    Fail("unsupported DFlash variant: hidden activation '" + std::string(*act) +
+         "'");
   if (const auto rot = reader.GetMetadataUint32("dflash.rope.dimension_count");
       rot && *rot != head_dim)
     Fail("unsupported DFlash variant: partial rotary dimension");
@@ -116,10 +116,12 @@ DflashConfig ReadConfig(const core::GgufReader& reader) {
   c.target_layers.clear();
   for (const auto v : IntegerArray(reader, "dflash.target_layers")) {
     if (v < 1)
-      Fail("dflash.target_layers holds a value below 1 (layer-input numbering)");
+      Fail(
+          "dflash.target_layers holds a value below 1 (layer-input numbering)");
     c.target_layers.push_back(static_cast<std::uint32_t>(v));
   }
-  const auto pattern = IntegerArray(reader, "dflash.attention.sliding_window_pattern");
+  const auto pattern =
+      IntegerArray(reader, "dflash.attention.sliding_window_pattern");
   if (pattern.size() != c.blocks)
     Fail("sliding_window_pattern does not have one entry per block");
   for (const auto v : pattern)
@@ -180,8 +182,9 @@ DflashTensor BindTensor(const core::GgufReader& reader, const std::string& name,
   if (!seen->insert(name).second)
     Fail("tensor '" + name + "' is listed twice");
   const auto dims = info->dimensions;
-  const bool shape_ok = is_matrix ? (dims.size() == 2 && dims[0] == in && dims[1] == out)
-                                  : (dims.size() == 1 && dims[0] == in);
+  const bool shape_ok =
+      is_matrix ? (dims.size() == 2 && dims[0] == in && dims[1] == out)
+                : (dims.size() == 1 && dims[0] == in);
   if (!shape_ok) {
     std::ostringstream message;
     message << "tensor '" << name << "' has shape [";
@@ -252,23 +255,37 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
 
     std::set<std::string> seen;
     const std::uint64_t h = c.hidden;
-    files->fc_ = BindTensor(*reader, "fc.weight", c.feature_width(), h, true, &seen);
-    files->enc_output_norm_ = BindTensor(*reader, "enc.output_norm.weight", h, 1, false, &seen);
-    files->output_norm_ = BindTensor(*reader, "output_norm.weight", h, 1, false, &seen);
+    files->fc_ =
+        BindTensor(*reader, "fc.weight", c.feature_width(), h, true, &seen);
+    files->enc_output_norm_ =
+        BindTensor(*reader, "enc.output_norm.weight", h, 1, false, &seen);
+    files->output_norm_ =
+        BindTensor(*reader, "output_norm.weight", h, 1, false, &seen);
     for (std::uint32_t b = 0; b < c.blocks; ++b) {
       const std::string p = "blk." + std::to_string(b) + ".";
       DflashBlock block;
-      block.attn_norm = BindTensor(*reader, p + "attn_norm.weight", h, 1, false, &seen);
-      block.attn_q = BindTensor(*reader, p + "attn_q.weight", h, c.q_width(), true, &seen);
-      block.attn_k = BindTensor(*reader, p + "attn_k.weight", h, c.kv_width(), true, &seen);
-      block.attn_v = BindTensor(*reader, p + "attn_v.weight", h, c.kv_width(), true, &seen);
-      block.attn_output = BindTensor(*reader, p + "attn_output.weight", c.q_width(), h, true, &seen);
-      block.attn_q_norm = BindTensor(*reader, p + "attn_q_norm.weight", c.head_dim, 1, false, &seen);
-      block.attn_k_norm = BindTensor(*reader, p + "attn_k_norm.weight", c.head_dim, 1, false, &seen);
-      block.ffn_norm = BindTensor(*reader, p + "ffn_norm.weight", h, 1, false, &seen);
-      block.ffn_gate = BindTensor(*reader, p + "ffn_gate.weight", h, c.ffn, true, &seen);
-      block.ffn_up = BindTensor(*reader, p + "ffn_up.weight", h, c.ffn, true, &seen);
-      block.ffn_down = BindTensor(*reader, p + "ffn_down.weight", c.ffn, h, true, &seen);
+      block.attn_norm =
+          BindTensor(*reader, p + "attn_norm.weight", h, 1, false, &seen);
+      block.attn_q =
+          BindTensor(*reader, p + "attn_q.weight", h, c.q_width(), true, &seen);
+      block.attn_k = BindTensor(*reader, p + "attn_k.weight", h, c.kv_width(),
+                                true, &seen);
+      block.attn_v = BindTensor(*reader, p + "attn_v.weight", h, c.kv_width(),
+                                true, &seen);
+      block.attn_output = BindTensor(*reader, p + "attn_output.weight",
+                                     c.q_width(), h, true, &seen);
+      block.attn_q_norm = BindTensor(*reader, p + "attn_q_norm.weight",
+                                     c.head_dim, 1, false, &seen);
+      block.attn_k_norm = BindTensor(*reader, p + "attn_k_norm.weight",
+                                     c.head_dim, 1, false, &seen);
+      block.ffn_norm =
+          BindTensor(*reader, p + "ffn_norm.weight", h, 1, false, &seen);
+      block.ffn_gate =
+          BindTensor(*reader, p + "ffn_gate.weight", h, c.ffn, true, &seen);
+      block.ffn_up =
+          BindTensor(*reader, p + "ffn_up.weight", h, c.ffn, true, &seen);
+      block.ffn_down =
+          BindTensor(*reader, p + "ffn_down.weight", c.ffn, h, true, &seen);
       files->blocks_.push_back(block);
     }
     // Nothing may be left over: a stray tensor is a different file.

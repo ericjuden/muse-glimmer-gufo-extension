@@ -55,8 +55,8 @@ void RmsNorm(const float* x, const float* weight, std::size_t width, float eps,
   double ss = 0.0;
   for (std::size_t i = 0; i < width; ++i)
     ss += static_cast<double>(x[i]) * static_cast<double>(x[i]);
-  const float scale =
-      static_cast<float>(1.0 / std::sqrt(ss / static_cast<double>(width) + eps));
+  const float scale = static_cast<float>(
+      1.0 / std::sqrt(ss / static_cast<double>(width) + eps));
   for (std::size_t i = 0; i < width; ++i)
     y[i] = x[i] * scale * (weight ? weight[i] : 1.0F);
 }
@@ -116,9 +116,10 @@ void DflashReference::AppendContext(std::span<const float> tap_rows,
   const auto& c = config_;
   const std::size_t width = c.feature_width();
   if (first_position != length_)
-    throw std::invalid_argument(
-        "DFlash AppendContext: first_position " + std::to_string(first_position) +
-        " is not the context length " + std::to_string(length_));
+    throw std::invalid_argument("DFlash AppendContext: first_position " +
+                                std::to_string(first_position) +
+                                " is not the context length " +
+                                std::to_string(length_));
   if (tap_rows.size() % width != 0)
     throw std::invalid_argument("DFlash AppendContext: row size mismatch");
   const std::size_t rows = tap_rows.size() / width;
@@ -132,7 +133,8 @@ void DflashReference::AppendContext(std::span<const float> tap_rows,
     if (options_.skip_enc_norm)
       normed = fused;
     else
-      RmsNorm(fused.data(), enc_norm_.data(), c.hidden, c.rms_eps, normed.data());
+      RmsNorm(fused.data(), enc_norm_.data(), c.hidden, c.rms_eps,
+              normed.data());
     const std::size_t position = length_ + r;
     for (auto& layer : layers_) {
       MatVec(layer.wk, c.kv_width(), c.hidden, normed.data(), k.data());
@@ -163,10 +165,12 @@ void DflashReference::Truncate(std::uint32_t n) {
 
 std::vector<TokenId> DflashReference::Propose(TokenId anchor,
                                               std::uint32_t position,
-                                              std::uint32_t n, DraftHost& host) {
+                                              std::uint32_t n,
+                                              DraftHost& host) {
   const auto& c = config_;
   if (n == 0 || n + 1 > c.block_size)
-    throw std::invalid_argument("DFlash Propose: n must be in [1, block_size - 1]");
+    throw std::invalid_argument(
+        "DFlash Propose: n must be in [1, block_size - 1]");
   if (position != length_)
     throw std::invalid_argument(
         "DFlash Propose: the context holds " + std::to_string(length_) +
@@ -180,7 +184,8 @@ std::vector<TokenId> DflashReference::Propose(TokenId anchor,
   block_ids[0] = anchor;
   std::vector<float> x = host.EmbedRows(block_ids);
   if (x.size() != rows * hidden)
-    throw std::runtime_error("DFlash Propose: EmbedRows returned the wrong size");
+    throw std::runtime_error(
+        "DFlash Propose: EmbedRows returned the wrong size");
 
   const std::size_t group = c.heads / c.kv_heads;
   const float kq_scale = 1.0F / std::sqrt(static_cast<float>(c.head_dim));
@@ -227,7 +232,8 @@ std::vector<TokenId> DflashReference::Propose(TokenId anchor,
         const auto visible = [&](std::size_t kpos) {
           if (options_.ignore_window)
             return true;
-          return static_cast<std::int64_t>(qpos) - static_cast<std::int64_t>(kpos) <
+          return static_cast<std::int64_t>(qpos) -
+                     static_cast<std::int64_t>(kpos) <
                  static_cast<std::int64_t>(c.sliding_window);
         };
         const auto add_key = [&](const float* key, const float* value) {

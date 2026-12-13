@@ -21,7 +21,8 @@ inline float Fp16ToFloat(std::uint16_t half) noexcept {
   return gufo_quant::Fp16ToFloat(half);
 }
 
-// `src` holds count / 256 blocks (may be unaligned); `dst` receives count floats.
+// `src` holds count / 256 blocks (may be unaligned); `dst` receives count
+// floats.
 inline void DequantizeQ4K(const void* src, float* dst, std::size_t count) {
   gufo_quant::DequantizeQ4_K(src, dst, count);
 }

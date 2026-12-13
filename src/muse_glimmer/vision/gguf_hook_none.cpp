@@ -7,8 +7,9 @@ namespace muse_glimmer {
 std::shared_ptr<const ImageHook> CreateGgufImageHook(
     const std::filesystem::path&, std::string* error) {
   if (error)
-    *error = "Muse-Glimmer image input for the quantized model is not "
-             "available in this build";
+    *error =
+        "Muse-Glimmer image input for the quantized model is not "
+        "available in this build";
   return nullptr;
 }
 

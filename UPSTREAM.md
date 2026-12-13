@@ -114,12 +114,22 @@ the pinned `config.json`, `generation_config.json`, `processor_config.json`,
 `tests/fixtures/PROVENANCE.md`, which also records how the generated tokenizer,
 tiny-model and vision fixtures were made.
 
-Quantized image input (Q6): `src/muse_glimmer/vision/kquant_dequant.{hpp,cpp}`
-adapt the CPU Q4_K and Q6_K dequantization of Gufo v0.41.0 (`06aea4c`, MIT,
-`src/runtime/quant/ggml_dequant.{cpp,hpp}`; licence in
-`third_party/gufo-LICENSE-MIT`). The GGUF header reader
+Quantized image input (release 0.3.0): `src/muse_glimmer/vision/kquant_dequant.hpp`
+forwards to the one CPU dequantizer of the tree, the vendored Gufo v0.41.0
+`ggml_dequant.{hpp,cpp}` (`06aea4c`, MIT; licence in
+`third_party/gufo-LICENSE-MIT`), as do the test-only references
+(`reference_dequant.hpp`, `draft/dflash_dequant.hpp`); the three private copies
+the packages carried were dropped at integration. The GGUF header reader
 (`vision/mmproj_gguf.cpp`) is written from the GGUF specification (ggml-org/ggml
 `docs/gguf.md`, v3); the K-quant block layouts match llama.cpp b11719
 (`ggml-quants.c`), used as specification only, no code copied. The test's
 reference dequantization loops are written independently from the same
 layouts.
+
+Reference capture tool (release 0.3.0, test role, never part of a provider):
+`tools/reference/llama_capture.cpp` is adapted from `tools/llama_logits.cpp` of
+the author's `medgemma-gufo-extension` (same author, MIT): the eval-callback
+trace of the `l_out-<n>` tensors and the `llama_batch` loop are kept, the output
+format, the greedy loop and the margins are new. It links against a llama.cpp
+b11719 build (MIT, `5aeac37a3`) that is built from that project's own source on
+the compute host and is not distributed here.

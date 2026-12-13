@@ -1,10 +1,10 @@
 // Own work (MIT). muse_glimmer.dflash_reference_tiny: the test-only FP32 CPU
 // drafter (src/muse_glimmer/draft/dflash_reference.hpp) against the FP32 torch
 // graph of tools/reference/make_tiny_dflash.py, written from llama.cpp b11719's
-// source, on the tiny drafter GGUF: proposals equal, hidden rows within relative
-// L2 1e-5, the C++ dequantizer equal to gguf-py bit for bit, incremental context
-// equal to full, truncation equal to fresh, and three negative controls that
-// must fail the same gate.
+// source, on the tiny drafter GGUF: proposals equal, hidden rows within
+// relative L2 1e-5, the C++ dequantizer equal to gguf-py bit for bit,
+// incremental context equal to full, truncation equal to fresh, and three
+// negative controls that must fail the same gate.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,9 +16,9 @@
 #include <string>
 #include <vector>
 
-#include "tests/support/capture_io.hpp"
 #include "muse_glimmer/draft/dflash_dequant.hpp"
 #include "muse_glimmer/draft/dflash_reference.hpp"
+#include "tests/support/capture_io.hpp"
 #include "tests/support/tiny_dflash_host.hpp"
 
 namespace {
@@ -112,30 +112,37 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory = argv[1];
     std::string error;
-    const auto files = DflashFiles::OpenWithExpectation(directory / "tiny_dflash.gguf",
-                                                        TinyConfig(), &error);
+    const auto files = DflashFiles::OpenWithExpectation(
+        directory / "tiny_dflash.gguf", TinyConfig(), &error);
     Require(files != nullptr, "tiny drafter file: " + error);
-    const testing::Safetensors capture(directory / "dflash_capture_fp32.safetensors");
+    const testing::Safetensors capture(directory /
+                                       "dflash_capture_fp32.safetensors");
     TinyDraftHost host;
     const std::size_t layers = files->config().target_layers.size();
 
     // 1. The C++ dequantizer equals gguf-py bit for bit on three row ranges.
     {
-      const auto equal_bits = [](const std::vector<float>& a, const std::vector<float>& b) {
+      const auto equal_bits = [](const std::vector<float>& a,
+                                 const std::vector<float>& b) {
         return a.size() == b.size() &&
                std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
       };
       std::vector<float> rows(2 * 512);
       draft_testing::DequantizeQ4K(files->fc().data, rows.data(), rows.size());
-      Require(equal_bits(rows, capture.Floats("deq.fc.rows01")), "Q4_K dequantization differs from gguf-py");
+      Require(equal_bits(rows, capture.Floats("deq.fc.rows01")),
+              "Q4_K dequantization differs from gguf-py");
       std::vector<float> v(2 * 256);
-      draft_testing::DequantizeQ6K(files->blocks()[0].attn_v.data, v.data(), v.size());
-      Require(equal_bits(v, capture.Floats("deq.blk0.attn_v.rows01")), "Q6_K dequantization differs from gguf-py");
+      draft_testing::DequantizeQ6K(files->blocks()[0].attn_v.data, v.data(),
+                                   v.size());
+      Require(equal_bits(v, capture.Floats("deq.blk0.attn_v.rows01")),
+              "Q6_K dequantization differs from gguf-py");
       std::vector<float> down(512);
-      const auto* last = static_cast<const unsigned char*>(files->blocks()[1].ffn_down.data) +
-                         255 * 2 * draft_testing::kQ6KBlockBytes;
+      const auto* last =
+          static_cast<const unsigned char*>(files->blocks()[1].ffn_down.data) +
+          255 * 2 * draft_testing::kQ6KBlockBytes;
       draft_testing::DequantizeQ6K(last, down.data(), down.size());
-      Require(equal_bits(down, capture.Floats("deq.blk1.ffn_down.row255")), "Q6_K last row differs from gguf-py");
+      Require(equal_bits(down, capture.Floats("deq.blk1.ffn_down.row255")),
+              "Q6_K last row differs from gguf-py");
       std::puts("  dequantization equals gguf-py bit for bit");
     }
 
@@ -146,9 +153,11 @@ int main(int argc, char** argv) {
     const auto a_full = Run(ref, host, kA);
     CheckAgainst(a_full, capture, kA, "A: 20 context rows, n 3");
     CheckAgainst(Run(ref, host, kB), capture, kB, "B: same context, n 1");
-    Require(Run(ref, host, kA).hidden == a_full.hidden, "Propose does not change the state");
+    Require(Run(ref, host, kA).hidden == a_full.hidden,
+            "Propose does not change the state");
 
-    // 3. Incremental context equals the full one (bit for bit), in any chunking.
+    // 3. Incremental context equals the full one (bit for bit), in any
+    // chunking.
     {
       DflashReference chunked(*files, 64);
       chunked.AppendContext(TinyFeatures(0, 7, layers), 0);
@@ -174,7 +183,8 @@ int main(int argc, char** argv) {
     {
       DflashReference c(*files, 64);
       c.AppendContext(TinyFeatures(0, 5, layers), 5 - 5);
-      CheckAgainst(Run(c, host, kC), capture, kC, "C: 5 rows, window not engaged");
+      CheckAgainst(Run(c, host, kC), capture, kC,
+                   "C: 5 rows, window not engaged");
       DflashReference e(*files, 64);
       e.AppendContext(TinyFeatures(0, 9, layers), 0);
       CheckAgainst(Run(e, host, kE), capture, kE, "E: 9 rows, window edge");
@@ -184,26 +194,34 @@ int main(int argc, char** argv) {
     {
       DflashReference r(*files, 24);
       r.AppendContext(TinyFeatures(0, 4, layers), 0);
-      Throws([&] { r.AppendContext(TinyFeatures(0, 1, layers), 0); }, "wrong first_position");
-      Throws([&] { r.AppendContext(std::vector<float>(100), 4); }, "wrong row size");
-      Throws([&] { r.AppendContext(TinyFeatures(4, 21, layers), 4); }, "context limit");
+      Throws([&] { r.AppendContext(TinyFeatures(0, 1, layers), 0); },
+             "wrong first_position");
+      Throws([&] { r.AppendContext(std::vector<float>(100), 4); },
+             "wrong row size");
+      Throws([&] { r.AppendContext(TinyFeatures(4, 21, layers), 4); },
+             "context limit");
       Throws([&] { r.Truncate(5); }, "Truncate past the length");
-      Throws([&] { r.Propose(1, 3, 2, host); }, "position other than the length");
+      Throws([&] { r.Propose(1, 3, 2, host); },
+             "position other than the length");
       Throws([&] { r.Propose(1, 4, 0, host); }, "n = 0");
       Throws([&] { r.Propose(1, 4, 4, host); }, "n above block size - 1");
-      Throws([&] { r.Propose(5000, 4, 2, host); }, "anchor outside the vocabulary");
+      Throws([&] { r.Propose(5000, 4, 2, host); },
+             "anchor outside the vocabulary");
       Require(r.BlockSize() == 4, "block size");
     }
 
     // 7. Negative controls: each breaks the graph and must miss the capture.
     {
-      const auto control = [&](DflashReferenceOptions options, const char* what) {
+      const auto control = [&](DflashReferenceOptions options,
+                               const char* what) {
         DflashReference broken(*files, 64, options);
         broken.AppendContext(TinyFeatures(0, 20, layers), 0);
         const auto got = Run(broken, host, kA);
         const double e = RelL2(got.hidden, capture.Floats("hidden.A"));
-        std::printf("  control %-28s hidden rel L2 %.3e (must exceed %.0e)\n", what, e, kGate);
-        Require(e > 100 * kGate, std::string("negative control passed the gate: ") + what);
+        std::printf("  control %-28s hidden rel L2 %.3e (must exceed %.0e)\n",
+                    what, e, kGate);
+        Require(e > 100 * kGate,
+                std::string("negative control passed the gate: ") + what);
       };
       DflashReferenceOptions window;
       window.ignore_window = true;
