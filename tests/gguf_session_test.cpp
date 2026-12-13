@@ -172,7 +172,8 @@ void TestModelIds() {
     return std::string(g::ModelIdFor({q4, q5, q6}));
   };
   Require(id(410, 8, 0) == "muse-glimmer-30b-ud-q4-k-xl", "Q4_K file is Q4");
-  Require(id(0, 104, 150) == "muse-glimmer-30b-ud-q5-k-xl", "Q5_K file is Q5");
+  Require(id(0, 104, 150) == g::kModelIdOther,
+          "Q5_K file (not released): neutral id");
   Require(id(0, 0, 104) == "muse-glimmer-30b-ud-q6-k-xl", "Q6_K file is Q6");
   Require(id(0, 0, 0) == g::kModelIdOther, "no K-quant: neutral id");
 }

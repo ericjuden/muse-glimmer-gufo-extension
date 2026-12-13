@@ -1,0 +1,22 @@
+# L-T2: positions where the device top-1 differs from llama.cpp (position, llama.cpp margin there)
+# cases 1-7 share the default system prompt, so a prefix position repeats in each of them
+== q6: device (out/muse-q2-parity-20261213T105606Z) vs q6v1
+arithmetic 71 differ at [(1, 0.088)]
+chinese 66 differ at [(1, 0.088), (56, 0.026)]
+code 69 differ at [(1, 0.088)]
+factual 70 differ at [(1, 0.088), (57, 0.035)]
+french 67 differ at [(1, 0.088)]
+long 110 differ at [(1, 0.088)]
+multiturn 101 differ at [(1, 0.088)]
+system 46 differ at [(3, 0.074), (11, 0.007)]
+all 589 600 0.9816666666666667
+== q4 (0.3.0 engine): device (out/muse-q4-parity-20261213T074717Z) vs q4v1, by the same rule
+arithmetic 71 differ at [(37, 0.093), (44, 0.063), (47, 0.172)]
+chinese 66 differ at [(37, 0.093), (44, 0.063), (47, 0.172)]
+code 69 differ at [(37, 0.093), (44, 0.063), (47, 0.172), (63, 0.074)]
+factual 70 differ at [(37, 0.093), (44, 0.063), (47, 0.172), (57, 0.037), (66, 0.528)]
+french 67 differ at [(37, 0.093), (44, 0.063), (47, 0.172), (57, 0.031), (63, 0.473)]
+long 110 differ at [(37, 0.093), (44, 0.063), (47, 0.172), (75, 0.126), (81, 0.041), (93, 0.017)]
+multiturn 101 differ at [(37, 0.093), (44, 0.063), (47, 0.172), (75, 0.044), (98, 0.838)]
+system 46 differ at []
+all 569 600 0.9483333333333334

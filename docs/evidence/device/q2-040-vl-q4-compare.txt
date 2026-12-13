@@ -1,0 +1,7 @@
+pixels, llama.cpp against the processor: rel L2 1.998e-08, max abs 5.914e-08
+llama-to-BF16   : rel L2 0.1432 (cosine 0.98974)
+llama-raw-to-BF16: rel L2 0.3131 (mtmd output before the text graph's RMS norm; information)
+device-to-llama : rel L2 0.0844 (gate V-L 0.05)
+device-to-BF16  : rel L2 0.1440 (reported, not gated)
+verdict: device: V-L 0.0844 > 0.05: the device tower differs from llama.cpp's on the same pixels
+compare rc=1

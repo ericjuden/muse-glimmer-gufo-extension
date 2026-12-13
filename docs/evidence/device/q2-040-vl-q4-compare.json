@@ -1,0 +1,14 @@
+{
+ "gate_V_L": 0.05,
+ "baseline": 0.138,
+ "band": 0.03,
+ "pixels_llama_to_processor": 1.998096050092306e-08,
+ "pixels_max_abs": 5.9138983488082886e-08,
+ "llama_to_bf16": 0.14323484305098352,
+ "llama_raw_to_bf16": 0.31312404393500276,
+ "llama_to_bf16_cosine": 0.9897419874478767,
+ "device_to_llama": 0.0843718183726922,
+ "device_to_bf16": 0.14399943697512504,
+ "verdict": "device",
+ "verdict_text": "V-L 0.0844 > 0.05: the device tower differs from llama.cpp's on the same pixels"
+}

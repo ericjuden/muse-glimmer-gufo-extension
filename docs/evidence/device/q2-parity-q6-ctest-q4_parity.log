@@ -1,0 +1,51 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-ladder.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-ladder.build/DartConfiguration.tcl
+Test project <work>/muse-q2-ladder.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 248
+    Start 248: muse_glimmer.gpu.q4_parity
+
+248: Test command: <work>/muse-q2-ladder.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_parity_test
+248: Working Directory: <work>/muse-q2-ladder.build/extensions/build/muse_glimmer/build
+248: Test timeout computed to be: 1500
+248: file: Muse-Glimmer-30B-UD-Q6_K_XL.gguf (F32 313, Q8_0 314, Q6_K 104, 26252249088 weight bytes)
+248: options: grouped 1, gemv_decode 1, emulate_q8k_activations 0, emulate_llama_cpu_attention 0
+248: Muse-Glimmer GGUF engine: device memory claim 26.944 GB (26944428352 bytes): weights 26.252 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.218 GB
+248: Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+248: Muse-Glimmer GGUF: allocated 26252249088 device bytes for 731 tensors as stored (F32 313, Q8_0 314, Q6_K 104); uploading
+248: Muse-Glimmer GGUF: uploaded 26252249088 weight bytes in 4.568122 s
+248: Muse-Glimmer GGUF: device reports 103193493504 bytes free after weights, caches and scratch
+248: open 5.1 s (weights 4.6 s); claim 26944428352 bytes; device free 130586374144 -> 103193493504 of 137438953472 bytes
+248: case system             46 tokens: prefill 0.54 s (85.9 tok/s), decode 32 in 3.82 s (8.12 tok/s), Q-T4 pass
+248: case arithmetic         71 tokens: prefill 0.73 s (96.8 tok/s), decode 32 in 3.84 s (8.06 tok/s), Q-T4 pass
+248: case factual            70 tokens: prefill 0.76 s (91.8 tok/s), decode 32 in 3.85 s (8.05 tok/s), Q-T4 pass
+248: case code               69 tokens: prefill 0.76 s (90.6 tok/s), decode 32 in 3.87 s (8.02 tok/s), Q-T4 pass
+248: case french             67 tokens: prefill 0.76 s (88.1 tok/s), decode 32 in 3.85 s (8.05 tok/s), Q-T4 pass
+248: case chinese            66 tokens: prefill 0.76 s (86.8 tok/s), decode 32 in 3.85 s (8.05 tok/s), Q-T4 pass
+248: case multiturn         101 tokens: prefill 1.16 s (86.8 tok/s), decode 32 in 3.89 s (7.97 tok/s), Q-T4 pass
+248: case long              110 tokens: prefill 1.14 s (96.8 tok/s), decode 32 in 3.90 s (7.95 tok/s), Q-T4 pass
+248: device dump: <work>/gpu-kit/out/muse-q2-parity-20261213T105606Z/parity-dump.safetensors
+248: score: tools/compare_reference.py --reference <q4v1 dir> --device <dump> --gates L-T2,L-T3 (the llama.cpp gates)
+248: muse_glimmer.gpu.q4_parity: Q-T4 pass; dump written
+1/1 Test #248: muse_glimmer.gpu.q4_parity .......   Passed   80.75 sec
+
+The following tests passed:
+	muse_glimmer.gpu.q4_parity
+
+100% tests passed out of 1
+
+Label Time Summary:
+gfx1151         =  80.75 sec*proc (1 test)
+gpu             =  80.75 sec*proc (1 test)
+muse_glimmer    =  80.75 sec*proc (1 test)
+parity          =  80.75 sec*proc (1 test)
+q4              =  80.75 sec*proc (1 test)
+real            =  80.75 sec*proc (1 test)
+
+Total Test time (real) =  80.76 sec
+ctest rc=0

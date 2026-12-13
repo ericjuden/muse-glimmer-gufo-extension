@@ -45,7 +45,6 @@
       ],
       "model_ids": [
         "muse-glimmer-30b-ud-q4-k-xl",
-        "muse-glimmer-30b-ud-q5-k-xl",
         "muse-glimmer-30b-ud-q6-k-xl"
       ],
       "speculative": [
@@ -157,64 +156,6 @@
           },
           "include": [
             "Muse-Glimmer-30B-UD-Q4_K_XL.gguf"
-          ]
-        },
-        {
-          "role": "dflash",
-          "option": "--muse-dflash",
-          "install": "default",
-          "source": {
-            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
-            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
-          },
-          "include": [
-            "dflash-kquant.gguf"
-          ]
-        },
-        {
-          "role": "mmproj",
-          "option": "--muse-mmproj",
-          "install": "default",
-          "source": {
-            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
-            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
-          },
-          "include": [
-            "mmproj-kquant.gguf"
-          ]
-        },
-        {
-          "role": "tokenizer",
-          "option": "--muse-tokenizer",
-          "install": "required",
-          "entry": ".",
-          "source": {
-            "hf": "meta-models/Muse-Glimmer-30B",
-            "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
-          },
-          "include": [
-            "tokenizer.json",
-            "tokenizer_config.json"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "muse-glimmer-30b-ud-q5-k-xl",
-      "provider": "muse_glimmer_gguf",
-      "license": "apache-2.0",
-      "description": "Meta Muse-Glimmer-30B, unsloth UD-Q5_K_XL GGUF (Q5_K and Q6_K blocks, Q8_0 for the rest), with the same DFlash drafter head (dflash-kquant) and K-quant vision projector (mmproj-kquant) as the Q4 model: text and image input, drafted decoding",
-      "components": [
-        {
-          "role": "weights",
-          "option": "--model",
-          "install": "required",
-          "source": {
-            "hf": "unsloth/Muse-Glimmer-30B-GGUF",
-            "revision": "faa5b025c584459c13febfa5c59883516710ae39"
-          },
-          "include": [
-            "Muse-Glimmer-30B-UD-Q5_K_XL.gguf"
           ]
         },
         {
@@ -891,7 +832,7 @@
   },
   "docs": {
     "title": "Muse-Glimmer-30B",
-    "inputs": "Original BF16 safetensors, or the unsloth UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL GGUF files; text and image input, generation on the GPU",
+    "inputs": "Original BF16 safetensors, or the unsloth UD-Q4_K_XL and UD-Q6_K_XL GGUF files; text and image input, generation on the GPU",
     "guide": "docs/STATUS.md"
   }
 }

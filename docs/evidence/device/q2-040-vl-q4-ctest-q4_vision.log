@@ -1,0 +1,52 @@
+UpdateCTestConfiguration  from :<work>/muse-q2-int.build/DartConfiguration.tcl
+Parse Config file:<work>/muse-q2-int.build/DartConfiguration.tcl
+Test project <work>/muse-q2-int.build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 235
+    Start 235: muse_glimmer.gpu.q4_vision
+
+235: Test command: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_vision_test
+235: Working Directory: <work>/muse-q2-int.build/extensions/build/muse_glimmer/build
+235: Test timeout computed to be: 1500
+235: pixels: llama.cpp's own (<work>/muse-q4.ref/img/llama.safetensors), grid 32 x 32
+235: mmproj tower: 3843691520 bytes resident after 6.00221 s; host working set peak 33590272 bytes
+235: encode: 256 tokens in 0.373524 s
+235: features vs the official BF16 tower (reported, not gated): rel L2 0.13823
+235: features written to <work>/gpu-kit/out/muse-q2-vl-20261213T113328Z/device.safetensors
+235: V-L features vs llama.cpp's: rel L2 0.0843718 (gate 0.05)
+235: FAIL: V-L features close to llama.cpp's
+235: llama.cpp's image features are not in the capture
+235: stage B not run: the capture holds no ids.image and greedy.image
+235: muse_glimmer.gpu.q4_vision (stage A): 2/3 checks passed
+1/1 Test #235: muse_glimmer.gpu.q4_vision .......***Failed    7.39 sec
+pixels: llama.cpp's own (<work>/muse-q4.ref/img/llama.safetensors), grid 32 x 32
+mmproj tower: 3843691520 bytes resident after 6.00221 s; host working set peak 33590272 bytes
+encode: 256 tokens in 0.373524 s
+features vs the official BF16 tower (reported, not gated): rel L2 0.13823
+features written to <work>/gpu-kit/out/muse-q2-vl-20261213T113328Z/device.safetensors
+V-L features vs llama.cpp's: rel L2 0.0843718 (gate 0.05)
+FAIL: V-L features close to llama.cpp's
+llama.cpp's image features are not in the capture
+stage B not run: the capture holds no ids.image and greedy.image
+muse_glimmer.gpu.q4_vision (stage A): 2/3 checks passed
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+gfx1151         =   7.39 sec*proc (1 test)
+gpu             =   7.39 sec*proc (1 test)
+muse_glimmer    =   7.39 sec*proc (1 test)
+vision          =   7.39 sec*proc (1 test)
+
+Total Test time (real) =   7.39 sec
+
+The following tests FAILED:
+	235 - muse_glimmer.gpu.q4_vision (Failed)               gfx1151 gpu muse_glimmer vision
+Errors while running CTest
+ctest rc=8

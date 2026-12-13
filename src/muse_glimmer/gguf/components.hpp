@@ -16,11 +16,11 @@ inline constexpr const char* kMainArchitecture = "muse-glimmer";
 inline constexpr const char* kDrafterArchitecture = "dflash";
 inline constexpr const char* kProjectorArchitecture = "clip";
 inline constexpr const char* kProjectorType = "muse-glimmer";
-// Model ids of the three released unsloth files (extension.json); the id a file
+// Model ids of the two released unsloth files (extension.json); the id a file
 // is served under follows from its tensor types (ModelIdFor), not from its
-// name or from a fixed choice.
+// name or from a fixed choice. UD-Q5_K_XL is not released: a file of that
+// kind is served under the neutral id.
 inline constexpr const char* kModelIdQ4 = "muse-glimmer-30b-ud-q4-k-xl";
-inline constexpr const char* kModelIdQ5 = "muse-glimmer-30b-ud-q5-k-xl";
 inline constexpr const char* kModelIdQ6 = "muse-glimmer-30b-ud-q6-k-xl";
 inline constexpr const char* kModelIdOther = "muse-glimmer-30b-gguf";
 
