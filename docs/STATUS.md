@@ -17,6 +17,53 @@ CPU (HIP and ROCm devices hidden) at the commit named in the results file.
 | `src/muse_glimmer/provider.cpp` | scaffold: declares the provider; the text provider is added by P5 |
 | `tools/dev/check.sh lint | configure | syntax` | written |
 
+## Package P2 (reference tooling and tokenizer)
+
+| Item | State |
+| --- | --- |
+| `src/muse_glimmer/tokenizer-rs/` (Rust C ABI over HF tokenizers 0.23.1 and MiniJinja 2.12.0, locked crates, `cargo --frozen`, file-only configure check), `tokenizer.{hpp,cpp}`, `tokenizer_bridge.h` | written, compiled, cpu-tested |
+| `muse_glimmer.tokenizer`: 40 encode/decode cases (plain, multilingual, emoji, whitespace, special-token spellings) plus ids, decode and raw-byte pieces equal transformers | written, compiled, cpu-tested (passed on the compute host, GPU hidden, `GUFO_MUSE_GLIMMER_TOKENIZER` pointing at the small tokenizer files) |
+| `muse_glimmer.chat_template`: 22 conversations (the 8 frozen prompts and 14 extra, with image parts, tools, tool calls, reasoning strength, response format) render byte-identically to transformers, ids equal; request-to-template mapping and refusals | written, compiled, cpu-tested (same run) |
+| `tools/reference/prompts.json`, `capture_tokenizer.py`, `synthetic_image.py`, goldens | written, run (transformers 5.17.0) |
+| `tools/reference/capture_reference.py` | written; dry run on a random 8-layer model it builds itself (text, image and lens parts, 1.8 GiB RSS) passed; real run see below |
+| `tools/compare_reference.py`, `tools/reference/selftest_compare.py` | written, cpu-tested on the dry-run capture: self comparison passes T1, T3, T5, V1-V3, L1; one negative control per gate fails as required (T2 controls are skipped on the random model, whose margins are all below 1.0: T2 is "not run" there) |
+| `tools/dev/payloads/muse-ref-v1.sh` | written, staged in the kit |
+
+Real capture (v1): **not run when this was written**. The weights were
+complete on the Library at 02:02 on 2026-12-13, the payload was staged in the
+kit and launched as a CPU-lane job (`need_GiB` 76, `max_s` 4500, retried on exit
+75/76), but the CPU lane was held by other 44-64 GiB reference jobs and the job
+was still waiting for it (the lane budget is 104 GiB shared with the device
+lane). The launcher keeps retrying in the background; the payload is idempotent
+(a present `v1/DONE` is kept unless `MUSE_REF_FORCE=1`). Hardware unit U1 step 1
+runs it if it has not finished:
+
+    runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
+      <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 76
+
+When `<parity>/muse-glimmer-gufo-extension.ref/v1/DONE` exists, copy the
+scrubbed record into the repository:
+
+    python3 -I tools/reference/publish_capture_json.py <ref>/v1/capture.json docs/artifacts/reference-v1.json
+
+MiniJinja renders the model's unmodified `chat_template.jinja` after one
+syntax shim in the bridge: MiniJinja 2.12 does not parse an inline
+`a if c else b` as a keyword-argument value, which the template uses once
+(`namespace(name=tcid if tcid else '')`). `parenthesise_namespace_kwargs`
+wraps such values inside `namespace(...)` calls in parentheses before
+compiling; the meaning is unchanged and the tool-message golden exercises it.
+No C++ renderer was needed.
+
+Facts the later packages need (all verified on the dry run and the goldens):
+- `hidden_states[52]` is the output of the final norm, not the raw residual of
+  layer 51; the capture takes layer 51 with a forward hook (see
+  `docs/REFERENCE.md`).
+- The processor expands one `<|patch|>` into `<|image_start|>` + 256 x
+  `<|patch|>` + `<|image_end|>` for the 448 x 448 image (grid 1 x 32 x 32,
+  `pixel_values` [1024, 1176]).
+- The template needs `current_date` (HF supplies today's date); the bridge
+  passes the local date unless the caller gives one.
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV

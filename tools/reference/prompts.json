@@ -1,0 +1,389 @@
+{
+ "schema": "muse-glimmer-reference-prompts-v1",
+ "frozen": "2026-12-13, before any model output was seen",
+ "current_date": "2026-12-13",
+ "chat_prompts": [
+  {
+   "name": "factual",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is the capital of Australia, and what is it known for?"
+    }
+   ]
+  },
+  {
+   "name": "code",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Write a Python function that returns the n-th Fibonacci number iteratively."
+    }
+   ]
+  },
+  {
+   "name": "arithmetic",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 multiplied by 23? Answer with only the number."
+    }
+   ]
+  },
+  {
+   "name": "french",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Explique en deux phrases pourquoi le ciel est bleu."
+    }
+   ]
+  },
+  {
+   "name": "chinese",
+   "messages": [
+    {
+     "role": "user",
+     "content": "请用一句话解释什么是光合作用。"
+    }
+   ]
+  },
+  {
+   "name": "system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a terse assistant that answers in at most ten words."
+    },
+    {
+     "role": "user",
+     "content": "Name three primary colors."
+    }
+   ]
+  },
+  {
+   "name": "multiturn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "My name is Dana and I like cycling."
+    },
+    {
+     "role": "assistant",
+     "content": "Nice to meet you, Dana. How can I help?"
+    },
+    {
+     "role": "user",
+     "content": "What name did I just tell you, and what do I like?"
+    }
+   ]
+  },
+  {
+   "name": "long",
+   "messages": [
+    {
+     "role": "user",
+     "content": "I am planning a week-long trip through northern Italy in early spring. I would like to visit Milan, Verona, Venice and Bologna, taste regional dishes, and see at least two museums. Please suggest a short day-by-day plan and mention one practical tip about trains."
+    }
+   ]
+  }
+ ],
+ "lens_prompts": [
+  {
+   "name": "lens-eiffel",
+   "text": "The Eiffel Tower is located in the city of"
+  },
+  {
+   "name": "lens-code",
+   "text": "def add(a, b):\n    return a +"
+  }
+ ],
+ "image_prompt": {
+  "name": "image-pattern",
+  "text": "Describe this image in one sentence.",
+  "image": {
+   "kind": "synthetic",
+   "size": 448,
+   "recipe": "tools/reference/synthetic_image.py: pattern_v1(448)"
+  }
+ },
+ "greedy_chat_tokens": 32,
+ "greedy_image_tokens": 16,
+ "tokenizer_conversations": [
+  {
+   "name": "req-user",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is the capital of Australia?"
+    }
+   ]
+  },
+  {
+   "name": "req-system",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are terse."
+    },
+    {
+     "role": "user",
+     "content": "Name a colour."
+    }
+   ]
+  },
+  {
+   "name": "req-multiturn",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hi."
+    },
+    {
+     "role": "assistant",
+     "content": "Hello!",
+     "reasoning_content": "Greeting back."
+    },
+    {
+     "role": "user",
+     "content": "Bye."
+    }
+   ]
+  },
+  {
+   "name": "req-image",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image"
+      },
+      {
+       "type": "text",
+       "text": "What is in this picture?"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "req-image-inline",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Compare "
+      },
+      {
+       "type": "image"
+      },
+      {
+       "type": "text",
+       "text": "with the text."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "req-low",
+   "reasoning_strength": "low",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Think briefly."
+    }
+   ]
+  },
+  {
+   "name": "req-medium",
+   "reasoning_strength": "medium",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Think briefly."
+    }
+   ]
+  },
+  {
+   "name": "req-high",
+   "reasoning_strength": "high",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Think briefly."
+    }
+   ]
+  },
+  {
+   "name": "system-effort-normalised",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Be careful. Reasoning effort: medium."
+    },
+    {
+     "role": "user",
+     "content": "Hello"
+    }
+   ]
+  },
+  {
+   "name": "consecutive-user",
+   "messages": [
+    {
+     "role": "user",
+     "content": "First part."
+    },
+    {
+     "role": "user",
+     "content": "Second part."
+    }
+   ]
+  },
+  {
+   "name": "assistant-last-no-generation",
+   "add_generation_prompt": false,
+   "messages": [
+    {
+     "role": "user",
+     "content": "Say hi."
+    },
+    {
+     "role": "assistant",
+     "content": "Hi!"
+    }
+   ]
+  },
+  {
+   "name": "text-parts-and-null",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Alpha "
+      },
+      {
+       "type": "text",
+       "text": "beta."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": null
+    },
+    {
+     "role": "user",
+     "content": "Gamma."
+    }
+   ]
+  },
+  {
+   "name": "tools-and-calls",
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "weather.get",
+      "description": "Get the weather for a city.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Weather in Paris for 3 days?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "type": "function",
+       "function": {
+        "name": "weather.get",
+        "arguments": {
+         "city": "Paris",
+         "days": 3,
+         "metric": true,
+         "tags": [
+          "a",
+          "b"
+         ],
+         "note": null
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Sunny, 21C"
+    }
+   ]
+  },
+  {
+   "name": "response-format",
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "schema": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number"
+       }
+      }
+     }
+    }
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "Give x."
+    }
+   ]
+  }
+ ],
+ "tokenizer_texts": [
+  "",
+  "Hello!",
+  " leading space",
+  "The quick brown fox jumps over the lazy dog.",
+  "数字123456789 中文、日本語。",
+  "العربية עברית हिन्दी",
+  "Привет, мир! Ça va très bien.",
+  "é é 🦉👩🏽‍💻",
+  "\t  a\r\nb\n\n\n",
+  "\u0000\u0001",
+  "<|start|>user<|message|>Hi<|eot|>",
+  "<|begin_of_text|><|end_of_text|><|patch|>",
+  "<|image_start|><|patch|><|patch|><|image_end|>",
+  "<atem:function_calls>\n<atem:invoke name=\"x\">\n</atem:invoke>\n</atem:function_calls>",
+  "def f(x):\n    return x ** 2  # square\n",
+  "https://example.com/a?b=c&d=e#f",
+  "1234567890123456789012345"
+ ]
+}
