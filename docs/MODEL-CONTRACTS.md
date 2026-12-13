@@ -508,6 +508,29 @@ keeps, per layer, K (after norm and RoPE) and V of every context position
 (8 x 128 values each; 20 KiB per position in binary16 for the five layers) and
 never stores the block's own K/V.
 
+### On the device (package Q7, `src/muse_glimmer/draft/hip/`)
+
+Written and compiled, not run. The device drafter computes the graph above
+with these choices, each matching llama.cpp b11719 where it has one:
+
+- matrices stay in their stored Q4_K / Q6_K blocks; every projection is the
+  vendored Gufo sixteen-row kernel on FP32 activations (llama.cpp's CPU path
+  quantizes the activation side instead, so the two are not bit-equal);
+- context K (after `attn_k_norm` and NEOX RoPE at the target position) and V
+  are stored as binary16, llama.cpp's default cache type (FP32 as an option);
+  the block's own K/V are written into the same cache past the context and
+  read back (llama.cpp's `build_attn`, item 6), then overwritten by the next
+  round;
+- RoPE angles use ggml's FP32 recurrence (`gguf_plan::RopeTables`), shared
+  with the engine; NEOX pairs `(i, i + 64)`;
+- block row `r` reads keys from `FirstKey(position + r, 2048)` to the last
+  block row (item 5), in 64-key tiles with an FP32 online softmax;
+- input rows are the target's raw `token_embd` rows (item 4) through
+  `GgufEngine::RawEmbedRows`; `DraftEmbedding::kHostContract` switches to the
+  normed rows of `DraftHost::EmbedRows` (the hypothesis for a low D2);
+- `output_norm` rows 1..n go back to the host and through
+  `DraftHost::HeadArgmax` (item 7).
+
 ### Tiny fixture (`tests/fixtures/tiny_dflash/`, measured)
 
 Hidden 256, 2 blocks, FFN 512, 2 heads x 128, 1 KV head, 2 target layers (inputs 2

@@ -227,6 +227,39 @@ Details: [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "GGUF graph",
 | `tools/dev/check.sh lint`, clang-format 21 over every C++ file outside `third_party/` | clean (`docs/evidence/lint-q4-engine.log`, `format-q4-engine.log`) |
 | Device timing, memory actually used, K1, K2, G-inv, Q-T1 to Q-T5 | not run |
 
+## Package Q7 (DFlash drafter on the device, release 0.3.0)
+
+Branch `q4/draft-hip` = `q4/engine` + `q4/draft-core` + `q4/runner` (Q5 had
+landed, so its factory seam is wired here) + this package. **No HIP code of
+the drafter has run.** Labels as in "Package Q2" above. Details:
+[HARDWARE.md](HARDWARE.md) "Q4 drafter", [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md)
+"DFlash drafter".
+
+| Item | State |
+| --- | --- |
+| `draft/hip/drafter_plan.*`: memory claim (weights as stored, binary16 K/V 20,480 B per position for context + 16 rows, RoPE tables, one 64-row chunk and one 16-row block of activations); 1,806,392,320 B (1.806 GB) at 8192, 2.322 GB at 32768 | written, compiled, cpu-tested (`muse_glimmer.dflash_plan`; `dflash_plan_real` reads the released file's 1,618,131,968 tensor bytes) |
+| `draft/hip/hip_drafter.*` (`HipDrafter : Drafter`, `CreateHipDrafter`): 58 tensors allocated first, claim printed, uploaded as stored (`WeightUpload::CopyMapped`); `AppendContext` (fc, enc.output_norm, per-layer K with k norm and NEOX RoPE at the target position, V) with `Truncate`; `Propose` ([anchor, mask x n], 5 layers non-causal over the windowed context, output_norm, `DraftHost::HeadArgmax`); binary16 K/V (FP32 option); input rows raw `token_embd` (`GgufEngine::RawEmbedRows`) by default, the normed rows as an option | written, compiled |
+| `draft/hip/draft_ops.*`: NEOX RoPE, non-causal block attention (per row and head, 64-key tiles, FP32 online softmax) | written, compiled |
+| Every drafter projection through the vendored sixteen-row kernel (`gguf_ops::KQuantMatmul`, one launch per 16-row group); no hipBLASLt | written, compiled; row independence checked on the device by `gpu.dflash_tiny` (not run) |
+| `gguf/runner_seams.cpp` (Q5's seam): `OpenGgufFiles` + `CreateGgufEngine`, `DflashFiles::Open` + `CreateHipDrafter`, tap layers checked against the file, 20 KiB per position reported | written, compiled (both `__has_include` blocks are live in this tree) |
+| `DflashFiles::mapped_regions()` (Q4's binder, one accessor) | written, compiled |
+| `muse_glimmer.gpu.dflash_tiny` (device vs CPU reference and capture, FP32 and binary16 K/V; bitwise state, chunking, truncation; misuse; D1 on the tiny pair at maxima 1-3 and FP32 device vs CPU reference counters) | written, compiled; part 2 exits 77 without Q3's `tests/fixtures/tiny/tiny_q4.gguf` |
+| `muse_glimmer.gpu.dflash` (D1: 8 frozen prompts x 64 tokens at maxima 4 and 15; D2: tool prompt at 15, >= 4 accepted per round; `--bench` maxima 0, 3, 4, 8, 15 on prose and tool; `--embed normed`, `--kv f32`) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_GGUF`, `_Q4_REFERENCE` (with `draft_llama.json`) and `_TOKENIZER` |
+| In-tree build of every manifest target; CPU tests of Q2, Q4 and Q5 on this branch; SDK route | see "Q7 build and tests" below |
+| D1, D2, drafted speed, acceptance, device memory of the drafter | not run |
+
+### Q7 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
+`docs/evidence/*-q4-draft-hip.*`.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target: 33, incl. `gufo_muse_glimmer_hip`, `muse_glimmer_gpu_dflash_tiny_test`, `muse_glimmer_gpu_dflash_test`, `muse_glimmer_dflash_plan_test`) | compiled, exit 0, no warning from the extension's files |
+| SDK route (`tools/dev/sdk-install.sh`, empty store and HOME, no GPU): the provider module with `draft/hip/*` | compiled, exit 0 (`Installed muse_glimmer 0.3.0`); the module defines `CreateHipDrafter` and `DflashFiles::Open` and leaves no extension symbol undefined; `gufo diagnose` lists `muse_glimmer`, `muse_glimmer_jlens`, `muse_glimmer_gguf` available. `gufo extension install` builds no test targets, so the GPU tests are compiled in-tree only |
+| CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 25 of 27 passed, 2 skipped (`weight_map_real`, `lens_file_real`: their directories were not given); Q2's `gguf_files`(+real), `gguf_kquant_cpu`(+real), Q4's `dflash_files`(+real), `dflash_reference_tiny`, `speculation`, Q5's `gguf_session`, `chat_template_gguf`, and this package's `dflash_plan`(+real) all pass |
+| lint (`tools/dev/check.sh lint`), clang-format 21 on this package's new files | clean |
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV
