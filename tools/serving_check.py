@@ -294,6 +294,22 @@ def main() -> int:
                                          "messages": question, "tools": NATIVE_TOOLS}, args.timeout)
         require(400 <= status < 500 and "tool" in text.lower(), "native_tools_refused_clearly",
                 f"status {status}: {text[:200]}")
+        # 7b. reasoning effort: one request at "low" and one at "high". Both must answer; the prompt
+        # token counts show whether the effort reached the chat template (recorded, not required).
+        efforts = {}
+        for effort in ("low", "high"):
+            status, text, took, _ = post(base, {"model": args.model, "stream": False, "temperature": 0,
+                                                "max_tokens": args.max_tokens, "messages": question,
+                                                "reasoning_effort": effort}, args.timeout)
+            require(status == 200, f"reasoning_effort_{effort}_status_200",
+                    text[:300] if status != 200 else None)
+            body = json.loads(text)
+            efforts[effort] = {"usage": body.get("usage", {}), "seconds": round(took, 3),
+                               "text": body["choices"][0]["message"]["content"][:400]}
+        efforts["prompt_tokens_differ"] = (efforts["low"]["usage"].get("prompt_tokens")
+                                           != efforts["high"]["usage"].get("prompt_tokens"))
+        receipt["reasoning_effort"] = efforts
+        save()
         # 8. draft on against draft off: greedy texts must equal those of the earlier receipt
         if args.compare_with:
             earlier = json.loads(args.compare_with.read_text())
