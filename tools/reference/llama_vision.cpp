@@ -13,7 +13,7 @@
 //   grid.image          I64 [1, 3]           [1, grid_h, grid_w] in patches
 // Adapted from the medgemma extension's tools/llama_vision.cpp (own work, MIT): the same mtmd calls, the
 // Gemma-specific token budget and logits mode removed, the pixel tensor captured through the scheduler's
-// eval callback (the first node that reads `inp_raw`).
+// eval callback (the first node that reads `inp_raw`). The text model is memory-mapped (the default).
 // Build: tools/reference/build_llama_vision.sh <llama.cpp build dir>
 //   llama_vision --model GGUF --mmproj GGUF --image FILE --out OUT.safetensors
 // The text model is opened with no layers offloaded (only its hyperparameters are read; memory-mapped).
@@ -122,7 +122,6 @@ int main(int argc, char** argv) {
   llama_backend_init();
   llama_model_params mparams = llama_model_default_params();
   mparams.n_gpu_layers = 0;
-  mparams.use_mmap = true;
   llama_model* model = llama_model_load_from_file(model_path.c_str(), mparams);
   if (model == nullptr)
     Die("cannot load " + model_path);
@@ -138,7 +137,7 @@ int main(int argc, char** argv) {
   if (mtmd == nullptr)
     Die("cannot load " + mmproj_path);
 
-  mtmd_helper_bitmap_wrapper loaded = mtmd_helper_bitmap_init_from_file(mtmd, image_path.c_str());
+  mtmd_helper_bitmap_wrapper loaded = mtmd_helper_bitmap_init_from_file(mtmd, image_path.c_str(), false, mtmd_helper_init_opt_default());
   if (loaded.bitmap == nullptr)
     Die("cannot read image " + image_path);
   mtmd_input_chunks* chunks = mtmd_input_chunks_init();

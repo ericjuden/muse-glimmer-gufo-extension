@@ -12,6 +12,17 @@
 //       GUFO_MUSE_GLIMMER_Q4_REFERENCE has `image_features.image` in its
 //       capture.safetensors (llama.cpp's features, if Q1 could capture them),
 //       the same gate is applied against them.
+//     Stage V-L (M7 of muse-quant-2; option --pixels FILE, or the variable
+//       GUFO_MUSE_GLIMMER_PIXELS): FILE is llama.cpp's llama.safetensors from
+//       tools/reference/llama_vision.cpp (pixel_values.image, grid.image,
+//       image_features.image). The device towers run on llama.cpp's own
+//       pixels and the mmproj tower's features are compared with llama.cpp's
+//       features of the same file: gate V-L, relative L2 <= 5e-2. The
+//       distance to the official BF16 tower is printed and no longer gated
+//       (plan muse-quant-2, section 1.1: written before the run).
+//     --dump-features FILE (GUFO_MUSE_GLIMMER_DUMP_FEATURES): writes the
+//       mmproj tower's features as safetensors (image_features.image) for
+//       tools/compare_image_features.py.
 //     Stage B (needs also GUFO_MUSE_GLIMMER_Q4_REFERENCE = the q4v1 capture
 //       directory and the quantized engine): the capture's prompt ids
 //       `ids.image` with the mmproj features at its <|patch|> positions as
@@ -25,9 +36,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,7 +68,8 @@ namespace v = muse_glimmer::vision;
 namespace t = muse_glimmer::vision::test;
 
 constexpr int kSkip = 77;
-constexpr double kFeatureRelL2 = 1e-1;
+constexpr double kFeatureRelL2 = 1e-1;  // stage A without --pixels, features against the capture (reported)
+constexpr double kLlamaFeatureRelL2 = 5e-2;  // gate V-L
 constexpr double kMargin = 0.5;
 
 bool HaveGpu() {
@@ -91,6 +106,44 @@ std::vector<std::uint8_t> PatternV1(std::size_t size) {
   return out;
 }
 
+
+// Writes one F32 tensor as a safetensors file.
+void WriteFeatures(const fs::path& path, const v::ImageFeatures& features) {
+  const std::string shape = "[" + std::to_string(features.tokens) + "," +
+                            std::to_string(features.width) + "]";
+  const std::size_t bytes = features.rows.size() * sizeof(float);
+  std::string header = "{\"image_features.image\":{\"dtype\":\"F32\",\"shape\":" +
+                       shape + ",\"data_offsets\":[0," + std::to_string(bytes) +
+                       "]}}";
+  while (header.size() % 8 != 0)
+    header += ' ';
+  const std::uint64_t n = header.size();
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(&n), 8);
+  out.write(header.data(), static_cast<std::streamsize>(header.size()));
+  out.write(reinterpret_cast<const char*>(features.rows.data()),
+            static_cast<std::streamsize>(bytes));
+  if (!out)
+    throw std::runtime_error("cannot write " + path.string());
+}
+
+// llama.cpp's pixels (llama_vision.cpp) as the tower's input: pixel_values.image
+// is already in the processor's layout; grid.image holds [1, grid_h, grid_w].
+v::PreparedImage PixelsFromLlama(const v::TensorRecords& llama,
+                                 std::size_t patch) {
+  v::PreparedImage image;
+  const auto grid = t::ReadInt64(llama("grid.image"));
+  image.grid_h = static_cast<std::size_t>(grid.at(1));
+  image.grid_w = static_cast<std::size_t>(grid.at(2));
+  image.patch_dim = 3 * 2 * patch * patch;
+  image.pixel_values = v::ReadRecordAsFloat(llama("pixel_values.image"));
+  image.source_height = image.target_height = image.grid_h * patch;
+  image.source_width = image.target_width = image.grid_w * patch;
+  if (image.pixel_values.size() != image.patches() * image.patch_dim)
+    throw std::runtime_error("pixel_values.image does not match grid.image");
+  return image;
+}
+
 #if defined(MUSE_GLIMMER_Q4_VISION_STAGE_A_ONLY)
 // Only for builds with an image switch OFF: the provider (which holds the
 // engine and the vision sources) is not linked, so stage B cannot run.
@@ -123,7 +176,7 @@ std::unique_ptr<muse_glimmer::Engine> MakeQuantizedEngine(
 }
 #endif
 
-int Run() {
+int Run(const std::string& pixels_file, const std::string& dump_file) {
   const char* gguf = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
   const char* model = std::getenv("GUFO_MUSE_GLIMMER_MODEL");
   const char* reference = std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
@@ -136,9 +189,18 @@ int Run() {
   const auto mmproj =
       v::MmprojFile::Open(fs::path(gguf) / "mmproj-kquant.gguf");
   const auto& geometry = mmproj->geometry();
-  const auto image = PatternV1(448);
-  const auto prepared =
-      v::PrepareImage(v::RgbView{448, 448, image}, mmproj->ProcessorConfig());
+  v::PreparedImage prepared;
+  std::optional<v::TensorRecords> llama;
+  if (!pixels_file.empty()) {
+    llama.emplace(v::RecordsFromFile(pixels_file));
+    prepared = PixelsFromLlama(*llama, mmproj->ProcessorConfig().patch);
+    std::cout << "pixels: llama.cpp's own (" << pixels_file << "), grid "
+              << prepared.grid_h << " x " << prepared.grid_w << "\n";
+  } else {
+    const auto image = PatternV1(448);
+    prepared = v::PrepareImage(v::RgbView{448, 448, image},
+                               mmproj->ProcessorConfig());
+  }
 
   // ---- stage A: features through the mmproj tower ----
   v::ImageFeatures from_gguf;
@@ -164,11 +226,30 @@ int Run() {
                                    v::GeometryFromConfig(official.config()));
     const auto features = encoder.Encode(prepared);
     const auto against_official = t::Compare(from_gguf.rows, features.rows);
-    std::cout << "V-Q features vs the official BF16 tower: rel L2 "
-              << against_official.relative_l2 << " (gate " << kFeatureRelL2
-              << ")\n";
-    check.Expect(against_official.relative_l2 <= kFeatureRelL2,
-                 "V-Q features close to the official tower");
+    std::cout << "features vs the official BF16 tower (reported, not gated): "
+                 "rel L2 "
+              << against_official.relative_l2 << "\n";
+  }
+  if (!dump_file.empty()) {
+    WriteFeatures(dump_file, from_gguf);
+    std::cout << "features written to " << dump_file << "\n";
+  }
+  // ---- stage V-L: against llama.cpp's features of the same projector file
+  // and the same pixels ----
+  if (llama) {
+    const auto expected = v::ReadRecordAsFloat((*llama)("image_features.image"));
+    check.Expect(expected.size() == from_gguf.rows.size(),
+                 "llama.cpp feature shape");
+    if (expected.size() == from_gguf.rows.size()) {
+      const auto against_llama = t::Compare(from_gguf.rows, expected);
+      std::cout << "V-L features vs llama.cpp's: rel L2 "
+                << against_llama.relative_l2 << " (gate " << kLlamaFeatureRelL2
+                << ")\n";
+      check.Expect(against_llama.relative_l2 <= kLlamaFeatureRelL2,
+                   "V-L features close to llama.cpp's");
+    }
+  } else {
+    std::cout << "V-L not run: no --pixels FILE\n";
   }
 
   // ---- stage B: greedy ids through the quantized engine ----
@@ -183,11 +264,12 @@ int Run() {
   try {
     const auto ref_features = v::ReadRecordAsFloat(ref("image_features.image"));
     const auto against_llama = t::Compare(from_gguf.rows, ref_features);
-    std::cout << "V-Q features vs llama.cpp's: rel L2 "
-              << against_llama.relative_l2 << " (gate " << kFeatureRelL2
-              << ")\n";
-    check.Expect(against_llama.relative_l2 <= kFeatureRelL2,
-                 "V-Q features close to llama.cpp's");
+    // Captured on the processor's pixels, not --pixels: reported only; the
+    // gate is V-L above.
+    std::cout << "features vs the capture's llama.cpp features (reported): "
+                 "rel L2 "
+              << against_llama.relative_l2 << " (earlier gate "
+              << kFeatureRelL2 << ")\n";
   } catch (const std::out_of_range&) {
     std::cout << "llama.cpp's image features are not in the capture\n";
   }
@@ -266,13 +348,29 @@ int Run() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  std::string pixels, dump;
+  if (const char* e = std::getenv("GUFO_MUSE_GLIMMER_PIXELS"))
+    pixels = e;
+  if (const char* e = std::getenv("GUFO_MUSE_GLIMMER_DUMP_FEATURES"))
+    dump = e;
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--pixels") == 0 && i + 1 < argc)
+      pixels = argv[++i];
+    else if (std::strcmp(argv[i], "--dump-features") == 0 && i + 1 < argc)
+      dump = argv[++i];
+    else {
+      std::cerr << "usage: muse_glimmer_gpu_q4_vision_test [--pixels FILE] "
+                   "[--dump-features FILE]\n";
+      return 2;
+    }
+  }
   if (!HaveGpu()) {
     std::cout << "skipped: no visible GPU\n";
     return kSkip;
   }
   try {
-    return Run();
+    return Run(pixels, dump);
   } catch (const std::exception& e) {
     std::cerr << "muse_glimmer.gpu.q4_vision: " << e.what() << "\n";
     return 1;
