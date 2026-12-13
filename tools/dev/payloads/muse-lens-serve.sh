@@ -60,6 +60,9 @@ if ready:
                               "rows": len(r1.get("readout", [])) if s1 == 200 else None}
     rec["eight_positions"] = {"status": s2, "seconds": t2,
                               "rows": len(r2.get("readout", [])) if s2 == 200 else None}
+    for name, body in (("response-last-all-layers.json", r1), ("response-eight-positions.json", r2)):
+        with open(os.path.join(out, name), "w") as f:
+            json.dump(body, f, indent=1, ensure_ascii=False)
     if s1 == 200:
         rec["sample_top1"] = r1["readout"][-1]["top"][:3]
     ok = s1 == 200 and s2 == 200

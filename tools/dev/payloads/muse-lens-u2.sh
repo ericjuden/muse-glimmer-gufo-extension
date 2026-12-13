@@ -5,8 +5,8 @@
 # Each step writes into its own subdirectory of $1; $1/rc.txt lists each step's rc and seconds.
 # The serve step runs even when parity fails: its load time and memory are needed for the fix round.
 # Exit: the first non-zero rc (parity first).
-# kit: max_s 3000, need_GiB 64 (text engine about 56 GB at 2,048 positions, J 4.5 GB binary16,
-# 0.2 GB scratch and row buffers, plus the host process; the model and lens files are mapped read-only).
+# kit: max_s 3000, need_GiB 62 (computed: text engine 56.0 GB at 2,048 positions, J 4.52 GB binary16,
+# 0.23 GB scratch and row buffers = 56.6 GiB, plus the host process; model and lens files are mapped read-only).
 set -uo pipefail
 OUT=${1:?out dir}
 P=$(cd "$(dirname "$0")" && pwd)
