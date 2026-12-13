@@ -17,14 +17,16 @@ namespace muse_glimmer::lens {
 
 std::unique_ptr<Engine> OpenEngine(const ModelFiles& files, std::size_t context,
                                    std::string* error) {
-#if defined(MUSE_GLIMMER_LENS_HAVE_ENGINE) && defined(MUSE_GLIMMER_HAVE_HIP_ENGINE)
+#if defined(MUSE_GLIMMER_LENS_HAVE_ENGINE) && \
+    defined(MUSE_GLIMMER_HAVE_HIP_ENGINE)
   return CreateHipEngine(files, context, error);
 #else
   (void)files;
   (void)context;
   if (error)
     *error =
-        "the Muse-Glimmer lens needs the HIP text engine, which this build does not "
+        "the Muse-Glimmer lens needs the HIP text engine, which this build "
+        "does not "
         "include; there is no CPU serving path";
   return nullptr;
 #endif
@@ -47,14 +49,16 @@ public:
                                        bool add_generation_prompt) override {
     gufo::ext::ChatRequest request;
     for (const ChatText& m : messages) {
-      const auto role = m.role == "system"      ? gufo::ext::ChatRole::kSystem
-                        : m.role == "assistant" ? gufo::ext::ChatRole::kAssistant
-                                                : gufo::ext::ChatRole::kUser;
+      const auto role = m.role == "system" ? gufo::ext::ChatRole::kSystem
+                        : m.role == "assistant"
+                            ? gufo::ext::ChatRole::kAssistant
+                            : gufo::ext::ChatRole::kUser;
       request.messages.emplace_back(role, m.content);
     }
     // The template writes BOS itself, so the rendered text is encoded without
     // the post-processor.
-    return tokenizer_.Encode(tokenizer_.RenderChat(request, add_generation_prompt), false);
+    return tokenizer_.Encode(
+        tokenizer_.RenderChat(request, add_generation_prompt), false);
   }
 
   std::string TokenText(std::int32_t id) override {
@@ -75,15 +79,19 @@ std::unique_ptr<TokenCodec> OpenCodec(const std::filesystem::path& model_dir,
   try {
     return std::make_unique<TokenizerCodec>(model_dir);
   } catch (const std::exception& e) {
-    if (error) *error = std::string("tokenizer: ") + e.what();
+    if (error)
+      *error = std::string("tokenizer: ") + e.what();
   } catch (...) {
-    if (error) *error = "tokenizer: unknown failure";
+    if (error)
+      *error = "tokenizer: unknown failure";
   }
   return nullptr;
 #else
   (void)model_dir;
   if (error)
-    *error = "this build has no Muse-Glimmer tokenizer (package P2 is not part of it)";
+    *error =
+        "this build has no Muse-Glimmer tokenizer (package P2 is not part of "
+        "it)";
   return nullptr;
 #endif
 }

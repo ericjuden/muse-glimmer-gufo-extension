@@ -23,7 +23,7 @@ inline constexpr std::string_view kContractVersion = "muse-glimmer-jlens/1";
 
 inline constexpr std::size_t kDefaultTopK = 10;
 inline constexpr std::size_t kMaxTopK = 50;
-inline constexpr std::size_t kMaxRows = 4096;           // layers x positions
+inline constexpr std::size_t kMaxRows = 4096;  // layers x positions
 inline constexpr std::size_t kMaxPromptTokens = 2048;
 inline constexpr std::size_t kMaxMessages = 256;
 
@@ -58,8 +58,8 @@ struct Request {
   std::vector<ChatText> messages;
   std::optional<std::vector<std::int32_t>> tokens;
   bool add_generation_prompt = false;
-  bool all_layers = true;                 // "layers" absent or "all"
-  std::vector<std::uint32_t> layers;      // ascending, when !all_layers
+  bool all_layers = true;             // "layers" absent or "all"
+  std::vector<std::uint32_t> layers;  // ascending, when !all_layers
   PositionMode positions = PositionMode::kLast;
   std::vector<std::uint32_t> position_list;  // ascending, for kList
   std::size_t top_k = kDefaultTopK;
@@ -86,7 +86,8 @@ struct Resolved {
 // Applies the shape and the prompt length: layer membership, position range,
 // token ids inside the vocabulary, prompt <= 2048 tokens, layers x positions
 // <= 4096. Throws ContractError with a message that says what to change.
-Resolved Resolve(const Request& request, const LensShape& shape, std::size_t n_tokens);
+Resolved Resolve(const Request& request, const LensShape& shape,
+                 std::size_t n_tokens);
 
 // ---- Responses -------------------------------------------------------------
 

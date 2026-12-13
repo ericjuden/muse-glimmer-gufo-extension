@@ -32,11 +32,11 @@ enum class JLayout : std::uint8_t {
 // One source layer's matrix: where its bytes are in the file.
 struct LayerMatrix {
   std::uint32_t layer = 0;
-  std::string dtype;                  // "float16"
-  std::vector<std::uint64_t> shape;   // {d_model, d_model}
-  std::string entry;                  // archive entry holding the bytes
-  std::uint64_t file_offset = 0;      // absolute offset of the first byte
-  std::uint64_t bytes = 0;            // d_model * d_model * 2
+  std::string dtype;                 // "float16"
+  std::vector<std::uint64_t> shape;  // {d_model, d_model}
+  std::string entry;                 // archive entry holding the bytes
+  std::uint64_t file_offset = 0;     // absolute offset of the first byte
+  std::uint64_t bytes = 0;           // d_model * d_model * 2
 };
 
 class LensFile {
@@ -44,11 +44,14 @@ public:
   // Opens `path`. `expected_d_model` (0 = any) must equal the file's d_model.
   // Throws std::runtime_error with a precise message for anything that is not
   // exactly the expected format.
-  static LensFile Open(const std::string& path, std::size_t expected_d_model = 0);
+  static LensFile Open(const std::string& path,
+                       std::size_t expected_d_model = 0);
 
   std::size_t d_model() const { return d_model_; }
   std::size_t n_prompts() const { return n_prompts_; }
-  const std::vector<std::uint32_t>& source_layers() const { return source_layers_; }
+  const std::vector<std::uint32_t>& source_layers() const {
+    return source_layers_;
+  }
   JLayout layout() const { return layout_; }
   const std::vector<LayerMatrix>& matrices() const { return matrices_; }
   std::uint64_t file_size() const { return file_size_; }

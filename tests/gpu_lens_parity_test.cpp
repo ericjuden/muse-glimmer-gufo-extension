@@ -53,7 +53,9 @@ void Expect(bool ok, const std::string& what) {
   }
 }
 
-double Seconds(Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); }
+double Seconds(Clock::time_point a) {
+  return std::chrono::duration<double>(Clock::now() - a).count();
+}
 
 const char* Env(const char* name) {
   const char* v = std::getenv(name);
@@ -67,33 +69,50 @@ const char* Env(const char* name) {
 // Text is never needed: the capture's ids go straight in.
 class NoCodec final : public TokenCodec {
 public:
-  std::vector<std::int32_t> EncodeText(std::string_view) override { throw std::logic_error("ids only"); }
-  std::vector<std::int32_t> EncodeChat(const std::vector<ChatText>&, bool) override { throw std::logic_error("ids only"); }
-  std::string TokenText(std::int32_t id) override { return "#" + std::to_string(id); }
+  std::vector<std::int32_t> EncodeText(std::string_view) override {
+    throw std::logic_error("ids only");
+  }
+  std::vector<std::int32_t> EncodeChat(const std::vector<ChatText>&,
+                                       bool) override {
+    throw std::logic_error("ids only");
+  }
+  std::string TokenText(std::int32_t id) override {
+    return "#" + std::to_string(id);
+  }
 };
 
 struct Tally {
   std::size_t cells = 0, agree = 0, overlap_sum = 0;
   double prob_diff = 0;
-  void Add(std::int32_t got_id, float got_p, std::int64_t want_id, float want_p, std::size_t overlap) {
+  void Add(std::int32_t got_id, float got_p, std::int64_t want_id, float want_p,
+           std::size_t overlap) {
     ++cells;
-    if (got_id == want_id) ++agree;
+    if (got_id == want_id)
+      ++agree;
     prob_diff += std::abs(static_cast<double>(got_p) - want_p);
     overlap_sum += overlap;
   }
-  double Agree() const { return cells ? static_cast<double>(agree) / cells : 0; }
+  double Agree() const {
+    return cells ? static_cast<double>(agree) / cells : 0;
+  }
   double Diff() const { return cells ? prob_diff / cells : 0; }
-  double Overlap() const { return cells ? static_cast<double>(overlap_sum) / (10.0 * cells) : 0; }
+  double Overlap() const {
+    return cells ? static_cast<double>(overlap_sum) / (10.0 * cells) : 0;
+  }
   std::string Text() const {
-    return std::to_string(cells) + " cells, top-1 agreement " + std::to_string(Agree()) +
-           ", mean |top-1 prob diff| " + std::to_string(Diff()) + ", mean top-10 overlap " + std::to_string(Overlap());
+    return std::to_string(cells) + " cells, top-1 agreement " +
+           std::to_string(Agree()) + ", mean |top-1 prob diff| " +
+           std::to_string(Diff()) + ", mean top-10 overlap " +
+           std::to_string(Overlap());
   }
 };
 
-std::size_t Overlap(const std::vector<TopItem>& got, const std::int64_t* want, std::size_t n) {
+std::size_t Overlap(const std::vector<TopItem>& got, const std::int64_t* want,
+                    std::size_t n) {
   std::set<std::int64_t> w(want, want + n);
   std::size_t c = 0;
-  for (const TopItem& t : got) c += w.count(t.id);
+  for (const TopItem& t : got)
+    c += w.count(t.id);
   return c;
 }
 
@@ -109,21 +128,25 @@ int main() {
   const fs::path reference_dir = Env("GUFO_MUSE_GLIMMER_REFERENCE");
   const std::string lens_path = ResolveLensPath(Env("GUFO_MUSE_GLIMMER_LENS"));
   try {
-    const auto capture = ReadSmallSafetensors(reference_dir / "capture.safetensors");
+    const auto capture =
+        ReadSmallSafetensors(reference_dir / "capture.safetensors");
     std::vector<std::string> cases;
     for (const auto& [name, tensor] : capture) {
       (void)tensor;
-      if (name.rfind("lens_top10_ids.", 0) == 0) cases.push_back(name.substr(std::string("lens_top10_ids.").size()));
+      if (name.rfind("lens_top10_ids.", 0) == 0)
+        cases.push_back(name.substr(std::string("lens_top10_ids.").size()));
     }
     if (cases.empty()) {
-      std::cout << "SKIP  the capture has no lens part (rerun the capture payload with the lens)\n";
+      std::cout << "SKIP  the capture has no lens part (rerun the capture "
+                   "payload with the lens)\n";
       return 77;
     }
 
     const auto t_load = Clock::now();
     const ModelFiles files(model_dir);
     const LensFile lens = LensFile::Open(lens_path, kHidden);
-    Expect(lens.source_layers().size() == 51, "the lens holds 51 source layers");
+    Expect(lens.source_layers().size() == 51,
+           "the lens holds 51 source layers");
     std::string error;
     auto engine = OpenEngine(files, kMaxPromptTokens, &error);
     if (!engine) {
@@ -153,19 +176,23 @@ int main() {
     double request_s = 0;
     for (const std::string& name : cases) {
       const auto& ids = capture.at("ids." + name).i64;
-      const auto& want_ids = capture.at("lens_top10_ids." + name);   // [51][T][10]
+      const auto& want_ids =
+          capture.at("lens_top10_ids." + name);  // [51][T][10]
       const auto& want_probs = capture.at("lens_top10_probs." + name);
-      const auto& resid = capture.at("resid." + name);                // [51][T][H]
-      const auto& a_ids = capture.at("anchor_top10_ids." + name);     // [T][10]
+      const auto& resid = capture.at("resid." + name);             // [51][T][H]
+      const auto& a_ids = capture.at("anchor_top10_ids." + name);  // [T][10]
       const auto& a_probs = capture.at("anchor_top10_probs." + name);
       const std::size_t T = ids.size();
-      Expect(want_ids.shape == std::vector<std::uint64_t>({51, T, 10}), name + ": lens ids shape");
+      Expect(want_ids.shape == std::vector<std::uint64_t>({51, T, 10}),
+             name + ": lens ids shape");
 
       std::string tokens = "[";
-      for (std::size_t i = 0; i < T; ++i) tokens += (i ? "," : "") + std::to_string(ids[i]);
+      for (std::size_t i = 0; i < T; ++i)
+        tokens += (i ? "," : "") + std::to_string(ids[i]);
       tokens += "]";
       const auto request = ParseRequest(gufo::json::parse(
-          R"({"tokens":)" + tokens + R"(,"layers":"all","positions":"all","top_k":10})"));
+          R"({"tokens":)" + tokens +
+          R"(,"layers":"all","positions":"all","top_k":10})"));
 
       // The shipped path: engine taps, device J, engine head.
       const auto t0 = Clock::now();
@@ -176,42 +203,57 @@ int main() {
         for (std::size_t p = 0; p < T; ++p) {
           const auto& row = result.readout.at(l * T + p);
           const std::size_t at = (l * T + p) * 10;
-          path.Add(row.top[0].id, row.top[0].prob, want_ids.i64[at], want_probs.f32[at],
-                   Overlap(row.top, &want_ids.i64[at], 10));
+          path.Add(row.top[0].id, row.top[0].prob, want_ids.i64[at],
+                   want_probs.f32[at], Overlap(row.top, &want_ids.i64[at], 10));
         }
       for (std::size_t p = 0; p < T; ++p) {
         const auto& row = result.model_top.at(p);
-        anchor.Add(row.top[0].id, row.top[0].prob, a_ids.i64[p * 10], a_probs.f32[p * 10],
+        anchor.Add(row.top[0].id, row.top[0].prob, a_ids.i64[p * 10],
+                   a_probs.f32[p * 10],
                    Overlap(row.top, &a_ids.i64[p * 10], 10));
       }
 
-      // Lens math alone: the capture's own residuals through the device J and head.
+      // Lens math alone: the capture's own residuals through the device J and
+      // head.
       for (std::size_t l = 0; l < 51; ++l) {
         std::vector<float> moved;
-        applier->Apply(static_cast<std::uint32_t>(l), std::span<const float>(&resid.f32[l * T * kHidden], T * kHidden), T, &moved);
+        applier->Apply(
+            static_cast<std::uint32_t>(l),
+            std::span<const float>(&resid.f32[l * T * kHidden], T * kHidden), T,
+            &moved);
         const auto tops = engine->HeadReadout(moved, T, 10);
         for (std::size_t p = 0; p < T; ++p) {
           const std::size_t at = (l * T + p) * 10;
           std::vector<TopItem> items;
-          for (const TopEntry& e : tops[p]) items.push_back({e.id, {}, e.probability});
-          alone.Add(tops[p][0].id, tops[p][0].probability, want_ids.i64[at], want_probs.f32[at],
-                    Overlap(items, &want_ids.i64[at], 10));
+          for (const TopEntry& e : tops[p])
+            items.push_back({e.id, {}, e.probability});
+          alone.Add(tops[p][0].id, tops[p][0].probability, want_ids.i64[at],
+                    want_probs.f32[at], Overlap(items, &want_ids.i64[at], 10));
         }
       }
     }
 
-    std::cout << "load " << load_s << " s (engine, lens upload " << applier->UploadSeconds()
-              << " s), device memory in use after load " << (total_bytes - free_bytes) / (1024.0 * 1024 * 1024)
-              << " GiB, lens request time total " << request_s << " s over " << cases.size() << " prompts\n";
+    std::cout << "load " << load_s << " s (engine, lens upload "
+              << applier->UploadSeconds()
+              << " s), device memory in use after load "
+              << (total_bytes - free_bytes) / (1024.0 * 1024 * 1024)
+              << " GiB, lens request time total " << request_s << " s over "
+              << cases.size() << " prompts\n";
     std::cout << "L1 shipped path : " << path.Text() << "\n";
     std::cout << "   lens math alone: " << alone.Text() << " (informational)\n";
-    std::cout << "   anchor (model_top): " << anchor.Text() << " (informational)\n";
-    Expect(path.cells > 0 && path.Agree() >= kAgree, "L1 top-1 agreement " + std::to_string(path.Agree()) + " < " + std::to_string(kAgree));
-    Expect(path.Diff() <= kProbDiff, "L1 mean top-1 probability difference " + std::to_string(path.Diff()) + " > " + std::to_string(kProbDiff));
+    std::cout << "   anchor (model_top): " << anchor.Text()
+              << " (informational)\n";
+    Expect(path.cells > 0 && path.Agree() >= kAgree,
+           "L1 top-1 agreement " + std::to_string(path.Agree()) + " < " +
+               std::to_string(kAgree));
+    Expect(path.Diff() <= kProbDiff, "L1 mean top-1 probability difference " +
+                                         std::to_string(path.Diff()) + " > " +
+                                         std::to_string(kProbDiff));
   } catch (const std::exception& e) {
     std::cerr << "FAIL: unexpected exception: " << e.what() << "\n";
     return 1;
   }
-  std::cout << (failures ? "FAILED" : "OK") << " (" << failures << " failure" << (failures == 1 ? "" : "s") << ")\n";
+  std::cout << (failures ? "FAILED" : "OK") << " (" << failures << " failure"
+            << (failures == 1 ? "" : "s") << ")\n";
   return failures ? 1 : 0;
 }

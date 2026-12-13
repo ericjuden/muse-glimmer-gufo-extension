@@ -21,8 +21,8 @@ public:
   // copied now, in file order, in 16 MiB steps; otherwise a layer is copied the
   // first time it is used. Returns null and sets `error` when there is no
   // device or the memory does not fit; never throws.
-  static std::unique_ptr<DeviceJApplier> Create(const LensFile& lens, bool eager,
-                                                std::string* error);
+  static std::unique_ptr<DeviceJApplier> Create(const LensFile& lens,
+                                                bool eager, std::string* error);
 
   // Bytes held on the device: J (binary16), the FP32 scratch, row buffers.
   virtual std::size_t DeviceBytes() const = 0;

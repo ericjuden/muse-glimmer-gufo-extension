@@ -25,8 +25,8 @@ namespace muse_glimmer::lens {
 class JApplier {
 public:
   virtual ~JApplier() = default;
-  virtual void Apply(std::uint32_t layer, std::span<const float> rows, std::size_t count,
-                     std::vector<float>* out) = 0;
+  virtual void Apply(std::uint32_t layer, std::span<const float> rows,
+                     std::size_t count, std::vector<float>* out) = 0;
 };
 
 // Text <-> token ids, as the model's tokenizer does it.
@@ -37,8 +37,8 @@ public:
   // tokenizer's post-processor adds it, as the fitter's force_bos does).
   virtual std::vector<std::int32_t> EncodeText(std::string_view text) = 0;
   // The model's chat template applied to the messages.
-  virtual std::vector<std::int32_t> EncodeChat(const std::vector<ChatText>& messages,
-                                               bool add_generation_prompt) = 0;
+  virtual std::vector<std::int32_t> EncodeChat(
+      const std::vector<ChatText>& messages, bool add_generation_prompt) = 0;
   virtual std::string TokenText(std::int32_t id) = 0;
 };
 
@@ -51,7 +51,8 @@ struct ServiceConfig {
 class LensService {
 public:
   // `engine`, `applier` and `codec` must outlive the service.
-  LensService(Engine& engine, JApplier& applier, TokenCodec& codec, ServiceConfig config);
+  LensService(Engine& engine, JApplier& applier, TokenCodec& codec,
+              ServiceConfig config);
 
   // Parse, run, build. Throws ContractError for a refused request; other
   // exceptions are failures. Calls are serialised.

@@ -22,30 +22,38 @@ void OnlyMembers(const Value& object, std::initializer_list<const char*> keys,
     (void)value;
     const bool known = std::any_of(keys.begin(), keys.end(),
                                    [&](const char* k) { return key == k; });
-    if (!known) Refuse("unknown_member", "unknown member '" + key + "' in " + where);
+    if (!known)
+      Refuse("unknown_member", "unknown member '" + key + "' in " + where);
   }
 }
 
 // A non-negative whole number no larger than `max`.
 std::optional<std::uint64_t> Integer(const Value& v, std::uint64_t max) {
-  if (!v.is_number()) return std::nullopt;
+  if (!v.is_number())
+    return std::nullopt;
   const double d = v.as_double();
-  if (!std::isfinite(d) || d < 0.0 || std::floor(d) != d || d > static_cast<double>(max))
+  if (!std::isfinite(d) || d < 0.0 || std::floor(d) != d ||
+      d > static_cast<double>(max))
     return std::nullopt;
   return static_cast<std::uint64_t>(d);
 }
 
 std::string Content(const Value& content, std::size_t index) {
   const std::string where = "messages[" + std::to_string(index) + "]";
-  if (content.is_string()) return content.str();
+  if (content.is_string())
+    return content.str();
   if (!content.is_array())
-    Refuse("bad_messages", where + ".content must be a string or a list of text parts");
+    Refuse("bad_messages",
+           where + ".content must be a string or a list of text parts");
   std::string joined;
   for (const Value& part : content.items()) {
-    if (!part.is_object()) Refuse("bad_messages", where + ".content parts must be objects");
+    if (!part.is_object())
+      Refuse("bad_messages", where + ".content parts must be objects");
     const std::string type = part.member_str("type");
     if (type != "text")
-      Refuse("bad_messages", where + ": this provider reads text only (part type '" + type + "')");
+      Refuse(
+          "bad_messages",
+          where + ": this provider reads text only (part type '" + type + "')");
     OnlyMembers(part, {"type", "text"}, where + ".content");
     const Value* text = part.find("text");
     if (!text || !text->is_string())
@@ -55,34 +63,40 @@ std::string Content(const Value& content, std::size_t index) {
   return joined;
 }
 
-std::vector<std::uint32_t> IndexList(const Value& list, const char* code, const char* name,
-                                     std::uint64_t max, std::size_t limit) {
-  if (!list.is_array()) Refuse(code, std::string("'") + name + "' must be a list of integers");
+std::vector<std::uint32_t> IndexList(const Value& list, const char* code,
+                                     const char* name, std::uint64_t max,
+                                     std::size_t limit) {
+  if (!list.is_array())
+    Refuse(code, std::string("'") + name + "' must be a list of integers");
   if (list.size() > limit)
-    Refuse(code, std::string("'") + name + "' has " + std::to_string(list.size()) +
-                     " entries; the limit is " + std::to_string(limit));
+    Refuse(code, std::string("'") + name + "' has " +
+                     std::to_string(list.size()) + " entries; the limit is " +
+                     std::to_string(limit));
   std::vector<std::uint32_t> out;
   for (const Value& v : list.items()) {
     const auto i = Integer(v, max);
     if (!i)
-      Refuse(code, std::string("'") + name + "' holds a value that is not an integer from 0 to " +
+      Refuse(code, std::string("'") + name +
+                       "' holds a value that is not an integer from 0 to " +
                        std::to_string(max));
     out.push_back(static_cast<std::uint32_t>(*i));
   }
   std::sort(out.begin(), out.end());
   if (std::adjacent_find(out.begin(), out.end()) != out.end())
     Refuse(code, std::string("'") + name + "' lists a value twice");
-  if (out.empty()) Refuse(code, std::string("'") + name + "' is empty");
+  if (out.empty())
+    Refuse(code, std::string("'") + name + "' is empty");
   return out;
 }
 
 }  // namespace
 
 Request ParseRequest(const Value& body) {
-  if (!body.is_object()) Refuse("bad_request", "the request must be a JSON object");
+  if (!body.is_object())
+    Refuse("bad_request", "the request must be a JSON object");
   OnlyMembers(body,
-              {"model", "op", "text", "messages", "tokens", "add_generation_prompt", "layers",
-               "positions", "top_k"},
+              {"model", "op", "text", "messages", "tokens",
+               "add_generation_prompt", "layers", "positions", "top_k"},
               "the request");
   Request r;
   if (const Value* op = body.find("op")) {
@@ -100,26 +114,33 @@ Request ParseRequest(const Value& body) {
   const Value* messages = body.find("messages");
   const Value* tokens = body.find("tokens");
   const int given = (text ? 1 : 0) + (messages ? 1 : 0) + (tokens ? 1 : 0);
-  if (given != 1) Refuse("bad_input", "give exactly one of 'text', 'messages' and 'tokens'");
+  if (given != 1)
+    Refuse("bad_input", "give exactly one of 'text', 'messages' and 'tokens'");
   if (text) {
-    if (!text->is_string()) Refuse("bad_input", "'text' must be a string");
+    if (!text->is_string())
+      Refuse("bad_input", "'text' must be a string");
     r.text = text->str();
   } else if (messages) {
     if (!messages->is_array() || messages->empty())
       Refuse("bad_messages", "'messages' must be a non-empty list");
     if (messages->size() > kMaxMessages)
-      Refuse("bad_messages", "at most " + std::to_string(kMaxMessages) + " messages");
+      Refuse("bad_messages",
+             "at most " + std::to_string(kMaxMessages) + " messages");
     std::size_t index = 0;
     for (const Value& m : messages->items()) {
       const std::string where = "messages[" + std::to_string(index) + "]";
-      if (!m.is_object()) Refuse("bad_messages", where + " must be an object");
+      if (!m.is_object())
+        Refuse("bad_messages", where + " must be an object");
       OnlyMembers(m, {"role", "content"}, where);
       ChatText parsed;
       parsed.role = m.member_str("role");
-      if (parsed.role != "system" && parsed.role != "user" && parsed.role != "assistant")
-        Refuse("bad_messages", where + ".role must be system, user or assistant");
+      if (parsed.role != "system" && parsed.role != "user" &&
+          parsed.role != "assistant")
+        Refuse("bad_messages",
+               where + ".role must be system, user or assistant");
       const Value* content = m.find("content");
-      if (!content) Refuse("bad_messages", where + " has no content");
+      if (!content)
+        Refuse("bad_messages", where + " has no content");
       parsed.content = Content(*content, index);
       r.messages.push_back(std::move(parsed));
       ++index;
@@ -129,25 +150,30 @@ Request ParseRequest(const Value& body) {
       Refuse("bad_tokens", "'tokens' must be a non-empty list of token ids");
     if (tokens->size() > kMaxPromptTokens)
       Refuse("too_long", "'tokens' has " + std::to_string(tokens->size()) +
-                             " ids; the limit is " + std::to_string(kMaxPromptTokens));
+                             " ids; the limit is " +
+                             std::to_string(kMaxPromptTokens));
     std::vector<std::int32_t> ids;
     for (const Value& v : tokens->items()) {
       const auto i = Integer(v, std::numeric_limits<std::int32_t>::max());
-      if (!i) Refuse("bad_tokens", "'tokens' holds a value that is not a token id");
+      if (!i)
+        Refuse("bad_tokens", "'tokens' holds a value that is not a token id");
       ids.push_back(static_cast<std::int32_t>(*i));
     }
     r.tokens = std::move(ids);
   }
 
   if (const Value* g = body.find("add_generation_prompt")) {
-    if (!messages) Refuse("bad_input", "add_generation_prompt applies to messages only");
-    if (!g->is_bool()) Refuse("bad_input", "add_generation_prompt must be true or false");
+    if (!messages)
+      Refuse("bad_input", "add_generation_prompt applies to messages only");
+    if (!g->is_bool())
+      Refuse("bad_input", "add_generation_prompt must be true or false");
     r.add_generation_prompt = g->as_bool();
   }
 
   if (const Value* layers = body.find("layers")) {
     if (layers->is_string()) {
-      if (layers->str() != "all") Refuse("bad_layers", "'layers' must be \"all\" or a list of layers");
+      if (layers->str() != "all")
+        Refuse("bad_layers", "'layers' must be \"all\" or a list of layers");
       r.all_layers = true;
     } else {
       r.layers = IndexList(*layers, "bad_layers", "layers", 4095, kMaxRows);
@@ -156,46 +182,58 @@ Request ParseRequest(const Value& body) {
   }
   if (const Value* positions = body.find("positions")) {
     if (positions->is_string()) {
-      if (positions->str() == "last") r.positions = PositionMode::kLast;
-      else if (positions->str() == "all") r.positions = PositionMode::kAll;
-      else Refuse("bad_positions", "'positions' must be \"last\", \"all\" or a list of positions");
+      if (positions->str() == "last")
+        r.positions = PositionMode::kLast;
+      else if (positions->str() == "all")
+        r.positions = PositionMode::kAll;
+      else
+        Refuse("bad_positions",
+               "'positions' must be \"last\", \"all\" or a list of positions");
     } else {
-      r.position_list = IndexList(*positions, "bad_positions", "positions",
-                                  std::numeric_limits<std::int32_t>::max(), kMaxRows);
+      r.position_list =
+          IndexList(*positions, "bad_positions", "positions",
+                    std::numeric_limits<std::int32_t>::max(), kMaxRows);
       r.positions = PositionMode::kList;
     }
   }
   if (const Value* k = body.find("top_k")) {
     const auto v = Integer(*k, std::numeric_limits<std::int32_t>::max());
     if (!v || *v < 1 || *v > kMaxTopK)
-      Refuse("bad_top_k", "top_k must be an integer from 1 to " + std::to_string(kMaxTopK));
+      Refuse("bad_top_k",
+             "top_k must be an integer from 1 to " + std::to_string(kMaxTopK));
     r.top_k = static_cast<std::size_t>(*v);
   }
   return r;
 }
 
-Resolved Resolve(const Request& request, const LensShape& shape, std::size_t n_tokens) {
-  if (n_tokens == 0) Refuse("bad_input", "the prompt has no tokens");
+Resolved Resolve(const Request& request, const LensShape& shape,
+                 std::size_t n_tokens) {
+  if (n_tokens == 0)
+    Refuse("bad_input", "the prompt has no tokens");
   if (n_tokens > kMaxPromptTokens)
-    Refuse("too_long", "the prompt has " + std::to_string(n_tokens) + " tokens; the limit is " +
+    Refuse("too_long", "the prompt has " + std::to_string(n_tokens) +
+                           " tokens; the limit is " +
                            std::to_string(kMaxPromptTokens));
   if (request.tokens)
     for (const std::int32_t id : *request.tokens)
       if (static_cast<std::size_t>(id) >= shape.vocab)
-        Refuse("bad_tokens", "token id " + std::to_string(id) + " is outside the vocabulary (" +
+        Refuse("bad_tokens", "token id " + std::to_string(id) +
+                                 " is outside the vocabulary (" +
                                  std::to_string(shape.vocab) + " ids)");
   Resolved out;
   if (request.all_layers) {
     out.layers = shape.source_layers;
   } else {
     for (const std::uint32_t l : request.layers) {
-      const bool source =
-          std::binary_search(shape.source_layers.begin(), shape.source_layers.end(), l);
+      const bool source = std::binary_search(shape.source_layers.begin(),
+                                             shape.source_layers.end(), l);
       if (!source && l != shape.anchor_layer)
-        Refuse("bad_layers", "layer " + std::to_string(l) + " is not a source layer (" +
-                                 std::to_string(shape.source_layers.front()) + " to " +
-                                 std::to_string(shape.source_layers.back()) +
-                                 ") or the anchor layer " + std::to_string(shape.anchor_layer));
+        Refuse("bad_layers",
+               "layer " + std::to_string(l) + " is not a source layer (" +
+                   std::to_string(shape.source_layers.front()) + " to " +
+                   std::to_string(shape.source_layers.back()) +
+                   ") or the anchor layer " +
+                   std::to_string(shape.anchor_layer));
     }
     out.layers = request.layers;
   }
@@ -204,14 +242,16 @@ Resolved Resolve(const Request& request, const LensShape& shape, std::size_t n_t
       out.positions = {static_cast<std::uint32_t>(n_tokens - 1)};
       break;
     case PositionMode::kAll:
-      for (std::size_t i = 0; i < n_tokens; ++i) out.positions.push_back(static_cast<std::uint32_t>(i));
+      for (std::size_t i = 0; i < n_tokens; ++i)
+        out.positions.push_back(static_cast<std::uint32_t>(i));
       break;
     case PositionMode::kList:
       for (const std::uint32_t p : request.position_list) {
         if (p >= n_tokens)
-          Refuse("bad_positions", "position " + std::to_string(p) + " is outside the prompt (" +
-                                      std::to_string(n_tokens) + " tokens, positions 0 to " +
-                                      std::to_string(n_tokens - 1) + ")");
+          Refuse("bad_positions",
+                 "position " + std::to_string(p) + " is outside the prompt (" +
+                     std::to_string(n_tokens) + " tokens, positions 0 to " +
+                     std::to_string(n_tokens - 1) + ")");
       }
       out.positions = request.position_list;
       break;
@@ -219,8 +259,9 @@ Resolved Resolve(const Request& request, const LensShape& shape, std::size_t n_t
   const std::size_t rows = out.layers.size() * out.positions.size();
   if (rows > kMaxRows)
     Refuse("too_many_rows", std::to_string(out.layers.size()) + " layers x " +
-                                std::to_string(out.positions.size()) + " positions = " +
-                                std::to_string(rows) + " rows; the limit is " +
+                                std::to_string(out.positions.size()) +
+                                " positions = " + std::to_string(rows) +
+                                " rows; the limit is " +
                                 std::to_string(kMaxRows) +
                                 " (ask for fewer layers or positions)");
   return out;
@@ -229,10 +270,12 @@ Resolved Resolve(const Request& request, const LensShape& shape, std::size_t n_t
 // ---- Responses -------------------------------------------------------------
 
 Value FloatValue(float value) {
-  if (!std::isfinite(value)) return Value();
+  if (!std::isfinite(value))
+    return Value();
   char buffer[32];
   const auto [end, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
-  if (ec != std::errc{}) return Value(static_cast<double>(value));
+  if (ec != std::errc{})
+    return Value(static_cast<double>(value));
   double shortest = 0.0;
   std::from_chars(buffer, end, shortest);
   return Value(shortest);
@@ -253,13 +296,22 @@ std::string ValidUtf8(std::string_view s) {
       ++i;
       continue;
     }
-    if (c >= 0xC2U && c <= 0xDFU) { n = 2; cp = c & 0x1FU; }
-    else if (c >= 0xE0U && c <= 0xEFU) { n = 3; cp = c & 0x0FU; }
-    else if (c >= 0xF0U && c <= 0xF4U) { n = 4; cp = c & 0x07U; }
+    if (c >= 0xC2U && c <= 0xDFU) {
+      n = 2;
+      cp = c & 0x1FU;
+    } else if (c >= 0xE0U && c <= 0xEFU) {
+      n = 3;
+      cp = c & 0x0FU;
+    } else if (c >= 0xF0U && c <= 0xF4U) {
+      n = 4;
+      cp = c & 0x07U;
+    }
     bool ok = n != 0;
     for (std::size_t k = 1; ok && k < n; ++k) {
-      if (!cont(i + k)) ok = false;
-      else cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3FU);
+      if (!cont(i + k))
+        ok = false;
+      else
+        cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3FU);
     }
     if (ok && ((n == 3 && (cp < 0x800U || (cp >= 0xD800U && cp <= 0xDFFFU))) ||
                (n == 4 && (cp < 0x10000U || cp > 0x10FFFFU))))
@@ -279,7 +331,8 @@ namespace {
 
 Value Ids(const std::vector<std::uint32_t>& v) {
   Value a = Value::array();
-  for (const auto x : v) a.push_back(static_cast<std::size_t>(x));
+  for (const auto x : v)
+    a.push_back(static_cast<std::size_t>(x));
   return a;
 }
 

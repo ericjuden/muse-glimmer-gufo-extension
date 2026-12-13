@@ -14,8 +14,8 @@ namespace muse_glimmer::lens {
 class ReferenceJApplier final : public JApplier {
 public:
   explicit ReferenceJApplier(LensFile lens) : lens_(std::move(lens)) {}
-  void Apply(std::uint32_t layer, std::span<const float> rows, std::size_t count,
-             std::vector<float>* out) override;
+  void Apply(std::uint32_t layer, std::span<const float> rows,
+             std::size_t count, std::vector<float>* out) override;
 
 private:
   LensFile lens_;

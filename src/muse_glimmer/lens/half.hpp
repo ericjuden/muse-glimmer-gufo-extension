@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Taken from mecattaf/qwen38-jlens-gufo-extension @ 19012d1 (src/jlens/half.hpp); namespace changed.
-// IEEE binary16 bits to float. Header only; used by the reference readout and tests.
+// Taken from mecattaf/qwen38-jlens-gufo-extension @ 19012d1
+// (src/jlens/half.hpp); namespace changed. IEEE binary16 bits to float. Header
+// only; used by the reference readout and tests.
 #ifndef MUSE_GLIMMER_LENS_HALF_HPP_
 #define MUSE_GLIMMER_LENS_HALF_HPP_
 

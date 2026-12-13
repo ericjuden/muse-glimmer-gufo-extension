@@ -31,7 +31,9 @@ public:
   MappedFile(const MappedFile&) = delete;
   MappedFile& operator=(const MappedFile&) = delete;
   ~MappedFile();
-  std::span<const std::uint8_t> bytes() const noexcept { return {data_, size_}; }
+  std::span<const std::uint8_t> bytes() const noexcept {
+    return {data_, size_};
+  }
 
 private:
   MappedFile() = default;
@@ -70,7 +72,8 @@ struct StorageRef {
   std::int64_t numel{0};
 };
 
-/// `torch._utils._rebuild_tensor_v2(storage, offset, size, stride, requires_grad, hooks)`.
+/// `torch._utils._rebuild_tensor_v2(storage, offset, size, stride,
+/// requires_grad, hooks)`.
 struct TensorRef {
   StorageRef storage;
   std::int64_t offset{0};
@@ -83,19 +86,27 @@ struct TensorRef {
 /// keys are ints or strings.
 struct Node {
   enum class Kind : std::uint8_t {
-    kBool, kInt, kString, kTuple, kList, kDict, kGlobal, kStorage, kTensor
+    kBool,
+    kInt,
+    kString,
+    kTuple,
+    kList,
+    kDict,
+    kGlobal,
+    kStorage,
+    kTensor
   };
   Kind kind{Kind::kInt};
   bool b{false};
   std::int64_t i{0};
-  std::string s;  // string value, or "module.name" for a global
-  std::vector<NodePtr> items;                     // tuple / list
+  std::string s;               // string value, or "module.name" for a global
+  std::vector<NodePtr> items;  // tuple / list
   std::vector<std::pair<NodePtr, NodePtr>> dict;  // dict (also OrderedDict)
   StorageRef storage;                             // kStorage
   TensorRef tensor;                               // kTensor
 
-  const Node* Find(const std::string& key) const;       // string key
-  const Node* FindInt(std::int64_t key) const;          // int key
+  const Node* Find(const std::string& key) const;  // string key
+  const Node* FindInt(std::int64_t key) const;     // int key
 };
 
 /// Run the restricted pickle program in `data`. Allowed opcodes: PROTO,
@@ -121,7 +132,8 @@ public:
   std::size_t entry_count() const noexcept { return entries_.size(); }
   /// `<prefix>byteorder` text, "little" when the entry is absent.
   const std::string& byteorder() const noexcept { return byteorder_; }
-  /// Entry `<prefix><relative>`; throws when absent, compressed or out of range.
+  /// Entry `<prefix><relative>`; throws when absent, compressed or out of
+  /// range.
   std::span<const std::uint8_t> Entry(const std::string& relative) const;
   /// Size recorded for entry `<prefix><relative>`; throws when absent.
   std::uint64_t EntrySize(const std::string& relative) const;
