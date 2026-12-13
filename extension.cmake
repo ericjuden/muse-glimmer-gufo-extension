@@ -486,6 +486,73 @@ if(TARGET muse_glimmer_gpu_lens_parity_test)
 endif()
 # ---- end P7 ----------------------------------------------------------------
 
+# ---- Q4 draft-core: DFlash drafter files, CPU reference, speculation loop ---
+# CPU only. The drafter files and the interface (draft/dflash_files.*,
+# draft/drafter.hpp) and the speculation loop (draft/speculation.*) are HIP-free
+# and are linked into the provider target by integration (package Q8), after the
+# device drafter (Q7) and the engine (Q2) land. dflash_reference.* and
+# dflash_dequant.* are TEST-ONLY: they are sources of the test targets below and
+# never of a provider target.
+set(_muse_glimmer_draft_files
+  "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft/dflash_files.cpp")
+
+gufo_extension_target(
+  NAME muse_glimmer_dflash_files_test
+  SOURCES tests/dflash_files_test.cpp ${_muse_glimmer_draft_files}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_dflash_files_test)
+  target_include_directories(muse_glimmer_dflash_files_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.dflash_files COMMAND muse_glimmer_dflash_files_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny_dflash")
+  set_tests_properties(muse_glimmer.dflash_files PROPERTIES
+    LABELS "muse_glimmer;cpu;draft")
+  # The released header: reads GUFO_MUSE_GLIMMER_GGUF (the directory holding
+  # dflash-kquant.gguf); exit 77 (skipped) when it is unset.
+  add_test(NAME muse_glimmer.dflash_files_real COMMAND muse_glimmer_dflash_files_test --real)
+  set_tests_properties(muse_glimmer.dflash_files_real PROPERTIES
+    LABELS "muse_glimmer;cpu;draft;real" SKIP_RETURN_CODE 77)
+endif()
+
+# TEST-ONLY: dflash_reference.cpp and dflash_dequant.cpp are never a source of a
+# provider target.
+gufo_extension_target(
+  NAME muse_glimmer_dflash_reference_tiny_test
+  SOURCES
+    tests/dflash_reference_tiny_test.cpp
+    src/muse_glimmer/draft/dflash_reference.cpp
+    src/muse_glimmer/draft/dflash_dequant.cpp
+    ${_muse_glimmer_draft_files}
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_dflash_reference_tiny_test)
+  target_include_directories(muse_glimmer_dflash_reference_tiny_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.dflash_reference_tiny COMMAND muse_glimmer_dflash_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny_dflash")
+  set_tests_properties(muse_glimmer.dflash_reference_tiny PROPERTIES
+    LABELS "muse_glimmer;cpu;draft;reference")
+endif()
+
+gufo_extension_target(
+  NAME muse_glimmer_speculation_test
+  SOURCES
+    tests/speculation_test.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/draft/speculation.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/session.cpp"
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_speculation_test)
+  target_include_directories(muse_glimmer_speculation_test PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
+  add_test(NAME muse_glimmer.speculation COMMAND muse_glimmer_speculation_test)
+  set_tests_properties(muse_glimmer.speculation PROPERTIES
+    LABELS "muse_glimmer;cpu;draft;session")
+endif()
+# ---- end Q4 draft-core -----------------------------------------------------
+
 install(FILES "${GUFO_EXTENSION_BUILD_ROOT}/LICENSE" "${GUFO_EXTENSION_BUILD_ROOT}/THIRD_PARTY_NOTICES.md"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/hymemory-granite-LICENSE-Apache-2.0"
   "${GUFO_EXTENSION_BUILD_ROOT}/third_party/pytorch-LICENSE"

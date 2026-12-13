@@ -287,6 +287,27 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_dflash_files_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_dflash_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_speculation_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -357,6 +378,18 @@
     {
       "target": "muse_glimmer_gpu_lens_parity_test",
       "ctest": "muse_glimmer\\.gpu\\.lens_parity"
+    },
+    {
+      "target": "muse_glimmer_dflash_files_test",
+      "ctest": "muse_glimmer\\.dflash_files"
+    },
+    {
+      "target": "muse_glimmer_dflash_reference_tiny_test",
+      "ctest": "muse_glimmer\\.dflash_reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_speculation_test",
+      "ctest": "muse_glimmer\\.speculation"
     }
   ],
   "test_labels": [
