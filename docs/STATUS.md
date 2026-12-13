@@ -601,3 +601,16 @@ reconcile from 0.1.0's device round; the lens provider does not call them) and
 changed, so L1 and the served lens path were not rerun on the merged head
 ([LENS.md](LENS.md) section 9).
 
+
+## Package M5 (prefix reuse: evidence and the agent-turn benchmark, muse-quant-2, branch `q2/reuse`)
+
+Prefix reuse already existed (`Session::Prefill`, docs/RUNNER.md "Prefix reuse"); this package adds the evidence and
+the measurement, not a mechanism. `Session` is unchanged: no test showed a defect.
+
+| Claim | Label |
+| --- | --- |
+| `tests/fixtures/agent/agent_turn{1,2}.json`: synthetic tool-calling conversation, 12 tool schemas, about 5,900 and 6,100 tokens (tokenizer count of the flattened texts) | written, generated, counted with the model's tokenizer.json |
+| `muse_glimmer.session_reuse`: turn 2 after turn 1 equals a fresh session (ids, first-token logits bitwise) on the tiny file with the reference engine, undrafted and with the reference drafter, four scenarios each | cpu-tested (see the result file for the log) |
+| `muse_glimmer.gpu.q4_reuse`: the same on the device engine, tiny file and the file in `GUFO_MUSE_GLIMMER_GGUF_FILE` (gate R-1) | written and compiled; not run |
+| `tools/agent_turn.py` (`--fresh-compare`, `--prefill`, `--draft-max`, `--chain-reply`, `--selftest`) and payload `muse-q2-agent.sh` | written; the scripted-server self-test passes; not run against a model |
+| One log line per request, `muse_glimmer: prefill prompt_tokens=N reused=R appended=A` (the public runner interface has no field for rows the runner kept) | written, compiled |

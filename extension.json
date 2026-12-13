@@ -631,6 +631,21 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_session_reuse_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_q4_reuse_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "muse_glimmer_gguf_session_test": {
       "requires": [
         "linux",
@@ -778,6 +793,14 @@
     {
       "target": "muse_glimmer_tokenizer_test",
       "ctest": "muse_glimmer\\.chat_template_gguf"
+    },
+    {
+      "target": "muse_glimmer_session_reuse_test",
+      "ctest": "muse_glimmer\\.session_reuse"
+    },
+    {
+      "target": "muse_glimmer_gpu_q4_reuse_test",
+      "ctest": "muse_glimmer\\.gpu\\.q4_reuse"
     },
     {
       "target": "muse_glimmer_gguf_session_test",

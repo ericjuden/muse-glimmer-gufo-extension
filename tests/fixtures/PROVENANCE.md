@@ -260,3 +260,28 @@ llama.cpp b11719 CPU build on `tiny_q4.gguf` (`tools/reference/check_tiny_llama.
 greedy ids equal on both cases (8 of 8 each), top-1 equal at every position, last-position
 relative L2 0.010 to 0.029 on the layer residuals and 0.016 / 0.036 on the logits
 (llama.cpp quantizes activations to Q8_K and keeps K/V in f16; the FP32 oracle does neither).
+
+## Agent-turn fixtures (`agent/`), added by package M5 (muse-quant-2, branch `q2/reuse`)
+
+Generated, not downloaded. Regeneration (any Python 3, no dependencies, deterministic, a few
+milliseconds):
+
+    python3 -I tools/reference/make_agent_fixture.py --out tests/fixtures/agent
+
+`agent_turn1.json` and `agent_turn2.json` are invented text for a made-up hot-air-balloon club:
+a system prompt, 12 tool schemas, seven earlier exchanges (flight list, weather, one flight's
+record, the pilot list, one pilot's week, the next day's flights, the store stock; tool results
+included) and a last user message. Turn 2 is turn 1 plus the assistant's tool call
+(`search_manuals`) and a tool result. Every name, number, date (2031) and phone number
+(555-0142) is made up by the script; no private, personal or third-party text, no real
+organisation. The files use the OpenAI chat-completions shape (`tools`, `tool_calls`, `role:
+tool`); `tools/agent_turn.py` flattens them to plain text because the provider refuses the native
+field. Size, measured with the model's tokenizer.json over the flattened message texts plus 6
+tokens per message (the chat template's markup adds a few tokens more per message): turn 1 about
+5,900 tokens (20,209 characters), turn 2 about 6,100 (21,040 characters).
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `agent/agent_turn1.json` | `8bbfa713d60c01d7dfbc92e151b95fc73b463d7a8c954c2f439c32e4f3f6109d` |
+| `agent/agent_turn2.json` | `059609d8d9f3be69f269f26be8339e8cca476ab9331f6ad0915903c82d7f1a7a` |
+| `tools/reference/make_agent_fixture.py` (generator) | `9d27503f605d14e4dc3f294b0e0d128793718d89364990962eafcd08d00edc0f` |
