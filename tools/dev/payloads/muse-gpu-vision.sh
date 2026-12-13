@@ -11,6 +11,7 @@ start_gtt "$OUT"; trap 'kill $SAMP 2>/dev/null' EXIT
 rc=0
 for t in gpu.vision_tiny gpu.vision gpu.vision_v3; do
   GUFO_MUSE_GLIMMER_MODEL=$MODEL GUFO_MUSE_GLIMMER_REFERENCE=$REF \
+    GUFO_MUSE_GLIMMER_DUMP=$OUT/vision-features.f32 \
     "$CTEST" --test-dir "$B" -R "^muse_glimmer\\.${t//./\\.}\$" --output-on-failure -V > "$OUT/ctest-$t.log" 2>&1
   s=$?
   echo "ctest rc=$s" >> "$OUT/ctest-$t.log"

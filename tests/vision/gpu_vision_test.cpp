@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -180,6 +181,17 @@ int V2() {
             << " (" << from_reference.tokens << " tokens in " << encode_seconds
             << " s)\n";
   check.Expect(v2.relative_l2 <= kV2RelL2, "V2 (reference pixel_values)");
+  // Optional raw dump of the device features (float32, tokens x width, row
+  // major) for the FP32 calibration in tools/calibrate_t5.py.
+  if (const char* dump = std::getenv("GUFO_MUSE_GLIMMER_DUMP"); dump && *dump) {
+    std::ofstream out(dump, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(from_reference.rows.data()),
+              static_cast<std::streamsize>(from_reference.rows.size() *
+                                           sizeof(float)));
+    std::cout << "device features written: " << from_reference.tokens << " x "
+              << from_reference.rows.size() / from_reference.tokens
+              << " float32\n";
+  }
   const auto from_ours = encoder.Encode(prepared);
   const auto ours = t::Compare(from_ours.rows, ref_features);
   std::cout << "V2 end to end (our pixel_values): rel L2 " << ours.relative_l2
