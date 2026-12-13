@@ -1,0 +1,16 @@
+{
+ "extensionApiVersion": "0.3.76",
+ "muse_glimmer": [
+  {
+   "name": "muse_glimmer",
+   "version": "0.1.0",
+   "source": "module:<work>/muse-glimmer-gufo-extension.modules-1797127856/store/muse_glimmer/modules/34d29fdce5b91f013a87c9cdbae69b1566b8c30f1cf0a780758574b5dea48ae0.so"
+  },
+  {
+   "id": "muse_glimmer",
+   "extension": "muse_glimmer",
+   "available": true,
+   "reason": ""
+  }
+ ]
+}

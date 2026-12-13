@@ -47,7 +47,7 @@ unproven on the device. U1 step 5 decides: if V2 or V3 fails, build with
 | Check | State |
 | --- | --- |
 | In-tree build of all 14 manifest targets (provider, probe, four GPU test binaries, CPU tests) with the checked profile, 24 jobs, 32 GiB cap | compiled; no warning in this extension's files (`docs/evidence/build-main.log`) |
-| `ctest -L cpu -R '^muse_glimmer\.'`, one run under `ref.lock` in `runtime-test`, devices hidden: 11 tests, 10 passed, `weight_map_real` skipped (no model directory given) | cpu-tested (`docs/evidence/ctest-main.log`) |
+| `ctest -L cpu -R '^muse_glimmer\.'`, one run under `ref.lock` in `runtime-test`, devices hidden: 11 of 11 passed with the model directory given (`weight_map_real` then checks the real shard headers); 10 passed and `weight_map_real` skipped without it | cpu-tested (`docs/evidence/ctest-main.log`, `ctest-main-no-model.log`) |
 | SDK-route `gufo extension install` into an empty store and empty HOME, no GPU visible | compiled: `Installed muse_glimmer 0.1.0`; `gufo diagnose --section extensions` lists provider `muse_glimmer` as available (`docs/evidence/sdk-install-main.log`, `diagnose-main.json`) |
 | `tools/dev/check.sh lint`; `clang-format --dry-run --Werror` over every C++ source | written; both clean (`docs/evidence/lint-main.log`) |
 | Real-weights reference capture (`v1`) | **not run** at the time of writing: the CPU-lane job was queued behind other jobs. Unit U1 step 1 runs it if `v1/DONE` is absent (docs/RECIPES.md). |

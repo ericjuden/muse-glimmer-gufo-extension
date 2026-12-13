@@ -1,0 +1,22 @@
+intree.sh: gufo 06aea4c2a05a199eb053e10a14ec6ee4b858673f ext <work>/muse-glimmer-gufo-extension build <work>/muse-glimmer-gufo-extension.build
+intree.sh: cmake=<nix-store>/cmake-4.4.4/bin/cmake (cmake version 4.4.4)
+-- gufo: compiling C and CXX through <nix-store>/ccache-4.14.1/bin/ccache
+-- gufo: unshipped discovered extension muse_glimmer
+-- gufo: extension mode=discovery; included=[deepseek41flash;embedding_gemma2;inkling2;loom;minimax_h3;muse_glimmer;qwen;qwen38_flash_next;qwen3_asr;qwen3_reranker;qwen3_tts;qwen4_35b_a3b;qwen_image_21]; excluded=[]
+-- gufo: HIP target gfx1151
+-- loom: Loom runtime from pkg-config: <nix-store>/loom-runtime-0.3.0/lib/libloom_text_embed.so
+-- Configuring done (2.0s)
+-- Generating done (0.6s)
+-- Build files have been written to: <work>/muse-glimmer-gufo-extension.build
+intree.sh: building gufo_muse_glimmer gufo_muse_glimmer_hip muse_glimmer_config_test muse_glimmer_weight_map_test muse_glimmer_reference_tiny_test muse_glimmer_tokenizer_test muse_glimmer_engine_cpu_test muse_glimmer_gpu_tiny_test muse_glimmer_gpu_parity_test muse_glimmer_probe muse_glimmer_session_test muse_glimmer_image_test muse_glimmer_vision_reference_tiny_test muse_glimmer_gpu_vision_test with -j24
+[0/2] Re-checking globbed directories...
+[1/14] Building the Rust components (checked)
+    Finished `checked` profile [optimized + debuginfo] target(s) in 0.04s
+intree.sh: build status=0 in 0 s
+  Hits:            5733 / 8089 (70.87%)
+  Misses:          2356 / 8089 (29.13%)
+  Cache size (GB):  1.1 /  6.0 (18.38%)
+  Hits:            5733 / 8089 (70.87%)
+  Misses:          2356 / 8089 (29.13%)
+intree.sh: cgroup /user.slice/user-<uid>.slice/user@<uid>.service/app.slice/run-<scope>.scope memory.peak=75325440 bytes
+build rc=0

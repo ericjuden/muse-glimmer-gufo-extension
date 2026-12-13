@@ -1,0 +1,7 @@
+Cold in-tree build of the integrated tree (all 14 manifest targets), checked profile, 24 jobs, 32 GiB cap,
+before the formatting commit (the code is identical apart from formatting; the final tree's build log is
+build-main.log and compiled nothing new):
+  intree.sh: build status=0 in 30 s (ccache hits 5733/8089 for the whole Gufo tree)
+  intree.sh: cgroup memory.peak=7639441408 bytes
+  warnings: 13, all in the Gufo core sources (npu, constraint, speculative); none in this extension's files.
+Rebuild after formatting all C++ with clang-format 21.1.8: status=0 in 18 s, 0 warnings.

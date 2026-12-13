@@ -52,9 +52,9 @@ ssh HOST "cd $W/muse-glimmer-gufo-extension && env W=$W \
   sh tools/dev/cpu-tests.sh"
 ```
 
-Expected: 11 tests, 10 passed and `muse_glimmer.weight_map_real` skipped when
-no model directory is given (with the model it runs, and `lens_*` tests appear
-on the `lens` branch). Lint, and the SDK-route install into an empty store and
+Expected: 11 tests, all passing; `muse_glimmer.weight_map_real` is skipped
+when no model directory is given (the `lens` branch adds `lens_file`,
+`lens_contract`, `lens_reference_tiny` and `lens_file_real`). Lint, and the SDK-route install into an empty store and
 an empty HOME (it prints the store directory, called `M` below):
 
 ```sh
