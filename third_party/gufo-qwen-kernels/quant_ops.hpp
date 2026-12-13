@@ -6,7 +6,12 @@
 // moved to quant_blocks.hpp (same code); QuantWarpBlockDot cut to Q8_0, Q4_K,
 // Q5_K and Q6_K (the Q8_K branch and the runtime-type IQ route removed);
 // namespace muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard removed.
-// The arithmetic and its order are unchanged. Device code only.
+// One arithmetic change (muse_glimmer 0.4.0): the Q8_0 branch of
+// QuantWarpBlockDot takes the sixteen-row kernel's sub-block order
+// (QuantWarpSub16SymmetricDot, new) instead of the per-block warp reduction,
+// because the device showed other bits for Q8_0 between the GEMV and the
+// sixteen-row kernel. The K-quant arithmetic and order are unchanged. Device
+// code only.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_QUANT_OPS_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_QUANT_OPS_HPP_
 
@@ -54,6 +59,38 @@ __device__ inline float QuantWarpSub16Dot(core::GgmlType type,
   return sumf;
 }
 
+/// Muse-Glimmer: the sub16 route for a symmetric format (no offset term), in
+/// the order of SmallBatchKQuantExactFp32GEMMKernel's symmetric branch: lane l
+/// owns the sub-blocks l, l + 32, ...; per sub-block a sequential 16-term dot,
+/// then the scaled dot rounded on its own (contraction off) and accumulated;
+/// then the descending butterfly. Used for Q8_0, so that a one-row Q8_0
+/// product gives the bits of the sixteen-row kernel.
+template<core::GgmlType Type, typename TX>
+__device__ inline float QuantWarpSub16SymmetricDot(
+    const char* __restrict__ row, const TX* __restrict__ x, std::size_t s0,
+    std::size_t s1, std::size_t lane_id) {
+  float sumf = 0.0F;
+  QuantSub16 sub;
+  for (std::size_t sb = s0 + lane_id; sb < s1; sb += 32) {
+    DecodeQuantSub16(Type, row, sb, sub);
+    const TX* xb = x + (sb * 16);
+    float dot = 0.0F;
+#pragma unroll
+    for (int j = 0; j < 16; ++j) {
+      dot += static_cast<float>(sub.q[j]) * static_cast<float>(xb[j]);
+    }
+    {
+#pragma clang fp contract(off)
+      const float contribution = sub.scale * dot;
+      sumf += contribution;
+    }
+  }
+  for (int off = 16; off > 0; off >>= 1) {
+    sumf += __shfl_xor(sumf, off);
+  }
+  return sumf;
+}
+
 // Warp-parallel quant row-dot, templated on the input element type TX. ONE
 // warp cooperates: all 32 lanes process a slice of the row's quant blocks
 // (b in [b0,b1)), then reduce via __shfl_xor. Returns this warp's partial
@@ -75,18 +112,13 @@ __device__ __forceinline__ float QuantWarpBlockDot(
   float sumf = 0.0F;
   switch (type) {
     case core::GgmlType::kQ8_0: {
-      const auto* row_blocks = reinterpret_cast<const Q8_0Block*>(row);
-      for (std::size_t b = b0; b < b1; ++b) {
-        const Q8_0Block& wblk = row_blocks[b];
-        const float d_w = KqHalfToFloat(wblk.d);
-        const TX* xb = x + (b * kQ8_0BlockSize);
-        float dot = static_cast<float>(wblk.qs[lane_id]) *
-                    static_cast<float>(xb[lane_id]);
-        for (int off = 16; off > 0; off >>= 1) {
-          dot += __shfl_xor(dot, off);
-        }
-        sumf += d_w * dot;
-      }
+      // Muse-Glimmer: the donor reduces each 32-value block across the warp
+      // (lane = element), which is another order than the sixteen-row kernel
+      // (lane = 16-value sub-block). One-row Q8_0 products must give that
+      // kernel's bits (drafted rounds verify with it, decoding uses this
+      // GEMV), so Q8_0 takes the sub16 order here (gpu.q4_kernels, "GEMV bits").
+      sumf = QuantWarpSub16SymmetricDot<core::GgmlType::kQ8_0>(
+          row, x, b0 * (qk / 16), b1 * (qk / 16), lane_id);
       break;
     }
     default: {

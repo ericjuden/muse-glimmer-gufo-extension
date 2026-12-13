@@ -5,7 +5,9 @@
 // (the Q8_K branch of the two-row kernel and the IQ4_XS specialization
 // removed); the local GgmlType mirror; namespace
 // muse_glimmer::gufo_kernels; includes; the ENGINE_ENABLE_HIP guard removed.
-// Arithmetic unchanged. Compiled with the donor's options for this file
+// muse_glimmer 0.4.0: Q8_0 takes the one-row kernel, whose Q8_0 dot is now
+// the sixteen-row kernel's sub-block order (quant_ops.hpp); the K-quant
+// arithmetic is unchanged. Compiled with the donor's options for this file
 // (none beyond the target's; wave32).
 #include <hip/hip_fp16.h>
 #include <hip/hip_runtime.h>
@@ -121,8 +123,11 @@ void LaunchQ8KBlockGEMV(const void* A, core::GgmlType type, const float* x,
   constexpr std::uint32_t kBlockThreads = kWavesPerBlock * 32;
 
   // The K-quants take one row per warp: the two-row kernel runs its rows one
-  // after the other, so it only halves the warps in flight.
-  const bool one_row_per_warp = type == core::GgmlType::kQ4_K ||
+  // after the other, so it only halves the warps in flight. Muse-Glimmer:
+  // Q8_0 too, since the two-row kernel's Q8_0 branch keeps the donor's
+  // per-block order (see QuantWarpBlockDot); the two-row kernel is unused.
+  const bool one_row_per_warp = type == core::GgmlType::kQ8_0 ||
+                                type == core::GgmlType::kQ4_K ||
                                 type == core::GgmlType::kQ5_K ||
                                 type == core::GgmlType::kQ6_K;
   if (!one_row_per_warp && M >= 2 && (M % 2 == 0)) {

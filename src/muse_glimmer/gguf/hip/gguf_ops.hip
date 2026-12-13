@@ -717,9 +717,9 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   const MatmulRoute& route, hipStream_t stream) {
   if (!rows)
     return;
-  // The K-quant GEMV keeps the batch kernel's order (gguf_kquant_cpu; "GEMV
-  // bits same" on the device); the Q8_0 GEMV reduces per 32-value block, so
-  // one Q8_0 row takes the narrow or the sixteen-row launch.
+  // The GEMV keeps the batch kernel's order (gguf_kquant_cpu; "GEMV bits
+  // same" on the device; Q8_0 since 0.4.0). One Q8_0 row still takes the
+  // narrow or the sixteen-row launch in this route (unchanged from M4).
   const bool gemv = route.gemv && type != QuantType::kQ8_0;
   const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow);
   if (width == 1)

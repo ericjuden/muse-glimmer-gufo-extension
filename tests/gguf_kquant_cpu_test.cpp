@@ -269,28 +269,30 @@ float BatchMirror(QuantType type, const std::uint8_t* row, const float* x,
 }
 
 // Mirror of QuantWarpSub16Dot (the K-quant GEMV) and of the Q8_0 branch of
-// QuantWarpBlockDot.
+// QuantWarpBlockDot (QuantWarpSub16SymmetricDot since 0.4.0: the sixteen-row
+// kernel's sub-block order, the scaled dot rounded before it is accumulated).
 float GemvMirror(QuantType type, const std::uint8_t* row, const float* x,
                  std::size_t k) {
   float lanes[32] = {};
   if (type == QuantType::kQ8_0) {
-    float sum = 0.0F;
-    for (std::size_t b = 0; b < k / 32; ++b) {
-      const float d = spec::Half(spec::U16(row + b * 34));
-      float dots[32];
-      for (int lane = 0; lane < 32; ++lane)
-        dots[lane] = static_cast<float>(
-                         static_cast<std::int8_t>(row[b * 34 + 2 + lane])) *
-                     x[b * 32 + lane];
-      for (int offset = 16; offset >= 1; offset /= 2) {
-        float next[32];
-        for (int lane = 0; lane < 32; ++lane)
-          next[lane] = dots[lane] + dots[lane ^ offset];
-        std::memcpy(dots, next, sizeof dots);
+    const auto t = Kernel(type);
+    for (std::size_t lane = 0; lane < 32; ++lane)
+      for (std::size_t sb = lane; sb < k / 16; sb += 32) {
+        kq::QuantSub16 d;
+        kq::DecodeQuantSub16(t, row, sb, d);
+        float dot = 0.0F;
+        for (int j = 0; j < 16; ++j)
+          dot += static_cast<float>(d.q[j]) * x[sb * 16 + j];
+        const float contribution = d.scale * dot;
+        lanes[lane] += contribution;
       }
-      sum += d * dots[0];
+    for (int offset = 16; offset >= 1; offset /= 2) {
+      float next[32];
+      for (int lane = 0; lane < 32; ++lane)
+        next[lane] = lanes[lane] + lanes[lane ^ offset];
+      std::memcpy(lanes, next, sizeof lanes);
     }
-    return sum;
+    return lanes[0];
   }
   const auto t = Kernel(type);
   for (std::size_t lane = 0; lane < 32; ++lane)
@@ -400,8 +402,7 @@ void CheckRows(const std::string& label, QuantType type,
     }
     const float batch = BatchMirror(type, row, x.data(), k);
     const float gemv = GemvMirror(type, row, x.data(), k);
-    if (type != QuantType::kQ8_0)
-      orders_agree = orders_agree && SameBits(batch, gemv);
+    orders_agree = orders_agree && SameBits(batch, gemv);
     double scale = 0.0;
     for (std::size_t i = 0; i < k; ++i)
       scale += std::fabs(static_cast<double>(want[i]) * x[i]);

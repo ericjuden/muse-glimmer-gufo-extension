@@ -22,7 +22,16 @@ The F32 type stays in the type mirror (`GgmlType::kF32`) and in `LaunchGEMV`
 (the dense GEMV); the engine itself runs every matrix through the
 sixteen-row kernel and keeps F32 tensors for the norm weights only.
 
-Arithmetic, accumulation order and reductions are unchanged in every kernel.
+Arithmetic, accumulation order and reductions are unchanged in every kernel,
+with one exception (muse_glimmer 0.4.0): the GEMV's Q8_0 dot. The donor
+reduces each 32-value Q8_0 block across the warp (lane = element), the
+sixteen-row kernel walks 16-value sub-blocks per lane; on the device the two
+gave other bits for every Q8_0 class of the UD-Q5_K_XL and UD-Q6_K_XL files.
+Decoding runs the GEMV and drafted rounds verify with the sixteen-row kernel,
+so the GEMV's Q8_0 branch now takes the kernel's order
+(`QuantWarpSub16SymmetricDot` in `quant_ops.hpp`, one row per warp in
+`gemv_quant.hip`). The CPU mirror test checks that both orders agree for all
+four formats; `muse_glimmer.gpu.q4_kernels` checks the device bits.
 The namespace is `muse_glimmer::gufo_kernels` (the oracle:
 `muse_glimmer::gufo_quant`), so nothing here can collide with the symbols of
 the Gufo library the provider is loaded into.
