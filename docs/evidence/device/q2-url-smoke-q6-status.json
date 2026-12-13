@@ -1,0 +1,10 @@
+{
+ "step": "muse-q2-url-smoke",
+ "rc": 0,
+ "started": "2026-12-13T11:45:14Z",
+ "ended": "2026-12-13T11:49:20Z",
+ "peak_gtt": 29079490560,
+ "min_avail_kib": 99185584,
+ "contention": false,
+ "note": "payload finished"
+}

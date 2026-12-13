@@ -95,8 +95,11 @@ UD-Q5_K_XL is not part of the release. Its model id and lock entry were removed 
 | `muse-q2-parity`, Q6: load smoke, `gpu.q4_parity`, `compare_reference.py --gates L-T2,L-T3`, L-T5 and drift reported, `gpu.dflash` D1 (D2 reported) | measured, every gate passes. L-T2: 98.17% overall, 401 of 401 confident. L-T3: 8 of 8 identical. D1: 8 of 8 at maxima 4 and 15. D2: 6.47 per round. L-T5 worst 0.156. Claim 26.728 GB, measured 27.177 GB; weights 26.25 GB uploaded in 4.58 s. Peak GTT 28.93 GB | `muse-q2-parity-20261213T105606Z` (overlap; parity unaffected) |
 | `muse-q2-ladder`, Q6 | measured, clean: load 5.02 to 5.42 s. Decode without the drafter: 8.11 tokens/s (128 tokens, GEMV). Prefill: 100.4 tokens/s at 512 tokens. Prose at maxima 0/3/4/8/15: 7.77, 12.77, 14.09, 14.92, 16.99 tokens/s. Tool-calling turn at the same maxima: 6.71, 11.45, 12.43, 15.22, 20.37 tokens/s. Every drafted run's ids equal the undrafted ones. Peak GTT 28.93 GB | `muse-q2-ladder-20261213T110234Z` |
 | `muse-q2-serve`, Q6, from an SDK-route install of this tree | measured, pass. Drafter off: 16 of 16 serving checks; with the drafter at 4: 18 of 18, greedy texts equal to the run without it. 7.48 and 13.24 tokens/s end to end; 1,925-token prompt in 31.8 s to the first token. `gufo prompt` answered. Peak GTT 29.12 GB | `muse-q2-serve-20261213T112122Z` |
+| `muse-q2-url-smoke`, Q6, from the module installed by URL from public `v0.3.1` (`a1dde25b4f81`; empty store and HOME, no GPU visible, rc 0, 41 s, digest `28d4d606...` equal to the clean-clone digest; the three providers listed as available) | measured, pass: 18 of 18 serving checks with the drafter at 4, greedy texts equal to the SDK-route install's; 13.19 tokens/s end to end. Peak GTT 29.08 GB | `muse-q2-url-smoke-20261213T114514Z` |
 
-The Q4 row of the ladder is the clean 0.3.0 speed job, `muse-q4-speed-20261213T084832Z`. The Q4 arithmetic is
+The Q4 row of the ladder is the clean 0.3.0 speed job, `muse-q4-speed-20261213T084832Z`.
+
+Release 0.3.1 is public as one commit on `v0.3.0`: `a1dde25b4f817352a91f5ebe60c68441cf265f48` (annotated tag `v0.3.1`), source digest `sha256:28d4d606d39d7eb22cd6c785a82eb66a07acee7145253e5b0fd4dbe9bd1fc5f9`. It is filed in the registry pull request. A Q4 ladder job on this tree (`muse-q2-ladder-20261213T113655Z`) was withdrawn while still in line, before it ran: no Q4 product changed. The Q4 arithmetic is
 unchanged in 0.3.1.
 
 ## Package M1 (ladder: model ids, pins, tests, payloads; branch `q2/ladder`, on `q4-int` 4d65e12)

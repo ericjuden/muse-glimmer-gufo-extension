@@ -151,13 +151,14 @@ after the refusal, a 1,925-token prompt, the tool prompt, native `tools` refused
   - 13.24 tokens/s end to end (63 ms between tokens).
   - On the tool prompt: 96 tokens drafted, 48 accepted, 13.5 tokens/s.
 - **`gufo prompt`** ("Name three rivers in Europe.") loads in 6.0 s and answers.
+- **By URL:** the module installed from public `v0.3.1` (`a1dde25b4f81`) was served with the drafter at 4. It passed 18 of 18
+  checks, with greedy texts equal to the SDK-route install's, at 13.19 tokens/s end to end (`muse-q2-url-smoke-20261213T114514Z`).
 
 ### Not run
 
 - Prefix reuse across turns, the fast prompt-reading route, narrow verification widths and adaptive drafting: none
   is in this release (later work on the dev repository).
 - Image requests with the Q6 model. The projector and the tower are the same files as for Q4.
-- The by-URL install smoke of 0.3.1 is recorded in the registry pull request, not here.
 - Contexts above 8192, prompts above 1,925 tokens, and sampling above temperature 0.
 - The Q4 rows of L-T2, L-T3 and D1 were not rerun on this tree; Q4 keeps its 0.3.0 results.
 
