@@ -61,7 +61,7 @@ means built for gfx1151, nothing more.
 | `vision/image_prompt.*`: `<|patch|>` expansion to `<|image_start|>` n x `<|patch|>` `<|image_end|>`, feature rows per Append slice; video and pre-framed prompts refused | written, compiled, cpu-tested (`muse_glimmer.image`) |
 | `vision/geometry.*`, `vision/plan.*` (window order, 2-D RoPE positions and tables, position-table taps, 2 x 2 merge order) | written, compiled, cpu-tested through the reference (`muse_glimmer.vision_reference_tiny`) |
 | `vision/weights.*`: vision tensor names, shapes and BF16 checks; bounded `pread` reader (16 MiB chunks) | written, compiled, cpu-tested (tiny fixture; refuses a wrong shape) |
-| `tests/vision/vision_reference.*`: test-only FP32 CPU reference of tower, adapter, projection and feature norm (never in a shipped target) | TINY_REFERENCE_STATE |
+| `tests/vision/vision_reference.*`: test-only FP32 CPU reference of tower, adapter, projection and feature norm (never in a shipped target) | written, compiled, cpu-tested (`muse_glimmer.vision_reference_tiny`: 3 cases, every stage within rel L2 4.7e-7 of the FP32 torch capture, gate 1e-5; negative controls detected: window attention off 0.52, unflipped RoPE axes 0.32; the RoPE "+ 1" offset changes nothing, 4.5e-7, as RoPE is relative) |
 | `vision/vision_ops.{hip,hpp}`, `vision/vision.{hip,hpp}`: BF16 tower on the device from shard 1 (adapter and projection from shard 2), uploaded once by bounded `pread`, FP32 rows out | written, compiled (gfx1151); not executed |
 | `vision/session_hook.cpp`: P5's `CreateImageHook` (lazy tower upload on the first image request) | written; compiled in a scratch merge with wp/runner ad95892 (not pushed): with the switch on the provider links `session_hook.cpp` and not `image_hook_none.cpp`, with it off the reverse; both build |
 | `muse_glimmer.gpu.vision_tiny` (device vs the tiny FP32 capture), `muse_glimmer.gpu.vision` (V1, V2 on the real model and P2's capture), `muse_glimmer.gpu.vision_v3` (16 greedy ids through the engine) | written, compiled; not run. V3 additionally needs `-DMUSE_GLIMMER_GPU_VISION_ENGINE=ON` and the engine (P4/P8); until then it exits 77 |
@@ -73,3 +73,9 @@ against the BF16 torch reference (gate: tiny rel L2 <= max(2 x torch BF16
 error, 2e-2); V2 rel L2 <= 5e-2 on the real model); V3; the upload time and
 the device memory of the tower (3.84 GB of BF16 weights plus 1.6 GB of
 scratch at the 4,096-token cap, computed from the shapes, not measured).
+
+CPU acceptance (compute host, `ref.lock`, runtime-test, HIP/ROCm devices
+hidden), ctest: `muse_glimmer.config`, `muse_glimmer.weight_map`,
+`muse_glimmer.image` (94/94 checks) and `muse_glimmer.vision_reference_tiny`
+(32/32 checks) passed. The tiny fixture regenerated under the lock has the
+committed hashes (deterministic). `tools/dev/check.sh lint`: ok.
