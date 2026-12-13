@@ -574,7 +574,7 @@ void RunGgufLayer(const ReferenceConfig& config, std::size_t layer,
                   LayerWeights& weights, std::size_t rows, float* x) {
   if (config.graph != ReferenceGraph::kGguf || layer >= config.layers)
     Bad("RunGgufLayer needs a GGUF-graph config and a layer of the model");
-  Impl impl;
+  ReferenceEngine::Impl impl;
   impl.cfg = config;
   impl.layers.resize(layer + 1);
   impl.k_cache.resize(layer + 1);
