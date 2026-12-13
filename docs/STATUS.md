@@ -29,6 +29,23 @@ CPU (HIP and ROCm devices hidden) at the commit named in the results file.
 | `tools/compare_reference.py`, `tools/reference/selftest_compare.py` | written, cpu-tested on the dry-run capture: self comparison passes T1, T3, T5, V1-V3, L1; one negative control per gate fails as required (T2 controls are skipped on the random model, whose margins are all below 1.0: T2 is "not run" there) |
 | `tools/dev/payloads/muse-ref-v1.sh` | written, staged in the kit |
 
+Real capture (v1): **not run when this was written**. The weights were
+complete on the Library at 02:02 on 2026-12-13, the payload was staged in the
+kit and launched as a CPU-lane job (`need_GiB` 76, `max_s` 4500, retried on exit
+75/76), but the CPU lane was held by other 44-64 GiB reference jobs and the job
+was still waiting for it (the lane budget is 104 GiB shared with the device
+lane). The launcher keeps retrying in the background; the payload is idempotent
+(a present `v1/DONE` is kept unless `MUSE_REF_FORCE=1`). Hardware unit U1 step 1
+runs it if it has not finished:
+
+    runtime-test -- env LANE=cpu WAIT=3600 bash --noprofile --norc \
+      <kit>/gpu_job.sh muse-ref-v1 <kit>/payloads/muse-ref-v1.sh 4500 76
+
+When `<parity>/muse-glimmer-gufo-extension.ref/v1/DONE` exists, copy the
+scrubbed record into the repository:
+
+    python3 -I tools/reference/publish_capture_json.py <ref>/v1/capture.json docs/artifacts/reference-v1.json
+
 MiniJinja renders the model's unmodified `chat_template.jinja` after one
 syntax shim in the bridge: MiniJinja 2.12 does not parse an inline
 `a if c else b` as a keyword-argument value, which the template uses once
