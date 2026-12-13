@@ -84,6 +84,28 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_image_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_vision_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_vision_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -94,6 +116,18 @@
     {
       "target": "muse_glimmer_weight_map_test",
       "ctest": "muse_glimmer\\.weight_map"
+    },
+    {
+      "target": "muse_glimmer_image_test",
+      "ctest": "muse_glimmer\\.image"
+    },
+    {
+      "target": "muse_glimmer_vision_reference_tiny_test",
+      "ctest": "muse_glimmer\\.vision_reference_tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_vision_test",
+      "ctest": "muse_glimmer\\.gpu\\.vision"
     }
   ],
   "test_labels": [
