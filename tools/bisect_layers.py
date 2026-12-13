@@ -243,8 +243,8 @@ def print_report(rep, prior):
             extra = "   %.3e" % rep["bf16"]["device"][l] if dev else ""
             print("%5s  %.3e    %.3e%s" % (l, v, rep["bf16"]["llama"][l], extra))
     if prior:
-        print("\nEarlier device-to-llama (docs/artifacts/q4-taps-three-way.json, mean over its cases) beside exact-to-llama (last position)")
-        print("layer  earlier device->llama   exact->llama   (their prompts differ unless the cases match)")
+        print("\nEarlier device-to-llama (docs/artifacts/q4-taps-three-way.json, same cases, last position) beside exact-to-llama")
+        print("layer  earlier device->llama   exact->llama")
         for l, v in prior.items():
             if int(l) < n:
                 print("%5s  %.3e               %.3e" % (l, v, rep["exact_to_llama"]["mean"][int(l)] if rep["rows"] == "last" else float("nan")))
@@ -253,12 +253,14 @@ def print_report(rep, prior):
         print("  %s: %s" % (k, v))
 
 
-def prior_device_to_llama(path):
+def prior_device_to_llama(path, cases):
+    """Mean earlier device-to-llama distance per shared tap over the given cases (those the file holds)."""
     data = json.loads(Path(path).read_text())
     out = {}
     for layer in data["layers"]:
-        vals = [c[str(layer)]["device_vs_llama"] for c in data["cases"].values()]
-        out[str(layer)] = sum(vals) / len(vals)
+        vals = [c[str(layer)]["device_vs_llama"] for name, c in data["cases"].items() if name in cases]
+        if vals:
+            out[str(layer)] = sum(vals) / len(vals)
     return out
 
 
@@ -358,7 +360,7 @@ def main():
         bf16 = {c: v[f"taps.{c}"] for c in cases if f"taps.{c}" in v}
     rep = analyse(exact, llama, device, bf16, a.rows, n, replay, replay_layers)
     rep["alignment_layer13_shift_vs_mean_distance"] = {str(k): v for k, v in alignment(exact, llama).items()}
-    prior = prior_device_to_llama(a.prior_three_way) if a.prior_three_way else None
+    prior = prior_device_to_llama(a.prior_three_way, cases) if a.prior_three_way else None
     print_report(rep, prior)
     print("alignment check, exact layer 13 against llama.cpp layer 13+shift: %s" % rep["alignment_layer13_shift_vs_mean_distance"])
     if a.report:
