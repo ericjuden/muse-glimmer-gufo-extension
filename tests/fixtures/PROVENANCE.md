@@ -194,3 +194,22 @@ probabilities at positions 0, T/2 and T-1 for every source layer, and the anchor
 | `lens/neg_global.pt` | `da10f1d12963fef8ea5fda1af55a4871b2324fca3b48a402bf4ed5bca1e4c3c5` |
 | `lens/neg_proto4.pt` | `585e245a69046f377e09b50c9274f038166ed6ed915f37c768e878e291b55a85` |
 | `tools/reference/make_lens_fixtures.py` (generator) | `7be6c706e4ca93ac03f44018d12ab2b1a25a62f995d58c5395a4b47884ca297f` |
+
+## Tiny DFlash drafter fixtures (`tiny_dflash/`), added by package Q4 (branch `q4/draft-core`)
+
+Generated, not downloaded. Regeneration (CPU, reference environment: Python 3.13.16, torch 2.14.1, numpy 2.5.3, gguf-py from
+the llama.cpp b11719 tree):
+
+    python3 -I tools/reference/make_tiny_dflash.py --gguf-py <llama.cpp>/gguf-py --out tests/fixtures/tiny_dflash
+
+Seed 20261213. `tiny_dflash.gguf` is a drafter with the real file's layout at a small size (hidden 256, 2 blocks, 2 heads x 128,
+1 KV head, FFN 512, target layer inputs [2, 6], block size 4, window 8, mask id 7): the matrices are random valid packed
+Q4_K / Q6_K blocks (Q6_K for `attn_v` and `ffn_down`), the norms are random around 1. The target's embedding (512 x 256), its
+head and the context features are not stored: both the generator and the tests rebuild them from a splitmix64 stream. The
+capture holds the FP32 torch result of the graph in `docs/MODEL-CONTRACTS.md` for five scenarios (hidden rows, proposals; top-2
+margin of at least 0.05 enforced) and three bit-exact dequantization checks.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny_dflash/tiny_dflash.gguf` | `a139a93e4e6e27c2d06b4f3b8199d88e2c4688a9e45be6891467bf902e48fa9c` |
+| `tiny_dflash/dflash_capture_fp32.safetensors` | `a91f5e174b5761107999208304c9c606a4325a032d24055f33a6c18350ee6652` |

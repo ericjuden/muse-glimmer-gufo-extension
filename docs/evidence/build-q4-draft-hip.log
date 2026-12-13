@@ -1,0 +1,173 @@
+intree.sh: gufo 06aea4c2a05a199eb053e10a14ec6ee4b858673f ext <work>/muse-q4-draft-hip build <work>/muse-q4-draft-hip.build
+intree.sh: cmake=/nix/store/rlpcs1h48m058z811xxkn5672v77p5qj-cmake-4.4.4/bin/cmake (cmake version 4.4.4)
+-- gufo: compiling C and CXX through /nix/store/j0yrxqvaka4xky3xca88jbnwzbp42lil-ccache-4.14.1/bin/ccache
+-- gufo: unshipped discovered extension muse_glimmer
+-- gufo: extension mode=discovery; included=[deepseek41flash;embedding_gemma2;inkling2;loom;minimax_h3;muse_glimmer;qwen;qwen38_flash_next;qwen3_asr;qwen3_reranker;qwen3_tts;qwen4_35b_a3b;qwen_image_21]; excluded=[]
+-- gufo: HIP target gfx1151
+-- loom: Loom runtime from pkg-config: /nix/store/19cqklv7c039mcxgp7fb4rd9shw0hia4-loom-runtime-0.3.0/lib/libloom_text_embed.so
+-- Configuring done (1.7s)
+-- Generating done (0.4s)
+-- Build files have been written to: <work>/muse-q4-draft-hip.build
+intree.sh: building gufo_muse_glimmer gufo_muse_glimmer_hip muse_glimmer_config_test muse_glimmer_weight_map_test muse_glimmer_reference_tiny_test muse_glimmer_tokenizer_test muse_glimmer_engine_cpu_test muse_glimmer_gpu_tiny_test muse_glimmer_gpu_parity_test muse_glimmer_probe muse_glimmer_session_test muse_glimmer_image_test muse_glimmer_vision_reference_tiny_test muse_glimmer_gpu_vision_test gufo_muse_glimmer_jlens_hip muse_glimmer_lens_file_test muse_glimmer_lens_contract_test muse_glimmer_lens_reference_tiny_test muse_glimmer_gpu_lens_tiny_test muse_glimmer_gpu_lens_parity_test muse_glimmer_gguf_files_test muse_glimmer_gguf_kquant_cpu_test muse_glimmer_gpu_q4_tiny_test muse_glimmer_gpu_q4_kernels_test muse_glimmer_gpu_q4_parity_test muse_glimmer_q4_probe muse_glimmer_dflash_files_test muse_glimmer_dflash_reference_tiny_test muse_glimmer_speculation_test muse_glimmer_gguf_session_test muse_glimmer_dflash_plan_test muse_glimmer_gpu_dflash_tiny_test muse_glimmer_gpu_dflash_test with -j24
+[0/2] Re-checking globbed directories...
+[1/154] Building the Rust components (checked)
+    Finished `checked` profile [optimized + debuginfo] target(s) in 0.03s
+[2/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_weight_map_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[3/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[4/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[5/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_engine_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[6/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_engine_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[7/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_engine_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[8/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_weight_map_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[9/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[10/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_weight_map_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[11/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_config_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[12/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_tokenizer_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/tokenizer.cpp.o
+[13/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[14/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/session.cpp.o
+[15/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_engine_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/hip/upload_plan.cpp.o
+[16/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/generation.cpp.o
+[17/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/geometry.cpp.o
+[18/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/plan.cpp.o
+[19/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image.cpp.o
+[20/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[21/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[22/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[23/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/weights.cpp.o
+[24/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/hip/drafter_plan.cpp.o
+[25/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/geometry.cpp.o
+[26/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/plan.cpp.o
+[27/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image.cpp.o
+[28/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image_prompt.cpp.o
+[29/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/weights.cpp.o
+[30/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[31/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[32/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[33/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_runtime.cpp.o
+[34/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_config_test.dir<work>/muse-q4-draft-hip/tests/config_test.cpp.o
+[35/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_service.cpp.o
+[36/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/geometry.cpp.o
+[37/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer.dir<work>/muse-q4-draft-hip/src/muse_glimmer/provider.cpp.o
+[38/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/plan.cpp.o
+[39/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image_prompt.cpp.o
+[40/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image.cpp.o
+[41/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_reference_tiny_test.dir<work>/muse-q4-draft-hip/tests/reference_tiny_test.cpp.o
+[42/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/image_prompt.cpp.o
+[43/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/weights.cpp.o
+[44/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[45/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[46/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[47/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/pt_reader.cpp.o
+[48/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_provider.cpp.o
+[49/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_weight_map_test.dir<work>/muse-q4-draft-hip/tests/weight_map_test.cpp.o
+[50/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_service.cpp.o
+[51/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_contract.cpp.o
+[52/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_contract.cpp.o
+[53/154] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/hip/hip_drafter.hip.o
+[54/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/tests/vision/vision_reference.cpp.o
+[55/154] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_hip.a
+[56/154] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_device.hip.o
+[57/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/pt_reader.cpp.o
+[58/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/safetensors.cpp.o
+[59/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/config.cpp.o
+[60/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/model_files.cpp.o
+[61/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/gufo_muse_glimmer_jlens_hip.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_file.cpp.o
+[62/154] Linking HIP static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer_jlens_hip.a
+[63/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_vision_reference_tiny_test.dir<work>/muse-q4-draft-hip/tests/vision/vision_reference_tiny_test.cpp.o
+[64/154] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/vision_ops.hip.o
+[65/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_parity_test.dir<work>/muse-q4-draft-hip/tests/gpu_parity_test.cpp.o
+[66/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/reference.cpp.o
+[67/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_reference.cpp.o
+[68/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_image_test.dir<work>/muse-q4-draft-hip/tests/vision/image_test.cpp.o
+[69/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_config.cpp.o
+[70/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_lens_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_reference.cpp.o
+[71/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_config.cpp.o
+[72/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_files.cpp.o
+[73/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_session_test.dir<work>/muse-q4-draft-hip/tests/session_test.cpp.o
+[74/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_file_test.dir<work>/muse-q4-draft-hip/tests/lens_file_test.cpp.o
+[75/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[76/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_files.cpp.o
+[77/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/gguf_plan.cpp.o
+[78/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_tiny_test.dir<work>/muse-q4-draft-hip/tests/gpu_tiny_test.cpp.o
+[79/154] Building HIP object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/vision/vision.hip.o
+[80/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_tokenizer_test.dir<work>/muse-q4-draft-hip/tests/tokenizer_test.cpp.o
+[81/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q4-draft-hip/third_party/gufo-qwen-kernels/ggml_dequant.cpp.o
+[82/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_files_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/dflash_files.cpp.o
+[83/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_engine_cpu_test.dir<work>/muse-q4-draft-hip/tests/engine_cpu_test.cpp.o
+[84/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_tiny_test.dir<work>/muse-q4-draft-hip/third_party/gufo-qwen-kernels/ggml_dequant.cpp.o
+[85/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/dflash_dequant.cpp.o
+[86/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/dflash_files.cpp.o
+[87/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/dflash_reference.cpp.o
+[88/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_vision_test.dir<work>/muse-q4-draft-hip/tests/vision/gpu_vision_test.cpp.o
+[89/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_speculation_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/generation.cpp.o
+[90/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_speculation_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/session.cpp.o
+[91/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_kernels_test.dir<work>/muse-q4-draft-hip/third_party/gufo-qwen-kernels/ggml_dequant.cpp.o
+[92/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/components.cpp.o
+[93/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_probe.dir<work>/muse-q4-draft-hip/tools/muse_glimmer_probe.cpp.o
+[94/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/session.cpp.o
+[95/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_speculation_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/speculation.cpp.o
+[96/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/generation.cpp.o
+[97/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_file_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/pt_reader.cpp.o
+[98/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_session_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/gguf/spec_decoder.cpp.o
+[99/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_plan_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/draft/hip/drafter_plan.cpp.o
+[100/154] Linking CXX static library extensions/build/muse_glimmer/build/libgufo_muse_glimmer.a
+[101/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_file.cpp.o
+[102/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_file_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_file.cpp.o
+[103/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_contract_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/lens/lens_contract.cpp.o
+[104/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_config_test
+[105/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/reference.cpp.o
+[106/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_files_test.dir<work>/muse-q4-draft-hip/tests/dflash_files_test.cpp.o
+[107/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_kernels_test.dir<work>/muse-q4-draft-hip/tests/gpu_q4_kernels_test.cpp.o
+[108/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_tiny_test
+[109/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_plan_test.dir<work>/muse-q4-draft-hip/tests/dflash_plan_test.cpp.o
+[110/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_parity_test
+[111/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_probe
+[112/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_weight_map_test
+[113/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_kquant_cpu_test.dir<work>/muse-q4-draft-hip/tests/gguf_kquant_cpu_test.cpp.o
+[114/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_lens_tiny_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/reference.cpp.o
+[115/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_tokenizer_test
+[116/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_engine_cpu_test
+[117/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_reference_tiny_test
+[118/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_kernels_test
+[119/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_vision_test
+[120/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_contract_test.dir<work>/muse-q4-draft-hip/tests/lens_contract_test.cpp.o
+[121/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_lens_tiny_test.dir<work>/muse-q4-draft-hip/tests/gpu_lens_tiny_test.cpp.o
+[122/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_lens_file_test
+[123/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_tiny_test
+[124/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_session_test
+[125/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_gguf_kquant_cpu_test
+[126/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_lens_parity_test.dir<work>/muse-q4-draft-hip/src/muse_glimmer/reference.cpp.o
+[127/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_dflash_plan_test
+[128/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_dflash_files_test
+[129/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_image_test
+[130/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_vision_reference_tiny_test
+[131/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_lens_contract_test
+[132/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_lens_parity_test.dir<work>/muse-q4-draft-hip/tests/gpu_lens_parity_test.cpp.o
+[133/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_lens_parity_test
+[134/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_files_test.dir<work>/muse-q4-draft-hip/tests/gguf_files_test.cpp.o
+[135/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_dflash_reference_tiny_test.dir<work>/muse-q4-draft-hip/tests/dflash_reference_tiny_test.cpp.o
+[136/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_lens_reference_tiny_test.dir<work>/muse-q4-draft-hip/tests/lens_reference_tiny_test.cpp.o
+[137/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_tiny_test.dir<work>/muse-q4-draft-hip/tests/gpu_q4_tiny_test.cpp.o
+[138/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_tiny_test
+[139/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_q4_parity_test.dir<work>/muse-q4-draft-hip/tests/gpu_q4_parity_test.cpp.o
+[140/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_speculation_test.dir<work>/muse-q4-draft-hip/tests/speculation_test.cpp.o
+[141/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_dflash_reference_tiny_test
+[142/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_dflash_test.dir<work>/muse-q4-draft-hip/tests/gpu_dflash_test.cpp.o
+[143/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_gguf_files_test
+[144/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_q4_parity_test
+[145/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_lens_reference_tiny_test
+[146/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_dflash_test
+[147/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_q4_probe.dir<work>/muse-q4-draft-hip/tools/muse_glimmer_q4_probe.cpp.o
+[148/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_q4_probe
+[149/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_speculation_test
+[150/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gpu_dflash_tiny_test.dir<work>/muse-q4-draft-hip/tests/gpu_dflash_tiny_test.cpp.o
+[151/154] Linking HIP executable extensions/build/muse_glimmer/build/muse_glimmer_gpu_dflash_tiny_test
+[152/154] Building CXX object extensions/build/muse_glimmer/build/CMakeFiles/muse_glimmer_gguf_session_test.dir<work>/muse-q4-draft-hip/tests/gguf_session_test.cpp.o
+[153/154] Linking CXX executable extensions/build/muse_glimmer/build/muse_glimmer_gguf_session_test
+intree.sh: build status=0 in 15 s
+  Hits:             7770 / 11279 (68.89%)
+  Misses:           3509 / 11279 (31.11%)
+  Cache size (GB):   1.6 /   6.0 (26.75%)
+  Hits:             7770 / 11279 (68.89%)
+  Misses:           3509 / 11279 (31.11%)
+intree.sh: cgroup /user.slice/app.slice/run-p2167769-i2088123.scope memory.peak=6212853760 bytes

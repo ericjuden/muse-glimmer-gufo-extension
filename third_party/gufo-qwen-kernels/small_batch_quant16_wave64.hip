@@ -1,0 +1,69 @@
+// Vendored from Gufo v0.41.0 (commit 06aea4c2a05a199eb053e10a14ec6ee4b858673f,
+// MIT, third_party/gufo-qwen-kernels/LICENSE):
+//   src/families/qwen/kernels/small_batch_quant16_wave64.hip.
+// Changes for the Muse-Glimmer extension: Q6_K and Q8_0 instantiated besides
+// Q4_K and Q5_K (same template, same arguments); one output schedule for
+// every shape (DistributedOutput false, the donor's choice for every shape
+// but the Qwen27B FFN and Q5_K ssm_out shapes, which Muse-Glimmer does not
+// have); one or four groups per launch (two and three are not instantiated:
+// the engine launches single groups, or four for a full 64-row chunk); the
+// ragged single-group variant and the packed SwiGLU launcher removed; namespace muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard
+// removed. Compiled with the donor's options for this file:
+// -mwavefrontsize64 -gline-tables-only -Xarch_device
+// -mllvm=-amdgpu-sched-strategy=iterative-ilp (extension.cmake, Q2 block).
+#include <cassert>
+
+#include "small_batch_gemm.hpp"
+#include "small_batch_quant16_wave64.hpp"
+
+namespace muse_glimmer::gufo_kernels {
+namespace {
+
+template<core::GgmlType Type, std::size_t Groups>
+void Launch(const void* w, const float* x, float* y, std::size_t m,
+            std::size_t k, hipStream_t stream) {
+  SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, Type, 1, 4, Groups, true, 1,
+                                      64, 32, false, false>
+      <<<((m + 47) / 48) * Groups, 256, 0, stream>>>(w, x, y, m, k);
+}
+
+template<core::GgmlType Type>
+void LaunchGroups(const void* w, const float* x, float* y, std::size_t m,
+                  std::size_t k, hipStream_t stream, std::size_t groups) {
+  switch (groups) {
+    case 1:
+      Launch<Type, 1>(w, x, y, m, k, stream);
+      break;
+    case 4:
+      Launch<Type, 4>(w, x, y, m, k, stream);
+      break;
+  }
+}
+
+}  // namespace
+
+void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
+                               const float* x, float* y, std::size_t m,
+                               std::size_t k, hipStream_t stream,
+                               std::size_t groups) {
+  assert(groups == 1 || groups == 4);
+  switch (type) {
+    case core::GgmlType::kQ4_K:
+      LaunchGroups<core::GgmlType::kQ4_K>(w, x, y, m, k, stream, groups);
+      break;
+    case core::GgmlType::kQ5_K:
+      LaunchGroups<core::GgmlType::kQ5_K>(w, x, y, m, k, stream, groups);
+      break;
+    case core::GgmlType::kQ6_K:
+      LaunchGroups<core::GgmlType::kQ6_K>(w, x, y, m, k, stream, groups);
+      break;
+    case core::GgmlType::kQ8_0:
+      LaunchGroups<core::GgmlType::kQ8_0>(w, x, y, m, k, stream, groups);
+      break;
+    default:
+      assert(false && "LaunchKQuantSixteenWave64: unsupported type");
+      break;
+  }
+}
+
+}  // namespace muse_glimmer::gufo_kernels

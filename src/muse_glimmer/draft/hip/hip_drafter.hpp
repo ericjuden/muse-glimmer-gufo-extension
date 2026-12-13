@@ -1,0 +1,106 @@
+// The DFlash drafter of the quantized Muse-Glimmer release on a HIP device
+// (gfx1151). Own work (MIT). HIP-free header: the runner seam and the tests
+// include it from plain C++; the implementation is hip_drafter.hip.
+//
+// The graph is llama.cpp b11719's plain DFlash graph as written down in
+// docs/MODEL-CONTRACTS.md ("DFlash drafter") and implemented on the CPU by
+// draft/dflash_reference.cpp (test only). Structure read, not copied, from Gufo
+// v0.41.0 src/models/qwen/hip/dflash.hpp and
+// src/families/qwen/kernels/dflash_kernels.hip (a context pass that turns
+// target features into per-layer K/V, a non-causal block pass over the
+// windowed context, the target's head for the proposals).
+//
+// Numerics: the drafter's matrices stay in their stored Q4_K / Q6_K blocks and
+// every projection runs through the vendored Gufo sixteen-row K-quant kernel
+// (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
+// of sixteen rows, so a row's result does not depend on how many rows a call
+// holds; activations, norms and attention are FP32 with a fixed reduction
+// order per row; the context K/V (and the block's own K/V during a Propose)
+// are stored as binary16, llama.cpp's default cache type, or FP32 as a test
+// option. No hipBLASLt.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "muse_glimmer/draft/dflash_files.hpp"
+#include "muse_glimmer/draft/drafter.hpp"
+#include "muse_glimmer/draft/hip/drafter_plan.hpp"
+
+namespace muse_glimmer {
+
+// Where the block's input rows come from.
+enum class DraftEmbedding : std::uint8_t {
+  // The target's token_embd row as stored, with no scale and no norm: what
+  // llama.cpp's drafter reads (src/models/dflash.cpp:947). With a GgufEngine
+  // host this is GgufEngine::RawEmbedRows; any other host is asked through
+  // DraftHost::EmbedRows (the tiny test host returns raw rows).
+  kRaw,
+  // DraftHost::EmbedRows as the seam documents it: for a GgufEngine host, the
+  // row after the target's weightless RMS norm (its layer-0 input). The
+  // alternative to try if hardware check D2 shows low acceptance.
+  kHostContract,
+};
+
+struct HipDrafterOptions {
+  // Context positions the drafter's K/V holds: the target's context
+  // (1..32768). 0 means 8192.
+  std::size_t context = 8192;
+  // FP32 keys and values instead of binary16 (the tiny-model test against the
+  // FP32 CPU reference runs both).
+  bool kv_fp32 = false;
+  DraftEmbedding embedding = DraftEmbedding::kRaw;
+  // Load messages (the memory claim, timings). May be empty.
+  std::function<void(std::string_view)> log;
+};
+
+struct HipDrafterReport {
+  draft_plan::MemoryPlan claim;  // printed before any allocation
+  std::uint64_t resident_weight_bytes = 0;
+  double load_seconds = 0.0;
+  std::size_t device_free_before = 0;
+  std::size_t device_free_after = 0;
+  std::size_t device_total = 0;
+};
+
+class HipDrafter final : public Drafter {
+public:
+  // Allocates every tensor, the K/V cache and scratch first (an out-of-memory
+  // stops before any read), then uploads the tensors as stored. `files` is not
+  // used after Open returns. Throws on any failure.
+  static std::unique_ptr<HipDrafter> Open(const DflashFiles& files,
+                                          const HipDrafterOptions& options);
+  ~HipDrafter() override;
+  HipDrafter(const HipDrafter&) = delete;
+  HipDrafter& operator=(const HipDrafter&) = delete;
+
+  void AppendContext(std::span<const float> tap_rows,
+                     std::uint32_t first_position) override;
+  void Truncate(std::uint32_t n) override;
+  std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
+                               std::uint32_t n, DraftHost& host) override;
+  std::size_t BlockSize() const override;
+
+  std::size_t ContextLength() const;
+  std::size_t ContextLimit() const;
+  // Rows 1..n of the last Propose after output_norm, [n][hidden] FP32: what
+  // the target's head read (the "hidden" of the tiny capture).
+  const std::vector<float>& LastHidden() const;
+  const DflashConfig& config() const;
+  const HipDrafterOptions& options() const;
+  const HipDrafterReport& report() const;
+  // Blocks until the device finished all queued work (timing).
+  void Synchronize();
+
+private:
+  struct Impl;
+  explicit HipDrafter(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace muse_glimmer

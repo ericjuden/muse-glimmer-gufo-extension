@@ -196,6 +196,70 @@ the compute host's CPU with no device visible.
 `tools/dev/check.sh lint`: ok (53 files). The experimental `WeightUpload`
 header is allow-listed for `hip/device_model.hip` only.
 
+## Package Q2 (GGUF K-quant engine, release 0.3.0)
+
+Branch `q4/engine`. No HIP code of this engine has run. "compiled" means
+built for gfx1151 in the in-tree build (every manifest target, 24 jobs,
+32 GiB cap) and, for the provider module, through the SDK route
+(`gufo extension install` into an empty store and HOME, no GPU visible).
+"cpu-tested" means it ran on the compute host's CPU with no device visible.
+Details: [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md) "GGUF graph",
+[HARDWARE.md](HARDWARE.md) "Q4", `third_party/gufo-qwen-kernels/README.md`.
+
+| Item | State |
+| --- | --- |
+| `gguf/gguf_config.*`, `gguf/gguf_files.*`: every `muse-glimmer.*` key checked or refused, all 731 tensors by name, shape, type and size; accepted types F32, Q8_0, Q4_K, Q5_K, Q6_K; sliding pattern scalar or array | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: tiny GGUF images built in the test, 18 refused mutations and a truncated file; `gguf_files_real`: the UD-Q4_K_XL file opens with 731 tensors, F32 313, Q4_K 410, Q5_K 8, 15,865,108,480 weight bytes, the official configuration) |
+| `gguf/gguf_plan.*`: 64-row chunks in 16-row groups, sliding first key, FP32 RoPE tables, memory claim | written, compiled, cpu-tested (`muse_glimmer.gguf_files`: chunks, `FirstKey` against llama.cpp's STANDARD mask (window 8, positions 0-39; window 2048 end points), RoPE recurrence, memory numbers) |
+| Memory claim (computed): Q4 file 16.341 GB at 8192, 17.662 GB at 32768; Q5 file 22.252 GB, Q6 file 26.728 GB at 8192; logged before any allocation | written, cpu-tested (arithmetic) |
+| `third_party/gufo-qwen-kernels/` (Gufo v0.41.0 `06aea4c`, MIT): block decode, sixteen-row exact K-quant GEMM (wave64, the donor's options), quant and dense GEMV; test-only `ggml_dequant` | written, compiled, cpu-tested (`muse_glimmer.gguf_kquant_cpu`: the vendored decode equals the llama.cpp transcription and the vendored CPU dequantizer bit for bit on random, all-0xFF and all-zero blocks of Q4_K, Q5_K, Q6_K and Q8_0; CPU mirrors of the kernel's accumulation within 2e-6 of a double product; `gguf_kquant_cpu_real`: the 8 (type, shape) classes of the UD-Q4_K_XL file at the first, middle and last rows, and 64 rows of `token_embd` and `output`, decode bit-exact, mirrors within 2.1e-8 of the double product) |
+| `gguf/hip/gguf_ops.*`: embedding decode and norm, RMS and per-head norms, RoPE (NORM), K/V write (binary16 or FP32), attention (per row and head, FP32 online softmax, 64-key tiles), gate, SwiGLU, soft-cap, softmax, argmax, `KQuantMatmul` | written, compiled |
+| `gguf/hip/gguf_device_model.*`: 731 tensors allocated first, the claim printed, then uploaded as stored through `WeightUpload` (descriptor only, no mapping); drain on failure | written, compiled |
+| `gguf/hip/gguf_engine_hip.*` (`GgufEngine : Engine, DraftHost`, `CreateGgufEngine`): llama.cpp b11719 graph, FP32 residual, binary16 K/V with truncate, 52-bit taps, overrides, `HeadReadout`, `AllLogits` for appends up to 64 rows, `EmbedRows` (normed), `RawEmbedRows` (drafter input), `HeadArgmax` (no norm, scale or cap), context 1..32768 (default 8192) | written, compiled |
+| G-inv (one instantiation, 16-row groups, per-row attention and norms) | written, compiled; checked on the device by `gpu.q4_tiny` and `gpu.q4_kernels` (not run) |
+| `muse_glimmer_q4_probe` | written, compiled |
+| `muse_glimmer.gpu.q4_tiny` (K1 1e-4 with greedy equal, G-inv 1/5/16/24/mixed, truncate, DraftHost checks) | written, compiled; exits 77 without Q3's tiny GGUF fixture |
+| `muse_glimmer.gpu.q4_kernels` (K2 1e-5 per class, row independence; grouped and GEMV bits reported) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_GGUF` |
+| `muse_glimmer.gpu.q4_parity` (dump for `compare_reference.py`, Q-T4 checked in the test) | written, compiled; exits 77 without the GGUF and the q4v1 capture |
+| UD-Q5_K_XL and UD-Q6_K_XL: only accepted types (Q5: F32 313, Q8_0 164, Q5_K 104, Q6_K 150, 21,776,505,088 weight bytes; Q6: F32 313, Q8_0 314, Q6_K 104, 26,252,249,088 bytes) | cpu-tested: `gguf_files_real` and `gguf_kquant_cpu_real` pass on each file (9 and 6 (type, shape) classes, decode bit-exact; `docs/evidence/ctest-q4-engine-real-{q4,q5,q6}.log`); the engine itself is not run on them |
+| In-tree build of every manifest target | compiled, no warning from the new files (`docs/evidence/build-q4-engine.log`; the last build is incremental after clang-format, `build-q4-engine-full.log` the full one before it) |
+| `tools/dev/cpu-tests.sh` (`ctest -L cpu -R '^muse_glimmer\.'`, no device visible, `GUFO_MUSE_GLIMMER_GGUF` = the Q4 directory): 19 of 19 passed (the 15 of 0.2.0 plus `gguf_files`, `gguf_files_real`, `gguf_kquant_cpu`, `gguf_kquant_cpu_real`) | cpu-tested (`docs/evidence/ctest-q4-engine.log`) |
+| SDK-route install (provider module with the GGUF engine and the vendored kernels) | compiled (`docs/evidence/sdk-install-q4-engine.log`) |
+| `tools/dev/check.sh lint`, clang-format 21 over every C++ file outside `third_party/` | clean (`docs/evidence/lint-q4-engine.log`, `format-q4-engine.log`) |
+| Device timing, memory actually used, K1, K2, G-inv, Q-T1 to Q-T5 | not run |
+
+## Package Q7 (DFlash drafter on the device, release 0.3.0)
+
+Branch `q4/draft-hip` = `q4/engine` + `q4/draft-core` + `q4/runner` (Q5 had
+landed, so its factory seam is wired here) + this package. **No HIP code of
+the drafter has run.** Labels as in "Package Q2" above. Details:
+[HARDWARE.md](HARDWARE.md) "Q4 drafter", [MODEL-CONTRACTS.md](MODEL-CONTRACTS.md)
+"DFlash drafter".
+
+| Item | State |
+| --- | --- |
+| `draft/hip/drafter_plan.*`: memory claim (weights as stored, binary16 K/V 20,480 B per position for context + 16 rows, RoPE tables, one 64-row chunk and one 16-row block of activations); 1,806,392,320 B (1.806 GB) at 8192, 2.322 GB at 32768 | written, compiled, cpu-tested (`muse_glimmer.dflash_plan`; `dflash_plan_real` reads the released file's 1,618,131,968 tensor bytes) |
+| `draft/hip/hip_drafter.*` (`HipDrafter : Drafter`, `CreateHipDrafter`): 58 tensors allocated first, claim printed, uploaded as stored (`WeightUpload::CopyMapped`); `AppendContext` (fc, enc.output_norm, per-layer K with k norm and NEOX RoPE at the target position, V) with `Truncate`; `Propose` ([anchor, mask x n], 5 layers non-causal over the windowed context, output_norm, `DraftHost::HeadArgmax`); binary16 K/V (FP32 option); input rows raw `token_embd` (`GgufEngine::RawEmbedRows`) by default, the normed rows as an option | written, compiled |
+| `draft/hip/draft_ops.*`: NEOX RoPE, non-causal block attention (per row and head, 64-key tiles, FP32 online softmax) | written, compiled |
+| Every drafter projection through the vendored sixteen-row kernel (`gguf_ops::KQuantMatmul`, one launch per 16-row group); no hipBLASLt | written, compiled; row independence checked on the device by `gpu.dflash_tiny` (not run) |
+| `gguf/runner_seams.cpp` (Q5's seam): `OpenGgufFiles` + `CreateGgufEngine`, `DflashFiles::Open` + `CreateHipDrafter`, tap layers checked against the file, 20 KiB per position reported | written, compiled (both `__has_include` blocks are live in this tree) |
+| `DflashFiles::mapped_regions()` (Q4's binder, one accessor) | written, compiled |
+| `muse_glimmer.gpu.dflash_tiny` (device vs CPU reference and capture, FP32 and binary16 K/V; bitwise state, chunking, truncation; misuse; D1 on the tiny pair at maxima 1-3 and FP32 device vs CPU reference counters) | written, compiled; part 2 exits 77 without Q3's `tests/fixtures/tiny/tiny_q4.gguf` |
+| `muse_glimmer.gpu.dflash` (D1: 8 frozen prompts x 64 tokens at maxima 4 and 15; D2: tool prompt at 15, >= 4 accepted per round; `--bench` maxima 0, 3, 4, 8, 15 on prose and tool; `--embed normed`, `--kv f32`) | written, compiled; exits 77 without `GUFO_MUSE_GLIMMER_GGUF`, `_Q4_REFERENCE` (with `draft_llama.json`) and `_TOKENIZER` |
+| In-tree build of every manifest target; CPU tests of Q2, Q4 and Q5 on this branch; SDK route | see "Q7 build and tests" below |
+| D1, D2, drafted speed, acceptance, device memory of the drafter | not run |
+
+### Q7 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24; logs in
+`docs/evidence/*-q4-draft-hip.*`.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target: 33, incl. `gufo_muse_glimmer_hip`, `muse_glimmer_gpu_dflash_tiny_test`, `muse_glimmer_gpu_dflash_test`, `muse_glimmer_dflash_plan_test`) | compiled, exit 0, no warning from the extension's files |
+| SDK route (`tools/dev/sdk-install.sh`, empty store and HOME, no GPU): the provider module with `draft/hip/*` | compiled, exit 0 (`Installed muse_glimmer 0.3.0`); the module defines `CreateHipDrafter` and `DflashFiles::Open` and leaves no extension symbol undefined; `gufo diagnose` lists `muse_glimmer`, `muse_glimmer_jlens`, `muse_glimmer_gguf` available. `gufo extension install` builds no test targets, so the GPU tests are compiled in-tree only |
+| CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory given) | cpu-tested: 25 of 27 passed, 2 skipped (`weight_map_real`, `lens_file_real`: their directories were not given); Q2's `gguf_files`(+real), `gguf_kquant_cpu`(+real), Q4's `dflash_files`(+real), `dflash_reference_tiny`, `speculation`, Q5's `gguf_session`, `chat_template_gguf`, and this package's `dflash_plan`(+real) all pass |
+| lint (`tools/dev/check.sh lint`), clang-format 21 on this package's new files | clean |
+
 ## Model facts used (config.json at revision 1297fd7d)
 
 52 text layers `[sliding x3, full]`, hidden 6656, 32 x 128 query heads, 2 KV

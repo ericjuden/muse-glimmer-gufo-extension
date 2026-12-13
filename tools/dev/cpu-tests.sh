@@ -3,8 +3,8 @@
 # private runtime tree, with no GPU visible and a 16 GiB memory cap.
 #   W=<work root> sh tools/dev/cpu-tests.sh [extra ctest args]
 # Tests that need weights or captures skip (exit 77) unless
-# GUFO_MUSE_GLIMMER_MODEL, GUFO_MUSE_GLIMMER_TOKENIZER, GUFO_MUSE_GLIMMER_REFERENCE
-# or GUFO_MUSE_GLIMMER_LENS are set in the environment.
+# GUFO_MUSE_GLIMMER_MODEL, GUFO_MUSE_GLIMMER_TOKENIZER, GUFO_MUSE_GLIMMER_REFERENCE,
+# GUFO_MUSE_GLIMMER_LENS or GUFO_MUSE_GLIMMER_GGUF are set in the environment.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/host-env.sh"
@@ -18,4 +18,5 @@ exec flock -w 3600 "$LOCKS/ref.lock" \
   GUFO_MUSE_GLIMMER_TOKENIZER="${GUFO_MUSE_GLIMMER_TOKENIZER:-}" \
   GUFO_MUSE_GLIMMER_REFERENCE="${GUFO_MUSE_GLIMMER_REFERENCE:-}" \
   GUFO_MUSE_GLIMMER_LENS="${GUFO_MUSE_GLIMMER_LENS:-}" \
+  GUFO_MUSE_GLIMMER_GGUF="${GUFO_MUSE_GLIMMER_GGUF:-}" \
   ctest --test-dir "$B" -L cpu -LE 'gpu|hip|npu' -R '^muse_glimmer\.' --output-on-failure "$@"

@@ -13,6 +13,17 @@ step). Only 127.0.0.1 is ever used. The script starts its own server unless
 
     serving_check.py --gufo-bin GUFO --extensions-dir DIR --model-dir DIR \
         --out OUT_DIR [--context 8192] [--port 8747]
+
+Release 0.3.0 (the quantized model, provider muse_glimmer_gguf): --model-dir is
+then the GGUF directory (or file) and --model the served model id
+muse-glimmer-30b-ud-q4-k-xl; --draft-max N passes --muse-draft-max N (0 is
+drafting off), --draft-model and --tokenizer-dir pass --muse-dflash and
+--muse-tokenizer. A tool-prompt request (tool definitions in the system text,
+one turn that calls for a call; the native `tools` field is refused in this
+release, and a request using it is checked to be a client error) runs always.
+--compare-with RECEIPT requires the greedy texts of the plain and the tool
+request to equal those of an earlier receipt: run once with --draft-max 0 and
+once with drafting, to check that drafting does not change the output.
 """
 from __future__ import annotations
 
@@ -32,6 +43,25 @@ from pathlib import Path
 MODEL = "muse-glimmer-30b"
 DEFAULT_PORT = 8747
 LOOPBACK = "127.0.0.1"
+
+
+TOOL_SYSTEM = (
+    "You can call tools. To call one, write a line of the form\n"
+    "<call name=\"TOOL\">{JSON arguments}</call>\nand nothing else.\n"
+    "Tools:\n"
+    "- get_weather: {\"city\": string, \"unit\": \"celsius\" | \"fahrenheit\"}. "
+    "Current weather of a city.\n"
+    "- search_files: {\"pattern\": string, \"directory\": string}. "
+    "Find files whose name matches a glob pattern."
+)
+TOOL_PROMPT = [
+    {"role": "system", "content": TOOL_SYSTEM},
+    {"role": "user", "content": "What is the weather in Lisbon, in celsius?"},
+]
+NATIVE_TOOLS = [{"type": "function", "function": {
+    "name": "get_weather", "description": "Current weather of a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}},
+                   "required": ["city"]}}}]
 
 
 def wait_ready(base: str, process, timeout: float) -> float:
@@ -110,6 +140,12 @@ def main() -> int:
     parser.add_argument("--model-dir", type=Path)
     parser.add_argument("--base-url", help="an already running loopback server")
     parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--draft-max", type=int,
+                        help="pass --muse-draft-max N to the server it starts (0 turns drafting off)")
+    parser.add_argument("--draft-model", type=Path, help="pass --muse-dflash FILE")
+    parser.add_argument("--tokenizer-dir", type=Path, help="pass --muse-tokenizer DIR")
+    parser.add_argument("--compare-with", type=Path,
+                        help="an earlier receipt: the greedy texts must be equal (draft on against off)")
     parser.add_argument("--context", type=int, default=8192)
     parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--image", type=Path,
@@ -143,13 +179,17 @@ def main() -> int:
              # Muse-Glimmer keeps no restorable cache state (runner.cpp), so Gufo 0.41.0's RAM
              # prompt cache would get a zero grant and refuse the load; serve without RAM checkpoints.
              "--cache-ram-bytes", "off",
-             "--muse-ctx", str(args.context)],
+             "--muse-ctx", str(args.context)]
+            + (["--muse-draft-max", str(args.draft_max)] if args.draft_max is not None else [])
+            + (["--muse-dflash", str(args.draft_model)] if args.draft_model else [])
+            + (["--muse-tokenizer", str(args.tokenizer_dir)] if args.tokenizer_dir else []),
             stdout=log, stderr=subprocess.STDOUT,
             env={**os.environ, "GUFO_EXTENSIONS_DIR": str(args.extensions_dir)},
         )
     args.out.mkdir(parents=True, exist_ok=True)
     receipt = {"schema": "muse_glimmer.serving-check.v1", "status": "running",
                "model": args.model, "context": args.context, "base": base,
+               "draft_max": args.draft_max,
                "max_tokens": args.max_tokens, "checks": {}, "timings_s": {}}
 
     def save():
@@ -236,7 +276,32 @@ def main() -> int:
         receipt["timings_s"]["prefill_long_request"] = round(took, 3)
         receipt["prefill_long"] = {"usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
                                    "server_timing": server_timing}
-        # 7. optional: one image chat request (image input on)
+        # 7. a tool-calling prompt: the tool definitions are system text (this release refuses the
+        # native `tools` field), the turn calls for a call. The drafter is expected to do best here.
+        status, text, took, _ = post(base, {"model": args.model, "stream": False, "temperature": 0,
+                                            "max_tokens": 96, "messages": TOOL_PROMPT}, args.timeout)
+        require(status == 200, "tool_prompt_status_200", text[:300] if status != 200 else None)
+        body = json.loads(text)
+        tool_text = body["choices"][0]["message"]["content"]
+        require(bool(tool_text), "tool_prompt_has_text")
+        receipt["timings_s"]["tool_prompt_request"] = round(took, 3)
+        receipt["tool_prompt"] = {"usage": body.get("usage", {}), "gufo_timings": body.get("timings"),
+                                  "finish_reason": body["choices"][0].get("finish_reason"),
+                                  "text": tool_text[:600],
+                                  "text_sha256": hashlib.sha256(tool_text.encode()).hexdigest()}
+        # and the native field is refused, with a message that says why
+        status, text, _, _ = post(base, {"model": args.model, "stream": False, "max_tokens": 8,
+                                         "messages": question, "tools": NATIVE_TOOLS}, args.timeout)
+        require(400 <= status < 500 and "tool" in text.lower(), "native_tools_refused_clearly",
+                f"status {status}: {text[:200]}")
+        # 8. draft on against draft off: greedy texts must equal those of the earlier receipt
+        if args.compare_with:
+            earlier = json.loads(args.compare_with.read_text())
+            for key in ("nonstream", "tool_prompt"):
+                require(earlier.get(key, {}).get("text_sha256") == receipt[key]["text_sha256"],
+                        f"greedy_text_equals_{args.compare_with.name}_{key}",
+                        f"draft_max {earlier.get('draft_max')} against {args.draft_max}")
+        # 9. optional: one image chat request (image input on)
         if args.image:
             import base64
             mime = "image/jpeg" if args.image.suffix.lower() in (".jpg", ".jpeg") else "image/png"

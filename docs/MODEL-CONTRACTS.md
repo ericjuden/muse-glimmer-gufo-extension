@@ -235,3 +235,369 @@ window split is load-bearing.
 `model.vision_adapter.fc{1,2}.weight` and `model.vision_projection.weight` are
 in shard 2 (about 0.14 GB). The device reads each tensor with `pread` in
 chunks of at most 16 MiB and uploads it once, on the first image request.
+
+## GGUF graph (release 0.3.0, the K-quant engine)
+
+Own work (MIT). Specification: llama.cpp tag `b11719` (commit `5aeac37a3`,
+MIT). File and line numbers below refer to that tag; nothing is copied into a
+provider source. Implemented on the device by `src/muse_glimmer/gguf/hip/`
+(`gguf_engine_hip.hip`, `gguf_ops.hip`) over the stored K-quant blocks;
+bound by `src/muse_glimmer/gguf/gguf_{config,files}.*`. Evidence label:
+**read** (from the source) unless marked **measured**.
+
+### Metadata and tensors
+
+| Item | llama.cpp b11719 | Engine |
+| --- | --- | --- |
+| Keys read | `src/models/muse-glimmer.cpp:3-19` (rms eps, sliding window, optional soft-cap, logit scale, optional `rope.freq_base_swa`, sliding pattern default 4) plus the common keys of `llama_model_base` | `ParseGgufConfig` accepts exactly these under `muse-glimmer.` (plus `vocab_size`, `rope.dimension_count`); any other `muse-glimmer.*` key or any unknown prefix is refused; `general.*`, `tokenizer.*`, `quantize.*` are accepted |
+| Sliding pattern | `src/llama-model.cpp:3905-3912` reads a per-layer bool array first, else a scalar `n`; `src/llama-hparams.cpp:14-15`: `is_swa = n == 0 \|\| il % n < n - 1` | both forms; the unsloth file has the scalar 4 (**measured**), the b11719 converter writes the array (`conversion/muse_glimmer.py:51`); layer `l` is full attention when `l % 4 == 3` |
+| Tensors | `src/models/muse-glimmer.cpp:21-55`: `token_embd`, `output_norm`, `output` and 14 per layer | 731 = 3 + 14 x 52 checked by name, dimensions (ggml order), type and byte size; matrices Q4_K, Q5_K, Q6_K or Q8_0, norm weights F32; the UD-Q4_K_XL file is Q4_K 410, Q5_K 8 (`output.weight`, `blk.45-51.attn_output`), F32 313 (**measured**) |
+| Norm weights | `conversion/muse_glimmer.py:31-33, 54-56`: the four layer norms are stored as `1 + w`, the final norm as `w` | used as stored: `x * r * w_stored` for every norm |
+| Q/K norm weights | `conversion/muse_glimmer.py:64-76`: `attn_q_norm` = `qk_scale_factor` (3.87) in every element, `attn_k_norm` = ones, both synthesized | read from the file and applied as weights (never assumed) |
+| Q/K row order | `conversion/muse_glimmer.py:14-23, 58-62`: Q and K rows un-permuted from HF's rotate_half layout to ggml's NORM (interleaved) layout; `src/llama-model.cpp:3461, 3509-3534` (`llama_model_rope_type`) gives MUSE_GLIMMER `LLAMA_ROPE_TYPE_NORM` | RoPE on adjacent pairs `(x[2i], x[2i+1])` |
+
+### Graph (per position; `x` is the FP32 residual stream)
+
+1. **Input row** (`muse-glimmer.cpp:68-70`): the `token_embd` row
+   dequantized, then a weightless RMS norm with `f_norm_rms_eps` (1e-5); no
+   embedding scale. Embedding overrides replace this normed row.
+2. **Attention block** (`:85-150`): `h = rms(x) * attn_norm` (`:91`;
+   `llama-graph.cpp:1728, 1741`); `q, k, v = h Wq, h Wk, h Wv` (`:98`) and
+   `gate = h Wgate` from the same `h` (`:102`); per head
+   `q = rms(q) * attn_q_norm`, `k = rms(k) * attn_k_norm`, eps 1e-5
+   (`:107-108`); RoPE on q and k only where `is_swa(il)` (`:87-88,
+   112-124`), base `rope_freq_base_train_swa` there (`llama-model.cpp:2748-2750`;
+   the file has no `freq_base_swa`, so 500000); scores `q.k * head_dim^-0.5`
+   (`:76`), causal, and on sliding layers keys with `p - key >= 2048` masked
+   (`llama-hparams.h:513-517`, STANDARD: a query at `p` sees keys
+   `max(0, p - 2047)..p`); query head `h` reads KV head
+   `h / (heads / kv_heads)`; the attention output is multiplied by
+   `sigmoid(gate)` (`:132-134`; `ggml-cpu/vec.h:936`: `1 / (1 + expf(-x))`)
+   **before** `Wo` (`:137`); then `rms(o) * attn_post_norm` with eps
+   **1e-8 fixed in code** (`:62-63, 141-142`), added to `x` (`:150`).
+3. **FFN block** (`:153-170`): `y = rms(x) * ffn_norm` (eps 1e-5),
+   `down(silu(gate(y)) * up(y))` (`:158-163`, `LLM_FFN_SILU` + `LLM_FFN_PAR`
+   = `ggml_swiglu_split`, `llama-graph.cpp:1988`; `silu(x) = x / (1 + expf(-x))`,
+   `ggml-cpu/vec.h:1065-1067`), `rms(.) * ffn_post_norm` with eps 1e-8
+   (`:166-167`), added to `x` (`:170`). Tap `l` is this `x` (`l_out`).
+4. **Head** (`:177-196`): `rms(x) * output_norm` (eps 1e-5, `:180`),
+   `output` (`:185`), `* f_logit_scale` (0.19611613, `:186`), then
+   `* (1/20)`, `tanh`, `* 20` (`:189-193`).
+5. **RMS norm form** (`ggml-cpu/ops.cpp:4211-4218`): sum of `x*x` products
+   (FP32 products) accumulated in double, `mean = (float)(sum / n)`,
+   `scale = 1/sqrtf(mean + eps)`, `y = x * scale`; the weight is a separate
+   multiply (`llama-graph.cpp:1741`). The engine does the same per row, with a
+   fixed tree order for the double sum.
+6. **RoPE angles** (`ggml-cpu/ops.cpp:6257-6288`, ext_factor 0, freq_scale
+   1, attention factor 1): `theta_scale = powf(base, -2/head_dim)`, `theta`
+   starts at the position and is multiplied by `theta_scale` once per pair,
+   `cosf`/`sinf` in FP32. The engine builds the same FP32 table on the host
+   (`gguf_plan.cpp` `RopeTables`).
+7. **K/V cache**: llama.cpp's default cache type is F16 for K and V
+   (`common/common.h:348`, `src/llama-context.cpp:4002`); the engine stores
+   binary16 (round to nearest even) by default, FP32 as a test option.
+
+`t_layer_inp[il] = inpL` (`:79-80`) is the layer input llama.cpp exposes for
+speculative drafts; the engine's taps are layer outputs, so the drafter's
+"layer input of layer l + 1" is tap `l`.
+
+### Differences from the transformers graph (`## Graph` above)
+
+| Point | transformers 5.17.0 (BF16) | GGUF graph (llama.cpp, this engine) | Effect |
+| --- | --- | --- | --- |
+| Weights | BF16 | K-quant blocks (Q4_K, Q5_K; Q6_K, Q8_0 accepted) computed on as stored | quantization error; the drift against `v1` is reported, not gated |
+| Activations | BF16 at every rounding point, FP32 inside norms and softmax | FP32 everywhere in this engine (llama.cpp CPU: FP32 activations, F16 K/V, and its matmuls quantize the activation side to the weight's dot type) | the GGUF capture `q4v1` is the reference, not `v1` |
+| RoPE layout | rotate_half (`i` with `i + 64`) | interleaved pairs, Q/K rows permuted by the converter | the same function of the same weights |
+| Layer norms | `x * r * (1 + w)` | `x * r * w_stored`, `w_stored = 1 + w` folded at conversion | rounding of `1 + w` to F32 once |
+| Q scale | weightless norm, then `* qk_scale_factor` | per-element norm weight 3.87 | the same product in FP32 |
+| Post-norm eps | `post_norm_eps` from config (1e-8) | 1e-8 fixed in code | none for this model |
+| Sliding pattern | `layer_types` | scalar 4 or bool array | none |
+| K/V | BF16 | binary16 (FP32 option) | about 1e-3 relative on K/V entries |
+| Soft-cap | each step rounded to BF16 | FP32 | ties less likely |
+| Embedding | BF16 table, norm in FP32 | Q4_K row dequantized exactly, norm in FP32 | quantization error |
+
+### What the engine adds (not in llama.cpp)
+
+- Every projection runs through the vendored Gufo sixteen-row K-quant kernel
+  on groups of sixteen rows (a shorter append is padded); attention is one
+  work-group per (row, head) with FP32 online softmax over fixed 64-key tiles
+  starting at the row's first visible key; norms are one work-group per row
+  with a fixed tree. A row's bits therefore depend only on its position and
+  the cached keys and values (G-inv, `docs/HARDWARE.md`).
+- `HeadArgmax` (DraftHost) is `output.weight` alone on rows that are already
+  normed: no final norm, no logit scale, no soft-cap (both monotonic), lowest
+  id on ties.
+
+## DFlash drafter (release 0.3.0, package Q4 draft-core)
+
+Specification: llama.cpp b11719 (commit `5aeac37a3`, MIT), read from a shallow
+clone; every item cites file and line there (`src/models/dflash.cpp` is written
+`dflash.cpp`, `common/speculative.cpp` `speculative.cpp`). Cross-read with Gufo
+v0.41.0 (`06aea4c`, MIT): `src/models/qwen/dflash_weights.cpp`,
+`src/models/qwen/hip/dflash/{batch,executor}.cpp` and
+`src/families/qwen/kernels/dflash_kernels.hip`. Implemented by
+`src/muse_glimmer/draft/dflash_reference.cpp` (test only, FP32 CPU; double
+accumulation inside dot products and norms) and checked against
+`tests/fixtures/tiny_dflash/dflash_capture_fp32.safetensors`, an FP32 torch graph
+written from the same lines (`tools/reference/make_tiny_dflash.py`; test
+`muse_glimmer.dflash_reference_tiny`). The device drafter (package Q7) must
+reproduce this graph.
+
+Evidence labels: **read** = taken from the source named; **measured** = run on
+the tiny fixture or read from the released file's header; **assumed** = not
+checked. No GPU or real-weight drafter run exists yet: everything below about
+the released drafter is **read** (source) or **measured** (header only).
+
+### The file (`dflash-kquant.gguf`, measured: header read with gguf-py)
+
+`general.architecture` is `dflash`; 33 metadata keys, 58 tensors, 1,631,205,312
+bytes of which 1,618,131,968 are tensors (the rest is header and the tokenizer
+copy). Keys the binder checks (`src/muse_glimmer/draft/dflash_files.cpp`):
+`dflash.block_count` 5, `embedding_length` 6656, `feed_forward_length` 19968,
+`attention.head_count` 32, `head_count_kv` 8, `key_length` = `value_length` 128,
+`rope.freq_base` 500000, `attention.layer_norm_rms_epsilon` 1e-5,
+`block_size` 16, `target_layers` INT32 [2, 14, 26, 38, 50],
+`attention.sliding_window` 2048, `sliding_window_pattern` BOOL [true x 5],
+`tokenizer.ggml.mask_token_id` 201818 (the tokenizer arrays are a copy of the
+target's). Keys that would change the graph are refused when present
+(`conv_kernel_size`, `conv_group_size`, `selector_*`, `attention.scale`,
+`attention.value_scale`, `embedding_scale`, `logit_scale`,
+`final_logit_softcapping`, `rope.dimension_sections`, `rope.dimension_count`
+other than the head size, `hyper_connection.count`, `lilicorr.*`,
+`attention.causal` true, `sample_from_anchor` false, `hidden_activation` other
+than silu); the released file has none of them.
+
+Tensors (GGUF `ne` = [contraction width, output rows]): `fc.weight` Q4_K
+[33280, 6656]; `enc.output_norm.weight` and `output_norm.weight` F32 [6656];
+per block `b` in 0..4: `attn_norm`, `ffn_norm` F32 [6656], `attn_q` Q4_K
+[6656, 4096], `attn_k` Q4_K [6656, 1024], `attn_v` Q6_K [6656, 1024],
+`attn_output` Q4_K [4096, 6656], `attn_q_norm`, `attn_k_norm` F32 [128],
+`ffn_gate`, `ffn_up` Q4_K [6656, 19968], `ffn_down` Q6_K [19968, 6656]. There is
+no embedding, no head, no convolution, no selector and no post norm: this is
+plain DFlash, which borrows the target's embedding and head
+(`dflash.cpp:126` and `:246` make both optional; the released file has neither).
+Every contraction width is a multiple of 256.
+
+### The graph (read)
+
+All of it is `llama_model_dflash::graph<false>` (`dflash.cpp:806-1065`) and the
+driver `common_speculative_impl_draft_dflash` (`speculative.cpp:982-1420`). Two
+inputs reach the drafter: context features (the "injection" pass,
+`dflash.cpp:845-915`) and the noise block (`dflash.cpp:917-1065`).
+
+1. **What `target_layers` index.** The GGUF values are layer-INPUT indices: the
+   converter writes the transformers ids plus one (`conversion/muse_glimmer.py:171-173`,
+   comment "refers to the inputs going into the ith layer, which come from the
+   (i-1)th layer's output"). The target records them per layer as
+   `res->t_layer_inp[il] = inpL` at the top of layer `il`
+   (`muse-glimmer.cpp:80`), and the drafter enables them with
+   `llama_set_embeddings_layer_inp(ctx_tgt, target_layer_ids[k], true)`
+   (`speculative.cpp:1133`). So [2, 14, 26, 38, 50] are the outputs of decoder
+   layers 1, 13, 25, 37, 49 = the engine's tap definition (tap l = residual after
+   layer l, `engine.hpp`). `DflashConfig::TapLayers()` is `index - 1`. Gufo does
+   the same normalization (`dflash_weights.cpp:257-289`, "GGUF target_layers are
+   layer-input indices ... normalize N to zero-based N - 1").
+2. **Feature fusion.** One row per target position: the five hidden rows
+   concatenated in `target_layers` order, `n_embd_enc = 5 * 6656 = 33280` floats
+   (`speculative.cpp:1229-1236`, layer `k` at offset `k * n_embd_tgt`;
+   `dflash.cpp:54`). Then `inp_g = fc(features)` (`dflash.cpp:856`, no bias, no
+   scale in this file) and `inp_g = rms_norm(inp_g) * enc.output_norm.weight`
+   with eps `layer_norm_rms_epsilon` (`dflash.cpp:857`; `build_norm` is
+   `ggml_rms_norm` then the weight multiply, `llama-graph.cpp:1720-1750`). The
+   features are the target's raw residual rows, FP32, with no norm applied
+   before `fc` (`norm_before_fc` is not read by this arch).
+3. **How context features enter attention.** Per drafter block `il`:
+   `K = wk . inp_g`, `V = wv . inp_g` (this file has `attn_v`, so V is separate;
+   `dflash.cpp:863-865`), reshaped to [128, 8 KV heads, tokens]; `K` gets the
+   per-head RMS norm with `attn_k_norm` (`dflash.cpp:870`); `V` gets no norm
+   (the V norm exists only for the shared-KV variant, `dflash.cpp:871-873`); `K`
+   gets NEOX RoPE at the TARGET position of the row (`dflash.cpp:874`, positions
+   `speculative.cpp:1243-1244`, `{p, p, p, 0}` with `p` the target position);
+   K and V are written into the drafter's KV cache at that position
+   (`dflash.cpp:884-903`). No query is computed for context rows. The context
+   rows are the verified prefix: every target position below the anchor.
+   RoPE: type NEOX (`llama-model.cpp:3624-3630`: DFLASH with no `rope.dimension_sections`
+   is NEOX), `n_rot` = 128 (full head: `llama-model.cpp:1520-1522`, no
+   `rope.dimension_count`), base 500000, scale 1, no YaRN: pairs (i, i + 64),
+   `theta_i = position * 500000^(-2 i / 128)`; this applies to every drafter
+   layer (unlike the target, which is NoPE on its global layers,
+   `muse-glimmer.cpp:87-88`).
+4. **Block input.** The noise block is `[anchor, mask x n]`, `n + 1` tokens at
+   positions `position .. position + n`, where `position` is the anchor's
+   position, the next free target position (`speculative.cpp:1297-1301`;
+   `pos0 = slot.prompt.tokens.pos_next()` and `id_last = slot.sampled`,
+   `server-context.cpp:3497-3498`, with the comment "slot.prompt is not yet
+   expanded with the `id` token"). The mask id is the drafter file's
+   `tokenizer.ggml.mask_token_id` (`speculative.cpp:1072`, 201818). The input row
+   is `token_embd[id]` of the TARGET (`dflash.cpp:947`; the drafter has no
+   embedding) multiplied by `embedding_scale` only if the drafter file carries
+   one (`dflash.cpp:948-950`; the released file does not): **no scale and no
+   norm**. The target's own layer-0 input is that row after a weightless RMS norm
+   (`muse-glimmer.cpp:68-70`); the drafter does not apply it (see Deviations in
+   the plan file, and the hypothesis to try if D2 acceptance is low).
+   The block length is `n + 1`, not the block size: a proposal of `n` is not a
+   prefix of a proposal of `n + 1`, because the block attends to itself.
+5. **Mask and window.** The drafter context sets `causal_attn = false`
+   (`speculative.cpp:1138`; the optional key `dflash.attention.causal` defaults
+   to false, `:1055`). With `non_causal_type` ALL (`llama-hparams.h:192`) the
+   cache mask drops only the sliding window and other sequences, never future
+   cells (`llama-kv-cache.cpp:1680-1707`; the "mask future tokens" branch is
+   `causal` only). A key is masked when `query_position - key_position >=
+   sliding_window` (`llama-hparams.h:515`), so the window is 2048 positions on
+   every block (`sliding_window_pattern` all true, `dflash.cpp:111-113`) and
+   keys after the query are always visible: every block row sees the whole
+   block (including later mask rows) plus the context positions in
+   `(query - 2048, anchor)`. Gufo's kernel is the same rule
+   (`dflash_kernels.hip:116-200`: history from `current_pos + 1 - window`,
+   `query_position - position < sliding_window` for history,
+   `|distance| < sliding_window` inside the block). Attention scale
+   `1/sqrt(128)` (`dflash.cpp:826`, `f_attention_scale` unset); GQA 32 query
+   heads over 8 KV heads, consecutive query heads share a KV head.
+6. **One block layer** (`dflash.cpp:955-1040`): `h = rms_norm(x) * attn_norm`;
+   `q = wq h` [32 x 128], `k = wk h`, `v = wv h` [8 x 128]; `q` and `k` per-head
+   RMS norm with `attn_q_norm` / `attn_k_norm` (`:975-976`), `v` not normed;
+   NEOX RoPE on `q` and `k` at the block positions (`:981-982`); attention over
+   [context K/V in the window, the block's own K/V] with the mask of item 5
+   (`:989`; the block's K/V are also written into the cache by `build_attn`, and
+   are removed again right after the draft decode,
+   `server-context.cpp:3534`, so the drafter's state between rounds is the
+   context only); `x = x + wo . attention` (`:1007`, no post norm: the file has
+   none, and no `out_scale`); `h2 = rms_norm(x) * ffn_norm` (`:1010`);
+   `ffn = down(silu(gate h2) * up h2)` (`:1020-1025`, `hidden_activation`
+   default silu `:13`); `x = x + ffn` (`:1038`). RMS eps is the file's 1e-5
+   everywhere (Gufo hard-codes 1e-6 for its Qwen drafters; the file's value is
+   used here).
+7. **Output path.** `x = rms_norm(x) * output_norm.weight` (`dflash.cpp:1047`),
+   then the TARGET's `output.weight` (`:1053-1063`), no bias. For plain DFlash
+   the target's output multiplier and soft cap are NOT applied (they run only
+   for the DFlash-2 selector, `:1067-1074`); both are monotonic, so the argmax
+   over the head output is the argmax of the target's logits. The drafter's
+   proposal for block row `i` (1 <= i <= n) is the highest-scoring token of that
+   row (`speculative.cpp:1396-1420`: a top-k 10 sampler, candidate 0, `p_min`
+   default 0 so no confidence cut, `common.h:333`); row 0 (the anchor) is not
+   read. `DraftHost::HeadArgmax` is exactly this (lowest id on ties).
+8. **Draft length and the accept rule.** Drafts per round are at most
+   `block_size - 1 = 15` (`speculative.cpp:1091-1096`, the block is `n_max + 1`
+   rows) and at most `n_ctx - n_tokens - 2` and `n_remaining - 1`
+   (`server-context.cpp:531-534`). The target runs one batch `[sampled, d1 .. dn]`
+   and the sampler picks from each row in turn: row `i` is sampled, the pick is
+   accepted into the sampler, and the loop stops at the first row whose pick
+   differs from `draft[i]`; after all drafts match, one more pick comes from the
+   last row. A draft token is also not accepted after an end-of-generation pick
+   (`sampling.cpp:690-722`, the `break` at `:708`; the server uses it for the
+   non-rejection path, `server-context.cpp:4543`). The output is the sampler's
+   own picks, so it equals undrafted decoding for the same sampler stream. After
+   the round the target and drafter caches are cut to the accepted positions
+   (`server-context.cpp:4623`); the rejected rows' features are never kept, which
+   is what `Drafter::AppendContext` of only the kept rows reproduces.
+9. **What this graph does not have** (Gufo's DFlash-2 does, `dflash_weights.cpp`
+   and `dflash_kernels.hip`): no grouped dynamic convolution (`dflash_grouped_dynamic_conv_kernel`),
+   no selector lattice (`dflash_selector_*`), no draft vocabulary map (`d2t`), no
+   Markov or confidence head (DSpark), no LiLiCorr. The binder refuses a file that
+   carries any of their keys or tensors.
+
+### Interface and layout
+
+`Drafter::AppendContext(rows, first_position)`: `rows` is `[n][5][6656]` floats
+(the engine's FP32 taps of layers 1, 13, 25, 37, 49, row by row, layers in
+`target_layers` order); `first_position` must equal the context length.
+`Propose(anchor, position, n, host)`: the context must hold exactly the
+positions below `position` (the loop appends the accepted rows after every
+round); the block has `n + 1` rows; the result has `n` ids. A device drafter
+keeps, per layer, K (after norm and RoPE) and V of every context position
+(8 x 128 values each; 20 KiB per position in binary16 for the five layers) and
+never stores the block's own K/V.
+
+### On the device (package Q7, `src/muse_glimmer/draft/hip/`)
+
+Written and compiled, not run. The device drafter computes the graph above
+with these choices, each matching llama.cpp b11719 where it has one:
+
+- matrices stay in their stored Q4_K / Q6_K blocks; every projection is the
+  vendored Gufo sixteen-row kernel on FP32 activations (llama.cpp's CPU path
+  quantizes the activation side instead, so the two are not bit-equal);
+- context K (after `attn_k_norm` and NEOX RoPE at the target position) and V
+  are stored as binary16, llama.cpp's default cache type (FP32 as an option);
+  the block's own K/V are written into the same cache past the context and
+  read back (llama.cpp's `build_attn`, item 6), then overwritten by the next
+  round;
+- RoPE angles use ggml's FP32 recurrence (`gguf_plan::RopeTables`), shared
+  with the engine; NEOX pairs `(i, i + 64)`;
+- block row `r` reads keys from `FirstKey(position + r, 2048)` to the last
+  block row (item 5), in 64-key tiles with an FP32 online softmax;
+- input rows are the target's raw `token_embd` rows (item 4) through
+  `GgufEngine::RawEmbedRows`; `DraftEmbedding::kHostContract` switches to the
+  normed rows of `DraftHost::EmbedRows` (the hypothesis for a low D2);
+- `output_norm` rows 1..n go back to the host and through
+  `DraftHost::HeadArgmax` (item 7).
+
+### Tiny fixture (`tests/fixtures/tiny_dflash/`, measured)
+
+Hidden 256, 2 blocks, FFN 512, 2 heads x 128, 1 KV head, 2 target layers (inputs 2
+and 6, so the engine taps layers 1 and 5), block size 4, window 8, mask id 7,
+rope base 500000, eps 1e-5. The matrices are valid random packed blocks (Q4_K;
+Q6_K for `attn_v` and `ffn_down`, as in the real file); the norms are random
+around 1. The target's embedding table (512 x 256), its head and the context
+features are generated on the fly by a splitmix64 stream shared by the Python
+generator and the test, so nothing but the drafter file and the expected outputs
+is stored. Scenarios A to E cover a window-engaged context (20 rows, window 8),
+a short context, the window edge (query at 9 sees keys from 2), n = 1 to 3, and
+truncation. Negative controls (each must miss the capture by more than 100 times
+the 1e-5 gate): window ignored, causal mask inside the block, `enc.output_norm`
+skipped.
+
+## GGUF chat template (release 0.3.0, written by package Q5)
+
+The quantized model's main GGUF carries the chat template as
+`tokenizer.chat_template` (7,167 bytes, SHA-256
+`114f55ebdc1804c1af371197b9fdf2d6bb925966c9dfe46b73782a71bc07965e`; the
+DFlash drafter file carries the same string). The official
+`chat_template.jinja` of meta-models/Muse-Glimmer-30B @ `1297fd7d` is 10,621
+bytes (SHA-256 `a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99`).
+**They are not byte-identical.** Differences found by reading both:
+
+1. The official file starts with a `{# ... #}` comment block (template name,
+   ATEM protocol summary, whitespace note); the GGUF string has none.
+2. The official file is indented over many lines; the GGUF string is the same
+   macros and statements minified onto one line (every tag already uses the
+   `{%- -%}` stripping markers, so the indentation contributes nothing).
+3. The `raise_exception` text in `render_atem` names the template: "Muse
+   Glimmer ATEM chat template ..." (official) against "Onyx ATEM chat
+   template ..." (GGUF). Only an error message differs.
+4. **Two behaviours exist only in the official file (found by the golden
+   test, 2026-12-13): the GGUF string is an older revision.**
+   a. A system message that carries "Reasoning effort: X" (four casings) is
+      rewritten to "Reasoning strength: X" and the template then skips its own
+      `Reasoning strength:` line. The GGUF string never rewrites, and always
+      appends `Reasoning strength: <kwarg or high>.` after the system text.
+      Golden `system-effort-normalised`: official "...Reasoning strength:
+      medium.\n\n# Valid recipients", GGUF "...Reasoning effort:
+      medium.\n\nReasoning strength: high.\n\n# Valid recipients".
+   b. `render_response_format()` (the sentence that states a json_schema
+      `response_format` to the model) does not exist in the GGUF string, so a
+      `response_format` request renders without it. Golden `response-format`.
+   Everything else (the 20 other goldens: text, languages, system,
+   multi-turn, images, the three reasoning efforts, consecutive turns, tool
+   definitions and calls) renders identically to the captured strings and token
+   ids. `muse_glimmer.chat_template_gguf` asserts exactly that: those 20 match,
+   and the two named goldens still differ (so a corrected GGUF is noticed).
+   The extension serves the GGUF's string (the file the user installs is the
+   contract and llama.cpp-style runtimes behave the same); using the
+   official file instead would need the tokenizer component to also fetch
+   `chat_template.jinja` and is left to the integrator (plans/muse-q4.md,
+   Deviations). Effect today: a client that writes "Reasoning effort: X" into
+   its own system prompt gets a second, contradictory `Reasoning strength:
+   high.` line; requests through the `reasoning` field are unaffected.
+
+Reasoning control (both templates): `reasoning_strength` is read as
+`reasoning_strength if defined and truthy else 'high'` and printed as
+`Reasoning strength: <value>.` in the system block. Request mapping (shared
+with the BF16 provider): minimal, low -> `low`; medium -> `medium`; high,
+xhigh, max -> `high`; thinking explicitly off -> `low`; nothing asked -> the
+template default. The mapping beyond `low`/`medium`/`high` is this extension's
+choice (the card names no other values).
+
+Token ids: the bridge's ids were proven equal to transformers' for the BF16
+model; the GGUF vocabulary is the same 202,048 rows. That the GGUF's own
+tokenizer (`gpt2`/`llama4`) tokenizes the rendered prompts like the bridge is
+package Q1's check (Q-T1) and is not claimed here.
