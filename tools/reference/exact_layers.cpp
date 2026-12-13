@@ -28,6 +28,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -113,7 +114,16 @@ std::vector<std::int32_t> ReadI32(const fs::path& path) {
 
 int Main(int argc, char** argv) {
   const auto a = Parse(argc, argv);
-  SetReferenceThreads(a.threads);
+  const unsigned workers = a.threads;
+  SetReferenceParallel(
+      [workers](std::size_t n,
+                const std::function<void(std::size_t, std::size_t)>& body) {
+        std::vector<std::thread> pool;
+        for (unsigned t = 0; t < workers; ++t)
+          pool.emplace_back(body, n * t / workers, n * (t + 1) / workers);
+        for (auto& t : pool)
+          t.join();
+      });
   const auto gguf = GgufFile::OpenMapped(a.gguf);
   const auto config = ReadGgufReferenceConfig(gguf);
   const std::size_t H = config.hidden;

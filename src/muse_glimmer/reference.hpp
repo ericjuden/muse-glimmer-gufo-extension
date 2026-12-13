@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -115,9 +116,14 @@ void RunGgufLayer(const ReferenceConfig& config, std::size_t layer,
 // norm that follows the lookup).
 std::vector<float> ReferenceEmbedRow(const ReferenceConfig& config,
                                      const float* raw);
-// Worker threads of the matrix products (default 1). The results do not
-// depend on the count.
-void SetReferenceThreads(unsigned threads);
+// How the matrix products split their output rows over workers: called as
+// parallel_for(n, body) it must run body(begin, end) over disjoint ranges that
+// together cover [0, n), and return when all are done. Default (empty): the
+// caller's thread. The results do not depend on the partition. The thread pool
+// itself lives in the tool (src/ never creates threads).
+using ReferenceParallelFor = std::function<void(
+    std::size_t, const std::function<void(std::size_t, std::size_t)>&)>;
+void SetReferenceParallel(ReferenceParallelFor parallel_for);
 
 class ReferenceEngine final : public Engine, public DraftHost {
 public:
