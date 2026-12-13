@@ -9,7 +9,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/host-env.sh"
 cd "$W"
-exec flock -w 3600 "$LOCKS/ref.lock" \
+exec flock -w "${LOCK_WAIT:-3600}" "$LOCKS/ref.lock" \
   systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- nice -n 10 \
   nix develop "$SDK_ROOT/checked-profile" --command \
   "$RUNTIME_TEST" -- \

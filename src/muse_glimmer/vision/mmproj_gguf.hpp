@@ -16,6 +16,10 @@
 // Mapping (GGUF `ne` is innermost-first, so a matrix `ne = {in, out}` is the
 // tower's row-major [out][in]):
 //   v.blk.N.attn_q/k/v/out.{weight,bias}   -> layers.N.attn.{q,k,v}_proj / proj
+//       q and k (weights and biases) are stored in llama.cpp's interleaved
+//       RoPE order: within each 96-wide head, file index 2j holds the
+//       checkpoint's index j and 2j+1 holds j+48. The loader restores the
+//       checkpoint order (measured on the real file, bias by value).
 //   v.blk.N.ffn_up / ffn_down .{weight,bias} -> layers.N.mlp.fc1 / fc2
 //   v.blk.N.ln1 / ln2 .{weight,bias}       -> layers.N.norm1 / norm2
 //   v.pre_ln / v.post_ln                   -> ln_pre / ln_post
@@ -122,7 +126,8 @@ private:
 };
 
 // Chunk size of the dequantized stream (BF16 bytes) and of the packed reads:
-// the working set of a source is below 2 * kReadChunkBytes plus one row.
+// the working set of a source is below 2 * kReadChunkBytes plus one row (one
+// head of rows for q and k).
 class MmprojWeightSource final : public VisionWeightSource {
 public:
   // `chunk_bytes` bounds both the packed read and the BF16 output of one chunk

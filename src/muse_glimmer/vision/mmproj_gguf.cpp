@@ -475,7 +475,12 @@ std::uint64_t MmprojWeightSource::Bytes(VisionTensor tensor,
   std::uint64_t elements = 1;
   for (const auto d : VisionTensorShape(file_->geometry(), tensor))
     elements *= d;
-  if (info.elements() != elements)
+  // The file's patch embedding holds one temporal slice (see the header).
+  const std::uint64_t file_elements =
+      info.elements() *
+      (tensor == VisionTensor::kPatchEmbed ? file_->geometry().temporal_patch
+                                           : 1);
+  if (file_elements != elements)
     Refuse("tensor " + info.name + " has the wrong element count");
   return elements * 2;
 }
@@ -502,20 +507,45 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
   // matrix row, a whole vector, a table row. The patch embedding is the
   // exception (its rows are rewritten into the tower's two-frame layout).
   const bool patch = tensor == VisionTensor::kPatchEmbed;
+  // llama.cpp's converter stores the rows of q and k (and the q/k biases) in
+  // its interleaved RoPE order; the tower, like the checkpoint, uses the
+  // half-split order. Undo it per head (see MmprojQkSource in the header).
+  const bool qk = tensor == VisionTensor::kQWeight ||
+                  tensor == VisionTensor::kQBias ||
+                  tensor == VisionTensor::kKWeight ||
+                  tensor == VisionTensor::kKBias;
+  const std::uint64_t head_dim = g.head_dim();
   const std::uint64_t cols = patch ? info.ne[0] * info.ne[1] * info.ne[2]
                                    : info.ne[0];
   const std::uint64_t rows = info.elements() / cols;
+  const bool permute_rows = qk && rows > 1;      // weights: whole rows move
+  const bool permute_elements = qk && rows == 1;  // biases: values move
+  if (permute_rows && rows % head_dim != 0)
+    Refuse("tensor " + info.name + " is not a whole number of heads");
+  if (permute_elements && cols % head_dim != 0)
+    Refuse("tensor " + info.name + " is not a whole number of heads");
   const std::uint64_t out_cols = patch ? cols * g.temporal_patch : cols;
   const std::uint64_t packed_row = TypeBytes(info.type, cols);
   const std::uint64_t out_row = out_cols * 2;
-  const std::uint64_t per_chunk = std::max<std::uint64_t>(
-      1, std::min({rows, chunk_bytes_ / packed_row,
-                   chunk_bytes_ / out_row}));
+  std::uint64_t per_chunk = std::max<std::uint64_t>(
+      1, std::min({rows, chunk_bytes_ / packed_row, chunk_bytes_ / out_row}));
+  if (permute_rows)  // whole heads per chunk
+    per_chunk = std::min(rows, std::max<std::uint64_t>(1, per_chunk / head_dim) *
+                                   head_dim);
+  // reserve() first: resize() alone may grow the capacity geometrically.
+  packed_.reserve(static_cast<std::size_t>(per_chunk * packed_row));
   packed_.resize(static_cast<std::size_t>(per_chunk * packed_row));
+  out_.reserve(static_cast<std::size_t>(per_chunk * out_row));
   out_.resize(static_cast<std::size_t>(per_chunk * out_row));
+  row_.reserve(static_cast<std::size_t>(cols));
   row_.resize(static_cast<std::size_t>(cols));
   peak_ = std::max(peak_, packed_.capacity() + out_.capacity() +
                               row_.capacity() * sizeof(float));
+  // The file's index of the value at index `i` of the tower's head layout.
+  auto qk_source = [head_dim](std::uint64_t i) {
+    const auto head = i / head_dim, r = i % head_dim, half = head_dim / 2;
+    return head * head_dim + (r < half ? 2 * r : 2 * (r - half) + 1);
+  };
 
   std::uint64_t delivered = 0;
   for (std::uint64_t first = 0; first < rows; first += per_chunk) {
@@ -524,9 +554,10 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
                info.offset + first * packed_row, info.name);
     auto* out = reinterpret_cast<std::uint16_t*>(out_.data());
     for (std::uint64_t r = 0; r < n; ++r) {
-      const std::byte* src = packed_.data() + r * packed_row;
+      const std::uint64_t source_row = permute_rows ? qk_source(r) : r;
+      const std::byte* src = packed_.data() + source_row * packed_row;
       std::uint16_t* dst = out + r * out_cols;
-      if (info.type == Type::kBF16 && !patch) {
+      if (info.type == Type::kBF16 && !patch && !permute_elements) {
         std::memcpy(dst, src, static_cast<std::size_t>(cols * 2));
         continue;
       }
@@ -556,6 +587,9 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
         for (std::uint64_t t = 0; t < g.temporal_patch; ++t)
           for (std::uint64_t i = 0; i < cols; ++i)
             dst[t * cols + i] = kquant::FloatToBf16(row[i] * share);
+      } else if (permute_elements) {
+        for (std::uint64_t i = 0; i < cols; ++i)
+          dst[i] = kquant::FloatToBf16(row[qk_source(i)]);
       } else {
         for (std::uint64_t i = 0; i < cols; ++i)
           dst[i] = kquant::FloatToBf16(row[i]);

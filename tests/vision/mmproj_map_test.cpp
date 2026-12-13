@@ -467,6 +467,21 @@ int Synthetic() {
       const auto name = v::MmprojFile::TensorName(kind, l);
       const auto& tensor = *by_name.at(name);
       auto want_values = RefValues(tensor);
+      if (kind == v::VisionTensor::kQWeight || kind == v::VisionTensor::kKWeight ||
+          kind == v::VisionTensor::kQBias || kind == v::VisionTensor::kKBias) {
+        // llama.cpp's interleaved RoPE order back to the checkpoint's:
+        // file index 2j holds j, 2j+1 holds j + half, per head.
+        const std::size_t head_dim = g.head_dim(), half = head_dim / 2;
+        const std::size_t width = tensor.ne.size() == 1 ? 1 : e.hidden;
+        std::vector<float> restored(want_values.size());
+        for (std::size_t i = 0; i < e.hidden; ++i) {
+          const std::size_t head = i / head_dim, r = i % head_dim;
+          const std::size_t from =
+              head * head_dim + (r < half ? 2 * r : 2 * (r - half) + 1);
+          std::copy_n(&want_values[from * width], width, &restored[i * width]);
+        }
+        want_values = std::move(restored);
+      }
       std::vector<std::uint16_t> want;
       if (kind == v::VisionTensor::kPatchEmbed) {
         // [out][t][c][y][x] with each frame holding half the file's slice.
@@ -496,6 +511,7 @@ int Synthetic() {
     v::MmprojWeightSource small(file, 1500);
     for (const auto kind :
          {v::VisionTensor::kQWeight, v::VisionTensor::kVWeight,
+          v::VisionTensor::kKWeight,
           v::VisionTensor::kFc1Weight, v::VisionTensor::kFc2Weight,
           v::VisionTensor::kPatchEmbed, v::VisionTensor::kAdapterFc2}) {
       std::size_t chunks = 0;
@@ -505,9 +521,11 @@ int Synthetic() {
       check.Expect(chunks > 1, "more than one chunk with a 1500-byte bound");
       check.Expect(got == StreamAll(source, kind, 1), "chunked equals whole");
     }
-    // One row is the floor: packed row + output row + float row.
-    check.Expect(small.PeakWorkingBytes() <= 2 * 1500 + 2 * 4096 + 4096,
-                 "working set bounded by the chunk size plus one row");
+    // One row is the floor (one whole head, 64 rows here, for q and k):
+    // packed row + output row + float row.
+    check.Expect(small.PeakWorkingBytes() <=
+                     2 * 1500 + 64 * (2 * 1024 + 2 * 1024) + 4096,
+                 "working set bounded by the chunk size plus one head");
     check.Expect(source.PeakWorkingBytes() <
                      2 * v::kReadChunkBytes + (std::size_t{1} << 20),
                  "default working set below two chunks");
