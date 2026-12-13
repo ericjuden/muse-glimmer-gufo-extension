@@ -75,6 +75,23 @@ weakest result first:
    features against llama.cpp's were not captured. The test's own check of the
    K-quant projector against the official BF16 tower, through the same device
    tower code, measures 0.138 against its 0.1: the difference is the weights.
+   **Settled on the CPU (muse-quant-2, package M7, cpu-tested; device V-L
+   not run):** llama.cpp b11719 CPU, run on the same 448 x 448 test image with
+   the same `mmproj-kquant.gguf`, produces projector rows that are **0.1432**
+   (relative L2, cosine 0.990) from the official BF16 tower's features, inside
+   the plan's 0.138 +/- 0.03 band; its pixel tensor equals the processor's to
+   2e-8 relative (max 5.9e-8). So an independent implementation of the same
+   projector file lands where the device tower does: the distance is the
+   projector file's own quantization, not the device tower. The comparison
+   needs llama.cpp's input norm: mtmd's raw output is 0.3131 from BF16
+   because llama.cpp's text graph applies a parameterless RMS norm to every
+   input embedding (`embd_norm`, eps 1e-5) and the official tower ends in the
+   same norm; the capture applies it. Capture: `muse-q4.ref/img/llama.safetensors`
+   (sha256 68d92a8d...98a1), tool `tools/reference/llama_vision.cpp`, payload
+   `tools/dev/payloads/muse-q2-vision.sh`, comparison
+   `tools/compare_image_features.py`. The device-to-llama distance (gate V-L
+   5e-2 in `gpu.q4_vision --pixels`) still has to be measured on the device;
+   the gate on the BF16 distance is retired (plan 1.1, written before the run).
 4. **K1 with the shipped binary16 K/V cache is 4.97e-4 against the gate's
    1e-4** on the tiny model; with an FP32 cache it is 1.45e-6 (the gate
    separates kernel and graph error from cache rounding; greedy ids equal in

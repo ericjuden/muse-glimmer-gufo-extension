@@ -630,3 +630,19 @@ the measurement, not a mechanism. `Session` is unchanged: no test showed a defec
 | `muse_glimmer.gpu.q4_reuse`: the same on the device engine, tiny file and the file in `GUFO_MUSE_GLIMMER_GGUF_FILE` (gate R-1) | written and compiled; not run |
 | `tools/agent_turn.py` (`--fresh-compare`, `--prefill`, `--draft-max`, `--chain-reply`, `--selftest`) and payload `muse-q2-agent.sh` | written; the scripted-server self-test passes; not run against a model |
 | One log line per request, `muse_glimmer: prefill prompt_tokens=N reused=R appended=A` (the public runner interface has no field for rows the runner kept) | written, compiled |
+
+## Package M7 (image features against llama.cpp, muse-quant-2)
+
+- `tools/reference/llama_vision.cpp` (+ `build_llama_vision.sh`): llama.cpp b11719 CPU tool (mtmd). Writes
+  `pixels_chw.image` (the graph's `inp_raw`, captured through the scheduler's eval callback),
+  `pixel_values.image` (the processor's patch layout, input of `--pixels`), `grid.image`,
+  `image_features_raw.image` (mtmd output) and `image_features.image` (after llama.cpp's `embd_norm`, a
+  parameterless RMS norm, eps from the file).
+- `gpu.q4_vision`: `--pixels FILE` (or `GUFO_MUSE_GLIMMER_PIXELS`) runs both device towers on llama.cpp's pixels;
+  stage V-L gates the mmproj tower's features against llama.cpp's at 5e-2; the distance to the official tower is
+  printed, not gated; `--dump-features FILE` writes the device features for `tools/compare_image_features.py`.
+  Written and compiled (in-tree build of the whole manifest, exit 0); **not run** (no GPU in the code round).
+- `tools/compare_image_features.py`: device-to-llama, llama-to-BF16, device-to-BF16, verdict of plan 1.1.
+- Measured on the CPU: llama-to-BF16 0.1432 (see QUALITY.md, point 3). Hardware round: run
+  `muse_glimmer_gpu_q4_vision_test --pixels $W/muse-q4.ref/img/llama.safetensors --dump-features OUT/device.safetensors`
+  (env as in `muse-q4-vision.sh`), then the compare tool with `--device`.
