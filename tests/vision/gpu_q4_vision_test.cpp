@@ -191,6 +191,18 @@ int Run() {
   } catch (const std::out_of_range&) {
     std::cout << "llama.cpp's image features are not in the capture\n";
   }
+  // The q4v1 capture may hold no image case (its image run is
+  // image_llama.json: 16 ids from llama-server, no prompt ids, no margins).
+  // Then stage B cannot run here; V-Q is the served image request compared
+  // with that file (docs/QUALITY.md).
+  try {
+    (void)ref("ids.image");
+    (void)ref("greedy.image");
+  } catch (const std::out_of_range&) {
+    std::cout << "stage B not run: the capture holds no ids.image and "
+                 "greedy.image\n";
+    return check.Finish("muse_glimmer.gpu.q4_vision (stage A)");
+  }
   const auto ids64 = t::ReadInt64(ref("ids.image"));
   const auto greedy = t::ReadInt64(ref("greedy.image"));
   std::vector<float> margins;
