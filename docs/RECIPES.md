@@ -92,6 +92,7 @@ retry. Output is `$K/out/<step-id>-<utc>/`.
 | `muse-gpu-bisect` | `muse-gpu-bisect.sh` | 1800 | 70 | only after a parity failure; `MUSE_CASE=<case>` |
 | `muse-gpu-serve` | `muse-gpu-serve.sh` | 1500 | 70 | `MUSE_MODULES=<M>`; with `MUSE_IMAGE=<png>` also one image request (72) |
 | `muse-gpu-vision` | `muse-gpu-vision.sh` | 1500 | 72 | V1, V2, V3; only after parity passed |
+| `muse-gpu-u1` | `muse-gpu-u1.sh` | 4200 | 60 | tiny, then parity (if the capture exists), then serve, in one lane acquisition; stops after a tiny failure; `MUSE_MODULES=<M>` |
 
 A payload exits 3 when a precondition is missing (nothing ran) and 4 when its
 ctest skipped (also nothing ran). Neither is a pass.
