@@ -1,0 +1,197 @@
+# Running the HIP text engine on the device
+
+Own work (MIT). The structure follows the hardware notes of
+mecattaf/gemmascope-gufo-extension (c4443ed, `docs/HARDWARE.md`; same author).
+
+State at package P4: the engine, the probe and both GPU tests are **written
+and compiled** for gfx1151. **No HIP code has run.** Every number below is
+arithmetic from the shapes (labelled "computed"), not a measurement.
+
+## What runs where
+
+| Piece | File | Device work |
+| --- | --- | --- |
+| Upload plan (627 text tensors, shapes, offsets, extents) | `src/muse_glimmer/hip/upload_plan.*` | none (CPU, tested) |
+| Device weights | `src/muse_glimmer/hip/device_model.*` | allocates every tensor, then uploads them unchanged (BF16) |
+| Kernels and hipBLASLt GEMMs | `src/muse_glimmer/hip/native_ops.*` | norms, RoPE, gate, SwiGLU, softcap, softmax, attention |
+| Executor (`Engine`) | `src/muse_glimmer/hip/engine_hip.*` | prefill in chunks, single-row decode, K/V cache, taps, logits |
+| Key ranges, chunking, cache offsets | `src/muse_glimmer/hip/kv_layout.hpp` | host and device (CPU-tested) |
+| BF16 rounding steps | `src/muse_glimmer/hip/numerics.hpp` | host and device (CPU-tested against torch tables) |
+
+Loading reads each shard with Gufo's `WeightUpload`: 16 MiB `pread`s into
+pinned staging buffers, then asynchronous copies to the device. No shard is
+mapped, so no DMA reads a file mapping (the cold-NFS stall seen in
+unlimited-svg-gufo-extension 8770ca92, `docs/QUALITY.md` section 6), and host
+memory stays at the size of the staging buffers. Every device buffer is
+allocated before the first read, so an out-of-memory error stops the load
+before any file I/O. The vision tensors are never read.
+
+## Ordered device steps (for the GPU lane)
+
+Each step needs the one before it to pass. All steps run through the GPU kit
+with `RESOURCE_LOCK muse_glimmer_gpu`. None of them has run yet.
+
+1. **Build.** In-tree build of `gufo_muse_glimmer_hip`, `muse_glimmer_probe`,
+   `muse_glimmer_gpu_tiny_test` and `muse_glimmer_gpu_parity_test` (done in
+   P4: compiled). The CPU tests `muse_glimmer.engine_plan` and
+   `muse_glimmer.engine_numerics` must pass first.
+2. **Tiny model, `ctest -R '^muse_glimmer\.gpu\.tiny$'`.** It needs the tiny
+   fixture (`tests/fixtures/tiny/`, package P3) and less than 1 GB of device
+   memory; it runs in seconds. Gates G1-G7 are listed in
+   `tests/gpu_tiny_test.cpp`:
+   - G1: device error against `capture_fp32` at most 2 x the torch bf16
+     error, for every tap layer and for the logits.
+   - G2: appending one token at a time, and in chunks of 5, also passes G1.
+   - G3: truncate then re-append is bitwise equal to a fresh run.
+   - G4: two runs are deterministic.
+   - G5: the head readout is consistent with the logits.
+   - G6: an override is local to its own row.
+   - G7: device softcap, silu and sigmoid match the torch tables.
+3. **Load smoke on the real weights (probe).**
+
+       muse_glimmer_probe --model <weights dir> --ids 200000,9906,11 \
+           --taps none --greedy 4 --out smoke.safetensors
+
+   This prints the memory claim, the free device memory before and after
+   loading, the load time and the prefill and decode times. Expected:
+   claim 56.70 GB at context 8192, and the free memory drops by about that
+   much.
+4. **Parity, `muse_glimmer.gpu.parity`.** Set `GUFO_MUSE_GLIMMER_MODEL`
+   (the weights), `GUFO_MUSE_GLIMMER_REFERENCE` (the v1 capture directory,
+   which must hold `DONE`) and `GUFO_MUSE_GLIMMER_DUMP` (where to write the
+   device dump). The test checks T4 itself: two complete runs of every chat
+   case must give identical greedy ids and bit-identical last logits. Then
+   score the dump:
+
+       python3 -I tools/compare_reference.py --reference <v1 dir> \
+           --device <dump> --gates T1,T2,T3,T5 --report report.json
+
+5. **If T2, T3 or T5 fails:** bisect by layer (below) before changing any
+   kernel.
+
+## Device memory (computed, `PlanDeviceMemory`; GB = 10^9 bytes)
+
+| Part | context 8192 (chunk 512) | context 32768 (chunk 128) |
+| --- | ---: | ---: |
+| weights (627 tensors, BF16) | 55.710 | 55.710 |
+| K/V cache (52 x 2 x 256 x 2 B per position) | 0.436 | 1.745 |
+| RoPE cos/sin tables | 0.002 | 0.008 |
+| activations (one chunk) | 0.088 | 0.022 |
+| attention scores (chunk x 32 heads x context, BF16) | 0.268 | 0.268 |
+| one-query repeated values | 0.067 | 0.268 |
+| hipBLASLt workspace | 0.084 | 0.084 |
+| head batch (32 rows of BF16 and FP32 logits) | 0.040 | 0.040 |
+| kept residual rows (last row only) | 0.000 | 0.000 |
+| **total** | **56.695** | **58.145** |
+
+At 8192 the total is 52.80 GiB. With `keep_all_rows`, as the parity test and
+the probe's `--logits all` use, the kept rows grow to 0.109 GB at 8192
+(total 56.804 GB) and to 0.436 GB at 32768. The prefill chunk is the largest
+row count whose scores fit in 256 MiB at a full context, capped at 512: 512
+rows at 8192, 256 at 16384, 128 at 32768. The engine logs this table before
+it allocates anything. Host memory during loading is the uploader's pinned
+staging buffers, not the model.
+
+## What a failure most likely means
+
+| Symptom | Most likely cause | First check |
+| --- | --- | --- |
+| `allocate Muse-Glimmer device buffer` before any read | not enough free device memory (production holds the GPU, or the context is too large) | the logged claim against `device reports ... free`; retry with `--context 4096` |
+| `Muse-Glimmer weight upload ...` / `changed size since discovery` | the shard changed, or the path is not the pinned revision, or the file system is unreadable | `muse_glimmer.weight_map_real`; `sha256sum` against `models.lock.json` |
+| upload much slower than about 1-2 GB/s | cold network storage or contention on the weights mount | copy timing with `dd` of one shard |
+| `hipBLASLt has no algorithm for this shape` | the ROCm hipBLASLt build has no BF16 TN kernel for that GEMM size | the shape in the message; hymemory hit none on gfx1151 |
+| G1 fails on the logits only | softcap or head: multiplier/cap order, rounding of the head output | G7 (device softcap table) |
+| G1 fails from tap 0 | embedding norm, the QK norm or scale, RoPE tables, the attention scale or mask | bisect (below), then the tiny step-1 run, which checks the decode path |
+| G1 fails from the first full layer (tiny tap 3, real tap 3) | a full layer that applies RoPE, or a full layer that gets a window | `layer_rope_theta` and `kinds` in the logged config; `kv::ChunkKeys` |
+| G1 fails only on the `window` case (24 > 8 tokens) | sliding window off by one | `muse_glimmer.engine_plan` key-range checks; the `mask.window` fixture |
+| G2 fails, G1 passes | the decode path (one-query PV with repeated values) or the chunk key range | compare step 1 with step 5; the hymemory 0.1.1 PV layout |
+| G3 fails | `Truncate` left state behind, or cached logits survived it | `rows_valid` / `logits_cached` in `engine_hip.hip` |
+| G4 / T4 fails | a nondeterministic kernel choice (hipBLASLt heuristics differing between calls), or a race in a reduction kernel | run twice with `HIPBLASLT_LOG_LEVEL`; check that plan trimming did not run mid-test |
+| T2 fails, T5 passes | head-side problem: final norm (plain `w`, not `1 + w`) or softcap | probe `--logits all` on one case |
+| T5 worst at layer 51 only | accumulation drift late in the stack; compare its size with the bf16 torch run before treating it as a bug | relative L2 at layers 37 and 50 |
+| amdgpu reset, ring timeout or page fault | out-of-bounds access in a kernel, usually a cache offset past the context | the kit's `kernel.txt`; do not create STOP (night rules) |
+
+## Per-layer tap bisect
+
+The engine can copy the residual after any set of layers to the host (FP32
+rows, one synchronisation per requested layer). To find the first diverging
+layer:
+
+1. Choose one failing case. Capture its residuals in transformers bf16 on the
+   CPU at **every** layer and the last position. Take `hidden_states[l + 1]`
+   from a run with `output_hidden_states=True`; `capture_reference.py` already
+   computes them. Keep them as `taps.<case>` with shape [52][H].
+2. Run the probe with every tap:
+
+       muse_glimmer_probe --model <dir> --ids-file <capture> --case <case> \
+           --taps last --tap-layers all --out taps.safetensors
+
+3. Compute the relative L2 of the device row against the capture for each
+   layer. Healthy bf16 drift grows slowly and smoothly with depth. A step
+   change at layer `l` (a jump by 10x or more, or a value above 5e-2) puts
+   the bug in layer `l`.
+4. Inside layer `l`, the layer type narrows it. It is sliding if
+   `l % 4 != 3`, with RoPE and window 2048; it is full if `l % 4 == 3`, with no
+   RoPE and all keys. If only sliding layers jump, check RoPE and the window.
+   If only full layers jump, check the full key range. If the jump is at layer
+   0, check the embedding norm and the input row (overrides).
+5. Repeat with `--taps all` on a prompt shorter than 2048 tokens, then on one
+   longer than 2048. A difference that appears only past 2048 tokens is the
+   sliding window.
+6. On the tiny model the same procedure runs against
+   `tests/fixtures/tiny/capture_fp32.safetensors`, which holds every layer
+   for every row, and against P3's CPU reference engine. That reference is
+   the arbiter for graph semantics, so check a fix there first.
+
+## Numerics
+
+The oracle is CPU torch with transformers 5.17.0 in bf16 (the v1 capture).
+The device follows its rounding points:
+
+- weights and activations stay BF16;
+- each Linear: FP32 accumulation, one BF16 rounding;
+- the norms: FP32 inside, `1 / sqrt(mean(x^2) + eps)` with correctly rounded
+  division and square root, one rounding. The QK norm is followed by
+  `round(q * 3.87)`;
+- RoPE: BF16 cos and sin from the same FP32 formula, computed once on the
+  host and copied to the device; each product and the sum are rounded;
+- scores: `round(round(QK) * 128^-0.5)`. Masked keys get the BF16 lowest
+  value. The softmax is FP32, `exp(x - max) * (1 / sum)`, then cast to BF16.
+  PV runs in BF16;
+- the gate: `round(attn * round(sigmoid(g)))`. SwiGLU:
+  `round(round(silu(g)) * u)`. Each residual add is rounded;
+- the head: BF16, then the softcap in four BF16 steps: `* multiplier`,
+  `/ 20` (true division), `tanh`, `* 20`.
+
+FP contraction is off in every device file (pragma and `-ffp-contract=off`),
+so no fused multiply-add appears where the CPU graph has none. FP32 reduction
+orders (GEMM, norm sums, softmax sums) differ from CPU torch. That is why the
+gates compare errors against the FP32 capture instead of requiring exact bf16
+equality. `muse_glimmer.engine_numerics` checks the elementwise steps on the
+host against torch tables over all 65,536 BF16 inputs. G7 runs the same check
+on the device.
+
+## Design notes
+
+- **K/V cache:** one buffer per layer for keys and one for values,
+  `[context][2 x 128]` BF16 each, holding all positions (not a ring). So
+  `Truncate(n)` only moves the length; the next append overwrites from `n`.
+- **Sliding window:** a key range, not a mask tensor. A sliding-layer query
+  at position `p` reads keys `max(0, p - 2047) .. p`. A chunk reads the union
+  of its rows' ranges, and the scale-and-mask kernel masks per row by
+  absolute position. Full layers read `0 .. p`. The decode cost of a
+  sliding layer stops growing at 2048 keys.
+- **Decode:** a single row uses hymemory 0.1.1's one-query PV: the values
+  are repeated per query head, then one batched GEMM runs.
+- **hipBLASLt plans:** cached per shape. The full layers' key count grows
+  every decode step, so the cache is cleared (after a stream
+  synchronisation) once it passes 8192 plans.
+- **Logits are lazy:** `Append` keeps only the last residual row, or every
+  row of the append with `keep_all_rows`. `LastLogits` and `AllLogits` run
+  the final norm, the head and the softcap on demand, in batches of 32 rows.
+  After `Truncate(n < Length())` they throw until the next `Append`.
+- **Taps:** after the layer's second residual add; FP32 rows of the BF16
+  residual. Only the requested layers synchronise.
+- **Head readout:** FP32 rows are rounded to BF16, then the final norm, the
+  head, the softcap, an FP32 softmax and the top k (lowest id first on ties).
+  A tap of layer 51 therefore reproduces the model's own distribution.

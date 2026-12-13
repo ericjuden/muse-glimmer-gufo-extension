@@ -84,6 +84,37 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_engine_cpu_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_tiny_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_gpu_parity_test": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
+    "muse_glimmer_probe": {
+      "requires": [
+        "hip",
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -94,6 +125,18 @@
     {
       "target": "muse_glimmer_weight_map_test",
       "ctest": "muse_glimmer\\.weight_map"
+    },
+    {
+      "target": "muse_glimmer_engine_cpu_test",
+      "ctest": "muse_glimmer\\.engine_"
+    },
+    {
+      "target": "muse_glimmer_gpu_tiny_test",
+      "ctest": "muse_glimmer\\.gpu\\.tiny"
+    },
+    {
+      "target": "muse_glimmer_gpu_parity_test",
+      "ctest": "muse_glimmer\\.gpu\\.parity"
     }
   ],
   "test_labels": [

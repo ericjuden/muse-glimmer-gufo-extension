@@ -14,6 +14,25 @@ Adapted files, all by the same author:
   whole), index/shard cross-checks.
 - `tools/dev/check.sh`, `.clang-format`: from
   `mecattaf/unlimited-svg-gufo-extension` at `8770ca92` (MIT).
+- `src/muse_glimmer/hip/native_ops.*`, `launch_geometry.hpp`: adapted and
+  modified from `mecattaf/hy-memory-gufo-extension` at `8f420cae`
+  (`src/hymemory/native_ops.*`, `launch_geometry.hpp`). Kept: device buffer,
+  BF16 elementwise kernels, hipBLASLt Linear and eager attention plans (the
+  one-query repeated-value PV of hymemory 0.1.1). Changed: RMS norms (FP32,
+  one rounding, centered `1 + w`, plain `w`, weightless), RoPE from host
+  tables, masks by absolute key range and sliding window, FP32 softmax in
+  CPU torch's order, bounded plan caches. Added: sigmoid gate, softcap,
+  FP32 row softmax. Removed: MoE, layer norm, GELU.
+- `src/muse_glimmer/hip/device_model.*`: the per-layer weight owner and the
+  drain-before-unwind rule follow hymemory `text_internal.hpp` / `text.hip`;
+  loading uses Gufo's `WeightUpload` (docs/HEADERS.md) with no mapping, as
+  `mecattaf/unlimited-svg-gufo-extension` `docs/QUALITY.md` section 6 requires.
+- `src/muse_glimmer/hip/engine_hip.*`: the decoder call sequence is adapted
+  from hymemory `text.hip` and unlimited_svg `text.hip` (dense path); the tap
+  sink follows the design of `mecattaf/gemmascope-gufo-extension` at
+  `c4443ed` (`src/hip/executor.hpp`), written here.
+- `src/muse_glimmer/hip/numerics.hpp`, `kv_layout.hpp`, `upload_plan.*`, the
+  probe and the P4 tests: own work.
 
 Reference implementation (specification only, no code copied):
 `transformers` 5.17.0, `models/muse_glimmer/modeling_muse_glimmer.py`.
@@ -21,5 +40,7 @@ Reference implementation (specification only, no code copied):
 The model files are immutable inputs pinned by revision and hash in
 `models.lock.json`; none are copied into this repository. Test fixtures are
 the pinned `config.json`, `generation_config.json`, `processor_config.json`,
-`model.safetensors.index.json` and the two safetensors headers; hashes and
-sources are in `tests/fixtures/PROVENANCE.md`.
+`model.safetensors.index.json` and the two safetensors headers, plus
+`engine_tables.safetensors` (generated from CPU torch by
+`tools/reference/capture_engine_tables.py`); hashes and sources are in
+`tests/fixtures/PROVENANCE.md`.
