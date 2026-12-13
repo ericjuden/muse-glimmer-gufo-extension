@@ -1,0 +1,159 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "muse-glimmer-jlens/1/request.schema.json",
+ "title": "muse_glimmer_jlens /v1/systemone request",
+ "description": "Normative validation is src/muse_glimmer/lens/lens_contract.cpp (error codes in docs/LENS.md); this schema states the same shape. Defaults: layers all (the 51 source layers 0..50), positions last, top_k 10, add_generation_prompt false. Limits: layers x positions <= 4096 rows, prompt <= 2048 tokens, top_k <= 50. text is read raw, as the lens was fitted (BOS first); messages go through the chat template; tokens are ids as given.",
+ "oneOf": [
+  {
+   "type": "object",
+   "description": "Lens read-out of one prompt.",
+   "properties": {
+    "model": {
+     "type": "string"
+    },
+    "op": {
+     "const": "lens"
+    },
+    "text": {
+     "type": "string"
+    },
+    "messages": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 256,
+     "items": {
+      "type": "object",
+      "properties": {
+       "role": {
+        "enum": [
+         "system",
+         "user",
+         "assistant"
+        ]
+       },
+       "content": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "type": {
+             "const": "text"
+            },
+            "text": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "type",
+            "text"
+           ],
+           "additionalProperties": false
+          }
+         }
+        ]
+       }
+      },
+      "required": [
+       "role",
+       "content"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "tokens": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 2048,
+     "items": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "add_generation_prompt": {
+     "type": "boolean"
+    },
+    "layers": {
+     "oneOf": [
+      {
+       "const": "all"
+      },
+      {
+       "type": "array",
+       "minItems": 1,
+       "uniqueItems": true,
+       "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 51
+       }
+      }
+     ]
+    },
+    "positions": {
+     "oneOf": [
+      {
+       "enum": [
+        "last",
+        "all"
+       ]
+      },
+      {
+       "type": "array",
+       "minItems": 1,
+       "uniqueItems": true,
+       "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2047
+       }
+      }
+     ]
+    },
+    "top_k": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    }
+   },
+   "oneOf": [
+    {
+     "required": [
+      "text"
+     ]
+    },
+    {
+     "required": [
+      "messages"
+     ]
+    },
+    {
+     "required": [
+      "tokens"
+     ]
+    }
+   ],
+   "additionalProperties": false
+  },
+  {
+   "type": "object",
+   "description": "Lens and engine metadata.",
+   "properties": {
+    "model": {
+     "type": "string"
+    },
+    "op": {
+     "const": "info"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false
+  }
+ ]
+}

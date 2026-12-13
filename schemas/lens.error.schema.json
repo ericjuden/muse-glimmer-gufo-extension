@@ -1,0 +1,8 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "muse-glimmer-jlens/1/error.schema.json",
+ "title": "muse_glimmer_jlens request error",
+ "description": "Request errors reach the client as gufo's HTTP 400 invalid_request whose message starts with '<code>: '. Codes: see docs/LENS.md.",
+ "type": "string",
+ "pattern": "^(bad_request|bad_op|unknown_member|bad_input|bad_messages|bad_tokens|bad_layers|bad_positions|bad_top_k|too_long|too_many_rows): "
+}
