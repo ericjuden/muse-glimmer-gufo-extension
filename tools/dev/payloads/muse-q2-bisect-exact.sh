@@ -15,6 +15,9 @@
 #                                (default "system factual": 46 and 70 tokens)
 #            MUSE_BISECT_THREADS threads (default 16)    MUSE_BISECT_BUDGET_S  wall budget (default 2400)
 #            MUSE_LIBRARY        weights root (default $W/weights-local)
+#            MUSE_BISECT_GGUF    another main file (0.4.0: the Q5 and Q6 files; the ids stay q4v1's, the
+#                                chat template is the same) and MUSE_BISECT_DEST its own directory
+#                                (default $W/muse-q4.ref/q4layers)
 # Cut rule: when the run with every case is not finished after the budget (40 minutes), it is
 # stopped and rerun with the first case only; the file then holds that case and the cut is recorded
 # in the DONE marker and in $1/cut.txt.
@@ -26,9 +29,9 @@ W=$(dirname "$KIT")
 EXT=${MUSE_EXT:-$W/muse-q2-bisect}
 B=${MUSE_BUILD:-$W/muse-q2-bisect.build}
 LIB=${MUSE_LIBRARY:-$W/weights-local}
-GGUF=$LIB/gufoext-muse-glimmer-30b-unsloth-q4/Muse-Glimmer-30B-UD-Q4_K_XL.gguf
+GGUF=${MUSE_BISECT_GGUF:-$LIB/gufoext-muse-glimmer-30b-unsloth-q4/Muse-Glimmer-30B-UD-Q4_K_XL.gguf}
 REF=$W/muse-q4.ref
-DEST=$REF/q4layers
+DEST=${MUSE_BISECT_DEST:-$REF/q4layers}
 CASES=${MUSE_BISECT_CASES:-"system factual"}
 THREADS=${MUSE_BISECT_THREADS:-16}
 BUDGET=${MUSE_BISECT_BUDGET_S:-2400}
