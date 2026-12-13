@@ -1,0 +1,401 @@
+{
+ "schema": "muse-glimmer-reference-capture-v1",
+ "created_utc": "2026-12-13T03:09:37Z",
+ "tiny_dry_run": false,
+ "model": {
+  "repo": "meta-models/Muse-Glimmer-30B",
+  "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+  "n_layers": 52,
+  "hidden_size": 6656,
+  "taps": [
+   0,
+   13,
+   25,
+   37,
+   50,
+   51
+  ],
+  "files": {
+   "LICENSE": {
+    "bytes": 11358,
+    "sha256_lock": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+   },
+   "README.md": {
+    "bytes": 17266,
+    "sha256_lock": "2ba646dcbe5b3b97daedc59e64ef19505312fa99b6598cacc0b82d93f4d74163"
+   },
+   "USAGE_POLICY.md": {
+    "bytes": 5230,
+    "sha256_lock": "98a14dab9fd97de1666dc8589d399efab1e7fc3ba4e6230d037d6637ba9481d3"
+   },
+   "chat_template.jinja": {
+    "bytes": 10621,
+    "sha256_lock": "a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99"
+   },
+   "config.json": {
+    "bytes": 5109,
+    "sha256_lock": "5a9df2d8a385b3d361ab6ae68d73586f4e775033933bd0cd863fb7f3820e6a14"
+   },
+   "generation_config.json": {
+    "bytes": 202,
+    "sha256_lock": "1fa51889b1f8d3659802dedaa27e005b81e5c58483f13ecf13f2d97306bc6e35"
+   },
+   "model-00001-of-00002.safetensors": {
+    "bytes": 49950112952,
+    "sha256_lock": "8eef61530e1283642c77ce2e6721feb5c6f348fa055c00e90f2844a136372694"
+   },
+   "model-00002-of-00002.safetensors": {
+    "bytes": 9603322320,
+    "sha256_lock": "b58cc2144ba1ba1af4420f67f4ca3ced7f09298510b80464cc75018a0be14381"
+   },
+   "model.safetensors.index.json": {
+    "bytes": 132674,
+    "sha256_lock": "7d817b4dccb1b123fc6c1939356c65cee3a0ad462a5b821ac88280990a27d1ba"
+   },
+   "processor_config.json": {
+    "bytes": 1084,
+    "sha256_lock": "97e2a486dd9866b81f40cf4b8bc0c9ced9a7cd8a5bc65aa4cc2f4de0712dae77"
+   },
+   "tokenizer.json": {
+    "bytes": 28129897,
+    "sha256_lock": "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d"
+   },
+   "tokenizer_config.json": {
+    "bytes": 79936,
+    "sha256_lock": "781e6c74f571642c71202167b67d9255b28cc439bdda1582ff31346182f5a9c5"
+   }
+  },
+  "config_sha256": "5a9df2d8a385b3d361ab6ae68d73586f4e775033933bd0cd863fb7f3820e6a14"
+ },
+ "reference": {
+  "dtype": "bfloat16",
+  "attn_implementation": "eager",
+  "device": "cpu",
+  "local_files_only": true,
+  "trust_remote_code": false,
+  "greedy": "own loop with cache, no EOS stop, argmax lowest index"
+ },
+ "env": {
+  "python": "3.13.16",
+  "torch": "2.14.1",
+  "transformers": "5.17.0",
+  "safetensors": "0.8.0",
+  "numpy": "2.5.3",
+  "threads": 24,
+  "platform": "Linux-7.4.0-rc6-x86_64-with-glibc2.44",
+  "cpu_only": true,
+  "gpu_visibility": {
+   "HIP_VISIBLE_DEVICES": "",
+   "ROCR_VISIBLE_DEVICES": "",
+   "CUDA_VISIBLE_DEVICES": ""
+  }
+ },
+ "hashes": {
+  "capture.safetensors": "ff2715284dd670895790e43ab801c84706ced999386cfa210eef50314f7abd96",
+  "prompts.json": "3cf8bf9a94c87a8a978ba075e4f2c7a5a1d7c8fcea5d81610f775036bdb77fd5",
+  "capture_reference.py": "f7c317fc1eae84ac21d28cb3c7f53b6f774a1c773a6b3461d5bed0c3ce3c3de4",
+  "modeling_muse_glimmer.py": "e69eb21d6efd815a48499d4d0e4180afda2f443beb441a734d50efc2cf83f975",
+  "tokenizer.json": "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d",
+  "chat_template.jinja": "a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99"
+ },
+ "gates_inputs": {
+  "margin_floor_t2": 1.0,
+  "margin_ceiling_t3": 0.5
+ },
+ "chat": {
+  "factual": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is the capital of Australia, and what is it known for?"
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>What is the capital of Australia, and what is it known for?<|eot|><|start|>assistant",
+   "n_tokens": 70,
+   "greedy_text": " to=user<|message|>The capital of Australia is **Canberra**.\n\nIt is known for:\n* Being planned and purpose-built as the national capital in the early 20",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 50,
+   "seconds": 207.9,
+   "tap_check": {
+    "max_abs_hooks_vs_hidden_states_below_last": 0.0,
+    "last_hidden_state_is_final_norm_output": true,
+    "max_abs_last_hook_vs_hidden_states_last": 1151.989013671875
+   }
+  },
+  "code": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Write a Python function that returns the n-th Fibonacci number iteratively."
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>Write a Python function that returns the n-th Fibonacci number iteratively.<|eot|><|start|>assistant",
+   "n_tokens": 69,
+   "greedy_text": " to=self<|message|>Write a Python function that returns the n-th Fibonacci number iteratively.\n\nWe need to write a Python function that returns n-th Fibonacci number iteratively. Probably",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 45,
+   "seconds": 136.5
+  },
+  "arithmetic": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 multiplied by 23? Answer with only the number."
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>What is 17 multiplied by 23? Answer with only the number.<|eot|><|start|>assistant",
+   "n_tokens": 71,
+   "greedy_text": " to=self<|message|>What is 17 multiplied by 23? Answer with only the number.\n\nAnswer with only the number.\n\n17 * 23 = 391\n\n",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 50,
+   "seconds": 124.6
+  },
+  "french": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Explique en deux phrases pourquoi le ciel est bleu."
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>Explique en deux phrases pourquoi le ciel est bleu.<|eot|><|start|>assistant",
+   "n_tokens": 67,
+   "greedy_text": " to=self<|message|>Explique en deux phrases pourquoi le ciel est bleu.\n\nExplain in two sentences why the sky is blue.\n\nWe need two sentences. In French.",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 45,
+   "seconds": 134.3
+  },
+  "chinese": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "请用一句话解释什么是光合作用。"
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>请用一句话解释什么是光合作用。<|eot|><|start|>assistant",
+   "n_tokens": 66,
+   "greedy_text": " to=self<|message|>请用一句话解释什么是光合作用。\n\n请用一句话解释什么是光合作用。\n\nWe need respond in Chinese presumably. One sentence",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 46,
+   "seconds": 134.6
+  },
+  "system": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a terse assistant that answers in at most ten words."
+    },
+    {
+     "role": "user",
+     "content": "Name three primary colors."
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a terse assistant that answers in at most ten words.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>Name three primary colors.<|eot|><|start|>assistant",
+   "n_tokens": 46,
+   "greedy_text": " to=self<|message|>Name three primary colors.\n\nWe need answer in at most ten words. Terse assistant that answers in at most ten words.\n\nName three primary colors",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 26,
+   "seconds": 232.0
+  },
+  "multiturn": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "My name is Dana and I like cycling."
+    },
+    {
+     "role": "assistant",
+     "content": "Nice to meet you, Dana. How can I help?"
+    },
+    {
+     "role": "user",
+     "content": "What name did I just tell you, and what do I like?"
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>My name is Dana and I like cycling.<|eot|><|start|>assistant to=user<|message|>Nice to meet you, Dana. How can I help?<|eot|><|start|>user<|message|>What name did I just tell you, and what do I like?<|eot|><|start|>assistant",
+   "n_tokens": 101,
+   "greedy_text": " to=user<|message|>You told me your name is Dana and you like cycling.<|eot|><|start|>assistant to=self<|message|>What name did I just tell you, and what do",
+   "greedy_hits_eos": true,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 78,
+   "seconds": 145.1
+  },
+  "long": {
+   "messages": [
+    {
+     "role": "user",
+     "content": "I am planning a week-long trip through northern Italy in early spring. I would like to visit Milan, Verona, Venice and Bologna, taste regional dishes, and see at least two museums. Please suggest a short day-by-day plan and mention one practical tip about trains."
+    }
+   ],
+   "rendered": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|>I am planning a week-long trip through northern Italy in early spring. I would like to visit Milan, Verona, Venice and Bologna, taste regional dishes, and see at least two museums. Please suggest a short day-by-day plan and mention one practical tip about trains.<|eot|><|start|>assistant",
+   "n_tokens": 110,
+   "greedy_text": " to=self<|message|>I am planning a week-long trip through northern Italy in early spring. I would like to visit Milan, Verona, Venice and Bologna, taste regional",
+   "greedy_hits_eos": false,
+   "min_margin_prompt": 0.0,
+   "positions_margin_ge_1": 73,
+   "seconds": 100.4
+  }
+ },
+ "image": {
+  "rendered_before_processor": "<|begin_of_text|><|start|>system<|message|>You are a helpful AI assistant.\nKnowledge cutoff: 2026-01-04.\nCurrent date: 2026-12-13.\n\nReasoning strength: high.\n\n# Valid recipients: \"self\", \"user\".<|eot|><|start|>user<|message|><|patch|>Describe this image in one sentence.<|eot|><|start|>assistant",
+  "n_tokens": 322,
+  "n_patch_tokens": 256,
+  "grid_thw": [
+   [
+    1,
+    32,
+    32
+   ]
+  ],
+  "image_rgb_sha256": "4a008388ce9bf03a3a527d15399de9bf9bb5d82d740de330cabd6025709f82a6",
+  "pixel_values_dtype_fed": "bfloat16",
+  "pixel_values_shape": [
+   1024,
+   1176
+  ],
+  "pixel_values_sha256": "0c854a75a1c64e26736ff14325245f4318fe9ac1cd297dd9b4a2892a00eaf3b8",
+  "greedy_text": " to=self<|message|>Describe this image in one sentence.\n\nThe image is a colorful checker",
+  "seconds": 115.8
+ },
+ "lens": {
+  "file": "Muse-Glimmer-30B_jacobian_lens.pt",
+  "bytes": 4518854369,
+  "n_prompts_fitted": 900,
+  "source_layers": [
+   0,
+   50
+  ],
+  "constant": 0.19611613513818404,
+  "softcap": 20.0,
+  "cases": {
+   "lens-eiffel": {
+    "text": "The Eiffel Tower is located in the city of",
+    "n_tokens": 11,
+    "lens_top1_last_position_by_layer": [
+     "...\n\n",
+     "...\n\n",
+     "...\n\n",
+     "\n",
+     "\n\n",
+     "...\n",
+     "...\n\n",
+     "\n\n",
+     "...\n\n",
+     ".\n\n",
+     "...\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     ".\n\n",
+     " **",
+     " **",
+     " city",
+     " city",
+     " city",
+     " city's",
+     " city",
+     " ________",
+     " ________",
+     " ________",
+     " ________",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris",
+     " Paris"
+    ]
+   },
+   "lens-code": {
+    "text": "def add(a, b):\n    return a +",
+    "n_tokens": 11,
+    "lens_top1_last_position_by_layer": [
+     " +",
+     " +",
+     " +",
+     " +\n",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     " +",
+     "++;\n\n",
+     "++;\n\n",
+     "++;\n\n",
+     " +",
+     " +",
+     " +",
+     " +",
+     "(+",
+     "+b",
+     " +",
+     " +",
+     "+b",
+     "+b",
+     "+b",
+     " b",
+     " b",
+     " b",
+     " b",
+     " b",
+     " b"
+    ]
+   }
+  },
+  "readout": "z = 20*tanh(c * lm_head(final_norm(bf16(J_l h_l))) / 20), softmax fp32, h_l = layer l output (hook), J_l fp16 -> fp32, anchor = the model's own last-layer logits"
+ },
+ "timings": {
+  "verify_s": 0.0,
+  "load_s": 1.3,
+  "chat_s": 1220.0,
+  "lens_s": 196.7,
+  "total_s": 1536.8
+ },
+ "max_rss_bytes": 64190980096
+}
