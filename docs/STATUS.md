@@ -293,3 +293,11 @@ the engine and tokenizer paths of `lens_runtime.cpp` are compiled in the
 integrated build. Device payloads for U2 are `tools/dev/payloads/muse-lens-*.sh`
 (`docs/RECIPES.md`, section 4). Build, CPU tests and SDK install of this branch:
 `docs/evidence/*-lens.log`.
+
+| Check (this branch, 0.2.0 manifest) | State |
+| --- | --- |
+| In-tree build of every manifest target (20), 24 jobs, 32 GiB cap | compiled (`docs/evidence/build-lens.log`) |
+| `ctest -L cpu -R '^muse_glimmer\.'` with the model and lens directories given: 15 of 15 passed (the 11 of `main` plus `lens_file`, `lens_file_real` on the real 4.5 GB lens file, `lens_contract`, `lens_reference_tiny`) | cpu-tested (`docs/evidence/ctest-lens.log`) |
+| SDK-route install into an empty store and empty HOME, no GPU visible: `Installed muse_glimmer 0.2.0`; providers `muse_glimmer` and `muse_glimmer_jlens` both listed as available | compiled (`docs/evidence/sdk-install-lens.log`, `diagnose-lens.json`) |
+| lint, clang-format | clean (`docs/evidence/lint-lens.log`, `format-lens.log`); lint is run from the checkout, not from a staged copy of a git worktree (its `.git` file names the checkout path) |
+| Every device step, gate L1 | not run |
