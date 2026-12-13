@@ -111,7 +111,7 @@ struct GgufEngineOptions {
   bool fast_float_output = true;
   // Stage timers (gguf_profile.hpp): every stage boundary waits for the
   // stream. Never set by the provider; the probe's --profile.
-  bool profile = false;
+  bool stage_timers = false;
   // Load messages (the memory claim, timings). May be empty.
   std::function<void(std::string_view)> log;
 };
@@ -186,7 +186,7 @@ public:
   void SetNarrowRows(bool on);
 
   // Stage times since the last ResetProfile (or since Open); all zero unless
-  // options().profile. Waits for the device.
+  // options().stage_timers. Waits for the device.
   GgufProfile Profile();
   void ResetProfile();
 

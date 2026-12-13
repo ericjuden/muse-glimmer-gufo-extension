@@ -16,8 +16,8 @@ set -uo pipefail
 OUT=${1:?out dir}
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(dirname "$KIT")
-EXT=${MUSE_EXT:-$W/muse-q2-reuse}
-B=${MUSE_BUILD:-$W/muse-q2-reuse.build}
+EXT=${MUSE_EXT:-$W/muse-q2-int}
+B=${MUSE_BUILD:-$W/muse-q2-int.build}
 LIB=${MUSE_LIBRARY:?set MUSE_LIBRARY to the directory that holds the model folders}
 QUANT=${QUANT:?set QUANT to q4, q5 or q6}
 case $QUANT in
@@ -32,7 +32,7 @@ DFLASH=$LIB/gufoext-muse-glimmer-30b-unsloth-q4/dflash-kquant.gguf
 MODEL=$LIB/gufoext-muse-glimmer-30b
 SDK=$W/sdk
 PY=${MUSE_PY:-$W/venv/python/bin/python3}
-M=${MUSE_MODULES:-$(ls -dt "$W"/muse-q2-reuse.modules-* 2>/dev/null | head -1)}
+M=${MUSE_MODULES:-$(ls -dt "$W"/muse-q2-int.modules-* 2>/dev/null | head -1)}
 GUFO=${GUFO_BIN:-$SDK/gufo-0.41.0/bin/gufo}
 for f in "$GGUF" "$DFLASH" "$MODEL/tokenizer.json" "$M/store"; do
   [ -e "$f" ] || { echo "missing: $f" | tee -a "$OUT/not-ready.txt"; exit 3; }

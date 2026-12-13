@@ -154,7 +154,7 @@ struct GgufEngine::Impl {
         std::to_string(report.device_free_before) + " free of " +
         std::to_string(report.device_total) + " bytes before loading");
     Check(hipStreamCreate(&stream), "create Muse-Glimmer GGUF stream");
-    profiler = GgufProfiler(options.profile, [this] {
+    profiler = GgufProfiler(options.stage_timers, [this] {
       Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer GGUF stage");
     });
     try {

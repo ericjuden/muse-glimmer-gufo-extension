@@ -219,14 +219,14 @@ int Main(int argc, char** argv) {
   options.fast_chunk_rows = a.fast_chunk;
   options.fast_min_rows = a.fast_min_rows;
   options.fast_float_output = a.fast_output == "fp32";
-  options.profile = a.profile;
+  options.stage_timers = a.profile;
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   std::printf(
       "options: kv %s, grouped %d, gemv_decode %d, prefill %s (chunk %zu, "
       "minimum %zu rows, output %s), profile %d\n",
       a.kv.c_str(), int(options.grouped), int(options.gemv_decode),
       a.prefill.c_str(), options.fast_chunk_rows, options.fast_min_rows,
-      a.fast_output.c_str(), int(options.profile));
+      a.fast_output.c_str(), int(options.stage_timers));
   const auto open_start = Clock::now();
   auto engine = muse_glimmer::GgufEngine::Open(files, options);
   const auto& report = engine->load_report();

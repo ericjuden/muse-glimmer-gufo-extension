@@ -35,12 +35,13 @@ if [ -f "$OUT/parity-dump.safetensors" ]; then
 else
   echo "no parity dump: the gates did not run" >> "$OUT/not-ready.txt"; [ $rc -eq 0 ] && rc=4
 fi
-# 4. D1 (and the D2 figure, reported). MUSE_Q2_SKIP_D1=1 skips it.
+# 4. D1 (and the D2 figure, reported). MUSE_Q2_SKIP_D1=1 skips it. MUSE_Q2_NARROW=off|on|both picks the
+#    narrow launch widths (0.4.0; default off, the 0.3.0 route; muse-q2-narrow.sh decides the flip).
 if [ "${MUSE_Q2_SKIP_D1:-}" != 1 ]; then
   TEST=$(find "$B" -name muse_glimmer_gpu_dflash_test -type f | head -1)
   d2=report; [ "$QUANT" = q4 ] && d2=gate
   GUFO_MUSE_GLIMMER_GGUF_FILE="$GGUF" GUFO_MUSE_GLIMMER_DFLASH="$DFLASH" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
-    "$TEST" --ref-dir "$REF" --d2 "$d2" > "$OUT/d1.log" 2>&1
+    "$TEST" --ref-dir "$REF" --d2 "$d2" --narrow "${MUSE_Q2_NARROW:-off}" > "$OUT/d1.log" 2>&1
   r=$?; echo "gpu.dflash rc=$r" >> "$OUT/d1.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
 fi
 [ -e "$OUT/overlap" ] && echo "overlap: speed figures in the logs are not clean" >> "$OUT/speed-note.txt"
