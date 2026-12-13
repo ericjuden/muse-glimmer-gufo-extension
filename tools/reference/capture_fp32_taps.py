@@ -16,6 +16,10 @@ records for the same inputs as the v1 capture:
   resid_fp32.<case>       [51, T, H] residual after layers 0..50, every position
                                     (the 2 lens cases)
 
+With --image only: image_features_fp32.image [tokens, H], the projected image
+features (tower, adapter, projection, feature norm in FP32, about 8 GB) for
+the capture's pixel_values.image and grid.image, to calibrate V2.
+
 The token ids are read from the v1 capture (`ids.<case>`), so nothing is
 re-tokenized. CPU only, offline, no GPU visible.
 
@@ -44,6 +48,7 @@ def main() -> int:
     parser.add_argument("--reference", type=Path, required=True, help="the v1 capture directory")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=int(os.environ.get("OMP_NUM_THREADS", "24")))
+    parser.add_argument("--image", action="store_true", help="only the image features (V2 calibration)")
     args = parser.parse_args()
     for var in ("HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
         if os.environ.get(var, None) != "":
@@ -61,6 +66,23 @@ def main() -> int:
         args.model_dir, dtype=torch.bfloat16, attn_implementation="eager", local_files_only=True,
         trust_remote_code=False, low_cpu_mem_usage=True)
     model.eval()
+    if args.image:
+        inner = model.model
+        for module in (inner.vision_tower, inner.vision_adapter, inner.vision_projection, inner.perception_emb_norm):
+            module.float()
+        t0 = time.monotonic()
+        with torch.inference_mode():
+            features = inner.get_image_features(ref["pixel_values.image"].float(), ref["grid.image"]).pooler_output
+        features = torch.cat(list(features), dim=0)
+        if features.dtype != torch.float32:
+            raise SystemExit("image features came out as %s, not float32" % features.dtype)
+        safetensors.torch.save_file({"image_features_fp32.image": features.float().contiguous()}, str(args.out))
+        meta = {"schema": "muse-glimmer-fp32-image-v1", "shape": list(features.shape),
+                "seconds": round(time.monotonic() - t0, 1), "torch": torch.__version__,
+                "max_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024}
+        args.out.with_suffix(".json").write_text(json.dumps(meta, indent=1) + "\n")
+        log("image features %s in %.0f s written to %s" % (list(features.shape), meta["seconds"], args.out))
+        return 0
     lm = model.model.language_model
     n_layers = lm.config.num_hidden_layers
     # Small modules outside the decoder layers are widened once (norms, rotary tables). The

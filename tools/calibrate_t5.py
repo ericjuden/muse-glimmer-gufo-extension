@@ -11,7 +11,9 @@ case and captured layer, the relative L2 of
   e_dev  the device against FP32
 
 and their ratio. Gate T5-fp32 (the real-weights form of the tiny model's G1):
-e_dev <= 2 x e_ref at every captured layer and for the last logits.
+e_dev <= 2 x e_ref at every captured layer and for the last logits. With
+--image-fp32 and --image-device the same is reported for the projected image
+features (V2-fp32), separately from the T5 status.
 
     python3 -I tools/calibrate_t5.py --reference V1_DIR --fp32 FP32.safetensors \
         --device parity-dump.safetensors [--bisect probe-all-taps.safetensors] [--report out.json]
@@ -39,6 +41,8 @@ def main() -> int:
     parser.add_argument("--fp32", type=Path, required=True)
     parser.add_argument("--device", type=Path, required=True)
     parser.add_argument("--bisect", type=Path)
+    parser.add_argument("--image-fp32", type=Path, help="capture_fp32_taps.py --image output (V2 calibration)")
+    parser.add_argument("--image-device", type=Path, help="raw float32 device features (gpu.vision dump)")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     from safetensors.torch import load_file
@@ -83,6 +87,17 @@ def main() -> int:
                 if curve[-1]["ratio"] > worst_ratio:
                     worst_ratio, worst_where = curve[-1]["ratio"], "%s layer %d (all rows)" % (case, layer)
             report["lens"][case] = curve
+    if args.image_fp32 and args.image_device:
+        import numpy as np
+        import torch
+        f = load_file(str(args.image_fp32))["image_features_fp32.image"].float()
+        d = torch.from_numpy(np.fromfile(str(args.image_device), dtype=np.float32).reshape(f.shape))
+        r = ref["image_features.image"].float()
+        e_ref, e_dev = rel_l2(r, f), rel_l2(d, f)
+        report["image"] = {"e_ref": e_ref, "e_dev": e_dev, "ratio": e_dev / max(e_ref, 1e-30),
+                           "dev_vs_ref": rel_l2(d, r), "status": "pass" if e_dev <= FACTOR * e_ref else "fail"}
+        print("image features (V2-fp32): e_ref %.3e  e_dev %.3e  ratio %.2f  dev_vs_ref %.3e  %s"
+              % (e_ref, e_dev, e_dev / max(e_ref, 1e-30), rel_l2(d, r), report["image"]["status"]))
     report["worst_ratio"] = worst_ratio
     report["worst_at"] = worst_where
     report["status"] = "pass" if worst_ratio <= FACTOR else "fail"
