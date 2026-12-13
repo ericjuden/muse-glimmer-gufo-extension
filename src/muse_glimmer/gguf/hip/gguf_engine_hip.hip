@@ -194,9 +194,9 @@ struct GgufEngine::Impl {
       q8k_input.Resize(r * std::max({H(), QW(), t.mlp}) * f);
     // Padding rows of a group of sixteen are computed and ignored; clearing
     // once keeps them finite and the runs reproducible.
-    for (auto* buffer : {&x, &norm, &branch, &q, &gate, &attention, &k, &v,
-                         &mlp_gate, &mlp_up, &kept, &head_in, &head_norm,
-                         &q8k_input})
+    for (auto* buffer :
+         {&x, &norm, &branch, &q, &gate, &attention, &k, &v, &mlp_gate, &mlp_up,
+          &kept, &head_in, &head_norm, &q8k_input})
       Zero(*buffer);
   }
 
@@ -248,10 +248,10 @@ struct GgufEngine::Impl {
           t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
           stream);
     else
-      gguf_ops::Attention(F(q), keys[l].data(), values[l].data(),
-                          F(attention), rows, c.start, t.heads, t.kv_heads,
-                          t.head_dim, t.Sliding(l) ? t.window : 0, scale,
-                          options.kv_fp32, stream);
+      gguf_ops::Attention(F(q), keys[l].data(), values[l].data(), F(attention),
+                          rows, c.start, t.heads, t.kv_heads, t.head_dim,
+                          t.Sliding(l) ? t.window : 0, scale, options.kv_fp32,
+                          stream);
     gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
     Project(m.Get(GgufRole::kAttnOutput, L), F(attention), F(branch), rows,
             padded);

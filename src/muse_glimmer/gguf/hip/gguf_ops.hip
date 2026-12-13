@@ -598,8 +598,7 @@ void AttentionLlamaCpuF16(const float* q, const void* k_cache,
                           const void* v_cache, float* out, std::size_t rows,
                           std::size_t start, std::size_t q_heads,
                           std::size_t kv_heads, std::size_t dim,
-                          std::size_t window, float scale,
-                          hipStream_t stream) {
+                          std::size_t window, float scale, hipStream_t stream) {
   if (!rows)
     return;
   if (dim > 256 || (dim & (dim - 1)) || q_heads % kv_heads)
