@@ -95,13 +95,13 @@ constexpr RowsShapeId SelectRowsShape(GgmlType type, std::size_t width,
       return four ? (down ? RowsShapeId::kQ4Width4Down : RowsShapeId::kQ4Width4)
                   : RowsShapeId::kQ4Width8;
     case GgmlType::kQ5_K:
-      return four ? RowsShapeId::kQ5Width4
-                  : (down ? RowsShapeId::kQ5Width8Down
-                          : RowsShapeId::kQ5Width8);
+      return four
+                 ? RowsShapeId::kQ5Width4
+                 : (down ? RowsShapeId::kQ5Width8Down : RowsShapeId::kQ5Width8);
     case GgmlType::kQ6_K:
-      return four ? RowsShapeId::kQ6Width4
-                  : (head ? RowsShapeId::kQ6Width8Head
-                          : RowsShapeId::kQ6Width8);
+      return four
+                 ? RowsShapeId::kQ6Width4
+                 : (head ? RowsShapeId::kQ6Width8Head : RowsShapeId::kQ6Width8);
     default:
       return four ? RowsShapeId::kQ8Width4 : RowsShapeId::kQ8Width8;
   }

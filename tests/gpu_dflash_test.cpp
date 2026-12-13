@@ -205,9 +205,9 @@ Run GenerateServed(const Setup& setup, const std::vector<std::int32_t>& prompt,
   gguf::DrafterSource source(*setup.drafter, *setup.engine);
   if (draft_max)
     session.SetObserver(&source);
-  gguf::SpecDecoder decoder(session, draft_max ? &source : nullptr,
-                            gguf::StepConfig{draft_max, setup.valid_vocab,
-                                             stop_at_eos});
+  gguf::SpecDecoder decoder(
+      session, draft_max ? &source : nullptr,
+      gguf::StepConfig{draft_max, setup.valid_vocab, stop_at_eos});
   decoder.SetAdaptive(setup.adaptive);
   decoder.SetProfile(setup.profile);
   session.Reset();
@@ -437,7 +437,7 @@ int Main(int argc, char** argv) {
       cases.push_back(c);
   }
   Expect(!cases.empty(), "the capture holds no prompt");
-  std::map<std::string, std::vector<std::int32_t>> reference;
+  std::map<std::string, std::vector<std::int32_t>> first_route;
   for (const bool on : routes) {
     use_route(on);
     const std::string route = on ? " (narrow on)" : " (narrow off)";
@@ -448,7 +448,7 @@ int Main(int argc, char** argv) {
     for (const auto& c : cases) {
       const auto ids = capture.Ints("ids." + c);
       const auto plain = Generate(setup, ids, 0, args.tokens, false);
-      const auto& want = reference.try_emplace(c, plain.ids).first->second;
+      const auto& want = first_route.try_emplace(c, plain.ids).first->second;
       Print(c.c_str(), 0, plain, plain.ids == want);
       Expect(plain.ids == want,
              "D1" + route + ": " + c + ": undrafted ids differ between routes");
@@ -494,12 +494,13 @@ int Main(int argc, char** argv) {
     // D2 on the tool-calling prompt.
     const auto tool_plain = Generate(setup, tool, 0, 256, true);
     const auto& tool_want =
-        reference.try_emplace("toolcall", tool_plain.ids).first->second;
+        first_route.try_emplace("toolcall", tool_plain.ids).first->second;
     const auto tool15 = Generate(setup, tool, 15, 256, true);
     Print("toolcall", 0, tool_plain, tool_plain.ids == tool_want);
     Print("toolcall", 15, tool15, tool15.ids == tool_want, profiled);
-    Expect(tool_plain.ids == tool_want,
-           "D1 (tool prompt)" + route + ": undrafted ids differ between routes");
+    Expect(
+        tool_plain.ids == tool_want,
+        "D1 (tool prompt)" + route + ": undrafted ids differ between routes");
     Expect(tool15.ids == tool_want, "D1 (tool prompt)" + route +
                                         ": drafted ids differ from the "
                                         "undrafted ids");
@@ -507,7 +508,8 @@ int Main(int argc, char** argv) {
     std::printf(
         "D2%s: mean accepted draft tokens per round %.2f (gate >= %.1f) "
         "-> %s\n",
-        route.c_str(), per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
+        route.c_str(), per_round, kD2Gate,
+        per_round >= kD2Gate ? "pass" : "fail");
     Expect(per_round >= kD2Gate,
            "D2" + route +
                ": mean accepted per round below the gate (docs/HARDWARE.md, "

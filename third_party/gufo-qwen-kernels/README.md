@@ -12,6 +12,7 @@ its source path, the revision and what changed.
 | `quant_ops.hpp` | the same file (`QuantWarpSub16Dot`, `QuantWarpBlockDot`) | the four formats; device only |
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
 | `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | one schedule (`DistributedOutput` false), one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
+| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4 and batch-8 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the shape table is plain C++ for the CPU mirror |
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
 | `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
@@ -34,14 +35,38 @@ From Gufo `src/families/qwen/kernels/CMakeLists.txt` at the same revision:
   -Xarch_device -mllvm=-amdgpu-sched-strategy=iterative-ilp` (wave64, the
   iterative-ILP scheduler, line tables only: full debug information crashes
   the register allocator there).
+- `small_batch_rows_wave64.hip`: `-mwavefrontsize64` only, the donor's
+  option for `small_batch_wave64.hip` (the donor keeps the iterative-ILP
+  scheduler for the sixteen-row file: "other widths regress").
 - `gemv_quant.hip`, `gemv.hip`: no extra option (wave32, the compiler's
   default floating-point contraction), like the other Qwen kernels.
 - `ggml_dequant.cpp` and the CPU mirror test: `-ffp-contract=off`.
 
-`extension.cmake` (block "Q2 (muse-q4-engine)") sets exactly these. The
+`extension.cmake` (blocks "Q2 (muse-q4-engine)" and "M4 (verify)") sets
+exactly these. The
 engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
 `-ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt` as the BF16
 engine is.
+
+## The narrow widths (package M4)
+
+Every block shape of `SmallBatchKQuantExactFp32GEMMKernel` gives an output
+the same accumulation order: a lane walks its sub-blocks l, l + 32, ...
+whatever the tiles per stage, the token step only groups independent dots,
+the compact staging permutes storage only, and the column-distributed
+reduction keeps the descending butterfly of the wave reduction. Both donor
+files say the shapes are bit-identical to the full-width launch;
+`muse_glimmer.gguf_kquant_cpu` mirrors the loop nest of every shape here and
+the sixteen-row shape on the host, and `muse_glimmer.gpu.q4_kernels` compares
+the device bits ("narrow bits same" per class and width). The engine and the
+drafter use the widths only with `narrow_rows` on
+(`gguf_plan::kNarrowRowsDefault`, off until the device test has passed).
+
+The donor's `verify_gemm_27b.hip` table is wave32 and tuned to Qwen3.8-27B's
+attention shapes; the wave64 table of `small_batch_wave64.hip` is the one the
+donor's own batch-4 and batch-8 route launches on this hardware, so it is
+the one taken (only its missing Q6_K batch-4 entry comes from the wave32
+table, at the same 32 logical lanes).
 
 ## Re-vendoring
 

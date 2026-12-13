@@ -8,6 +8,40 @@ weights), **measured** (run on the device), **assumed** (not checked). The
 package sections further down were written before the device round and keep
 their labels as they were then; the device round below supersedes them.
 
+## Package M4 (verify, plan muse-quant-2, 2026-12-13): written, compiled, cpu-tested
+
+Branch `q2/verify` on 0.3.0. A drafted round pays for the rows it has, behind
+options that are off, and the round is measured by stage. **No device run:**
+nothing below has executed on the GPU. Details: [HARDWARE.md](HARDWARE.md)
+"Drafted rounds: narrow widths and the round profile", [RUNNER.md](RUNNER.md)
+"Speculative step".
+
+| Item | State |
+| --- | --- |
+| `third_party/gufo-qwen-kernels/small_batch_rows_wave64.*`: widths 4 and 8 of `SmallBatchKQuantExactFp32GEMMKernel` at the donor's wave64 shapes (`small_batch_wave64.hip`; Q6_K width 4 from `verify_gemm_27b.hip`), `LaunchKQuantRowsWave64` for Q4_K, Q5_K, Q6_K, Q8_0; `-mwavefrontsize64` only | written, compiled |
+| `gguf_ops::KQuantMatmul(..., rows, MatmulRoute, ...)`: one row to the GEMV (where allowed), 2-4 rows width 4, 5-8 width 8, else groups of 16 (`gguf_plan::LaunchWidth`) | written, compiled, cpu-tested (`gguf_kquant_cpu`: the rule) |
+| `narrow_rows` in `GgufEngineOptions` and `HipDrafterOptions` (`gguf_plan::kNarrowRowsDefault`, **off**): verify append, verify head, `HeadArgmax`, drafter block pass and context rows; with it off every launch is 0.3.0's | written, compiled |
+| CPU mirror of every narrow shape's loop nest (staging, compact permutation, tiles, token steps, distributed reduction) against the one-output batch mirror: 45 (type, shape, k) cases bit-identical, the sixteen-row shape included | cpu-tested |
+| `gguf/round_profile.hpp` (`RoundProfile`): per drafted round verify forward (projections and attention by device events), verify head, drafter rows, block pass and head, context appends, host; passes by rows and launch width; synchronises only when profiling | written, compiled, cpu-tested (counts, on scripted engines) |
+| Audit: one target pass per drafted round in the served loop (`SpecDecoder`) and in the test loop (`Speculator`); no second pass existed. `gguf_session` checks it per step | cpu-tested |
+| `gguf/drafter_source.*`: the served drafter seam, moved out of `runner_seams.cpp`; short appends held until the next `Propose`, so the drafter never computes a rejected row | written, compiled, cpu-tested (`gguf_session`: same output, no rejected row, positions) |
+| `--muse-draft-adaptive` (boolean, off; `extension.json`): next round drafts min(max, 2a + 3) | written, compiled, cpu-tested (`gguf_session`, `speculation`: same output, limit held) |
+| `gpu.q4_kernels`: "narrow bits same" per class and width, output.weight also at the head shape (65,536 rows), timings at 1/4/8/16 rows and the expected pass time | written, compiled, not run |
+| `gpu.q4_tiny`: G-inv and truncation with `narrow_rows` on (appends of 1, 2, 3, 4, 5, 8, 16, 24 against single-token appends of the 0.3.0 route), host checks | written, compiled, not run |
+| `gpu.dflash`: `--narrow on/off/both` (gates default both), `--profile`, `--loop served`, `--adaptive` | written, compiled, not run |
+
+### M4 build and tests
+
+Compute host, 2026-12-13, build lock, MemoryMax=32G, -j24.
+
+| Check | State |
+| --- | --- |
+| In-tree build (`tools/dev/build.sh`, every manifest target) | compiled, exit 0, no warning from the extension's files |
+| SDK route (`tools/dev/sdk-install.sh`) | compiled, exit 0 (`Installed muse_glimmer 0.3.0`); the module defines `LaunchKQuantRowsWave64` and `gguf::DrafterSource` and leaves no extension symbol undefined |
+| CPU tests (runtime-test, GPUs hidden, ref.lock, MemoryMax=16G, Q4 GGUF directory and tokenizer given) | cpu-tested: 27 of 30 passed, 3 skipped (`weight_map_real`, `mmproj_map`, `lens_file_real`: their directories were not given); `gguf_kquant_cpu`(+real), `gguf_session`, `speculation` included |
+| lint (`tools/dev/check.sh lint`); clang-format 21 on every changed C++ file | clean |
+| Narrow bits on the device, D1 with narrow on, round profile, speeds | not run |
+
 ## Device round (unit muse-q4, release 0.3.0, 2026-12-13): measured
 
 gfx1151, Linux 7.4.0-rc6, Gufo 0.41.0. Every device step ran as a job of the

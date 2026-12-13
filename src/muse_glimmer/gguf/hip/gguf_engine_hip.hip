@@ -224,12 +224,13 @@ struct GgufEngine::Impl {
           std::chrono::duration<double>(RoundProfile::Clock::now() - start)
               .count(),
           rows);
-    p.AddWidth(plan::LaunchWidth(rows, options.gemv_decode,
-                                 options.narrow_rows));
+    p.AddWidth(
+        plan::LaunchWidth(rows, options.gemv_decode, options.narrow_rows));
     for (const auto& span : spans) {
       float ms = 0.F;
-      Check(hipEventElapsedTime(&ms, events[span.begin], events[span.begin + 1]),
-            "read Muse-Glimmer profile event");
+      Check(
+          hipEventElapsedTime(&ms, events[span.begin], events[span.begin + 1]),
+          "read Muse-Glimmer profile event");
       (span.attention ? p.attention_seconds : p.projection_seconds) +=
           1e-3 * static_cast<double>(ms);
     }
@@ -288,10 +289,9 @@ struct GgufEngine::Impl {
     // muse-quant-2, section 1.2, step 3); otherwise the 0.3.0 launch.
     Timed(false, [&] {
       if (options.narrow_rows)
-        gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols, rows,
-                               gguf_ops::MatmulRoute{false, true,
-                                                     options.grouped},
-                               stream);
+        gguf_ops::KQuantMatmul(
+            w.type, w.data, in, out, w.rows, w.cols, rows,
+            gguf_ops::MatmulRoute{false, true, options.grouped}, stream);
       else
         gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
                                padded_rows, options.grouped, stream);
@@ -645,10 +645,9 @@ struct GgufEngine::Impl {
                         n * H() * sizeof(float), hipMemcpyHostToDevice),
               "upload Muse-Glimmer HeadArgmax rows");
         if (options.narrow_rows)  // M4: GEMV for one row, else 4 or 8 rows
-          gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
-                                 out.rows, out.cols, n,
-                                 gguf_ops::MatmulRoute{true, true, false},
-                                 stream);
+          gguf_ops::KQuantMatmul(
+              out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
+              n, gguf_ops::MatmulRoute{true, true, false}, stream);
         else
           gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                                  out.rows, out.cols, plan::kHeadRows, false,
@@ -659,8 +658,7 @@ struct GgufEngine::Impl {
         Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
                              hipMemcpyDeviceToHost, stream),
               "read Muse-Glimmer HeadArgmax ids");
-        Check(hipStreamSynchronize(stream),
-              "wait for Muse-Glimmer HeadArgmax");
+        Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer HeadArgmax");
       }
     });
     return result;

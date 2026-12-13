@@ -481,7 +481,8 @@ std::vector<float> GeometryMirror(QuantType type, const std::uint8_t* w,
             for (std::size_t vector = 0; vector < 4; ++vector) {
               float value[4] = {0.0F, 0.0F, 0.0F, 0.0F};
               if (source < num_sub)
-                std::memcpy(value, x.data() + token * k + source * 16 + vector * 4,
+                std::memcpy(value,
+                            x.data() + token * k + source * 16 + vector * 4,
                             sizeof value);
               const std::size_t group =
                   compact ? vector ^ ((sub >> 1U) & 3U) : vector;
@@ -582,8 +583,7 @@ std::vector<float> GeometryMirror(QuantType type, const std::uint8_t* w,
             const std::size_t partner = ln ^ offset;
             for (std::size_t j = 0; j < half; ++j) {
               const float own = high ? v[ln][j + half] : v[ln][j];
-              const float other =
-                  high ? v[partner][j + half] : v[partner][j];
+              const float other = high ? v[partner][j + half] : v[partner][j];
               next[ln][j] = own + other;
             }
           }
@@ -633,7 +633,7 @@ void NarrowOrder() {
     for (const bool gemv : {false, true})
       for (const bool narrow : {false, true}) {
         const auto width = plan::LaunchWidth(rows, gemv, narrow);
-        const auto want = gemv && rows == 1    ? 1
+        const auto want = gemv && rows == 1     ? 1
                           : narrow && rows <= 4 ? 4
                           : narrow && rows <= 8 ? 8
                                                 : plan::kGroupRows;
@@ -647,15 +647,15 @@ void NarrowOrder() {
   // donor's down and head shapes are taken where they apply.
   const struct {
     std::size_t m, k;
-  } classes[] = {{19968, 6656}, {6656, 19968}, {4096, 6656}, {6656, 4096},
+  } classes[] = {{19968, 6656}, {6656, 19968}, {4096, 6656},  {6656, 4096},
                  {256, 6656},   {1024, 6656},  {6656, 33280}, {201818, 6656}};
   for (const auto& c : classes)
     for (const auto& n : kNarrowCases) {
       const auto id = kq::SelectRowsShape(Kernel(n.type), n.width, c.m, c.k);
       const auto& chosen = kNarrowCases[static_cast<std::size_t>(id)];
-      Expect(chosen.id == id && chosen.type == n.type &&
-                 chosen.width == n.width,
-             std::string(n.name) + ": shape of another type or width");
+      Expect(
+          chosen.id == id && chosen.type == n.type && chosen.width == n.width,
+          std::string(n.name) + ": shape of another type or width");
       Expect(kq::Shape(id).RowsPerBlock() > 0 &&
                  n.width % kq::Shape(id).tokens_per_step == 0,
              std::string(n.name) + ": token step divides the width");
@@ -673,8 +673,8 @@ void NarrowOrder() {
   // Every shape against the one-output batch mirror, bit for bit.
   Rng rng{0x2545F4914F6CDD1DULL};
   const Geometry sixteen{"sixteen-row", {8, 6, 1, 4, 1, 32}, 16, false};
-  for (const auto type : {QuantType::kQ8_0, QuantType::kQ4_K,
-                          QuantType::kQ5_K, QuantType::kQ6_K}) {
+  for (const auto type : {QuantType::kQ8_0, QuantType::kQ4_K, QuantType::kQ5_K,
+                          QuantType::kQ6_K}) {
     std::vector<Geometry> shapes{sixteen};
     for (const auto& n : kNarrowCases)
       if (n.type == type)
@@ -700,10 +700,10 @@ void NarrowOrder() {
         Expect(differ == 0, g.name + " k=" + std::to_string(k) + ": " +
                                 std::to_string(differ) +
                                 " outputs differ from the sixteen-row order");
-        std::printf("%-22s k=%5zu: %zu x %2zu outputs, order %s the "
-                    "sixteen-row mirror\n",
-                    g.name.c_str(), k, m, g.batch,
-                    differ ? "DIFFERS from" : "same as");
+        std::printf(
+            "%-22s k=%5zu: %zu x %2zu outputs, order %s the "
+            "sixteen-row mirror\n",
+            g.name.c_str(), k, m, g.batch, differ ? "DIFFERS from" : "same as");
       }
     }
   }

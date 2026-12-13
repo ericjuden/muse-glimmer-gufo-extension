@@ -190,8 +190,8 @@ GenerationResult Speculator::Generate(
       n = std::min({options_.draft_max, drafter_->BlockSize() - 1,
                     limit - position - 1, remaining - 1});
     if (options_.adaptive && last_accepted)
-      n = std::min(n,
-                   gguf::AdaptiveDraftLimit(options_.draft_max, *last_accepted));
+      n = std::min(
+          n, gguf::AdaptiveDraftLimit(options_.draft_max, *last_accepted));
     // One round: a Propose and one target pass (the verify append, whose
     // rows also give the logits after the last accepted draft).
     if (profile && n > 0)

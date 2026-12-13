@@ -113,7 +113,7 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
 // Which launch a projection of `rows` real rows takes (plan muse-quant-2,
 // section 1.2, below the fast prefill route): gguf_plan::LaunchWidth.
 struct MatmulRoute {
-  bool gemv = false;     // one row through the single-row GEMV
+  bool gemv = false;     // one row through the single-row GEMV (not Q8_0)
   bool narrow = false;   // 2..4 rows at width 4, 5..8 at width 8
   bool grouped = false;  // full 64-row spans as one four-group launch
 };

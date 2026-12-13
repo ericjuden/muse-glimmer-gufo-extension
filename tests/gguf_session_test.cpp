@@ -33,10 +33,10 @@
 #include <string>
 #include <vector>
 
+#include "muse_glimmer/draft/drafter.hpp"
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
 #include "muse_glimmer/gguf/components.hpp"
-#include "muse_glimmer/draft/drafter.hpp"
 #include "muse_glimmer/gguf/draft_options.hpp"
 #include "muse_glimmer/gguf/drafter_source.hpp"
 #include "muse_glimmer/gguf/round_profile.hpp"
@@ -680,6 +680,7 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
     }
     const auto budget = std::min(step_budget, max_tokens - run.tokens.size());
     gguf::StepOutput out;
+    const auto appends = engine.appends;
     try {
       out = decoder.Step(budget, sampler, {});
     } catch (const ContextLimitError&) {
@@ -687,6 +688,10 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
       break;
     }
     ++run.steps;
+    // The M4 audit: a step (one drafted round at most) is one target pass.
+    Require(engine.appends - appends <= 1, "one target pass per step");
+    Require(out.draft_rounds == 0 || engine.appends - appends == 1,
+            "a drafted round is exactly one target pass");
     Require(out.selections.size() <= budget, "a step respects its budget");
     Require(!out.selections.empty() || out.stop, "a step publishes or stops");
     for (const auto& pick : out.selections) {
@@ -931,15 +936,13 @@ void TestVerifyRound() {
   {  // An always-wrong drafter drafts 3 per round after the first round.
     DraftExtras adaptive;
     adaptive.adaptive = true;
-    const auto run =
-        Drafted(none, 256, prompt, kTokens, false, Mode::kWrong, 15, 64, true,
-                adaptive);
+    const auto run = Drafted(none, 256, prompt, kTokens, false, Mode::kWrong,
+                             15, 64, true, adaptive);
     Require(run.per_round.size() > 2 && run.per_round[0].first == 15 &&
                 run.per_round[1].first == 3,
             "adaptive: a rejected round shrinks the next block to 3");
-    const auto right =
-        Drafted(none, 256, prompt, kTokens, false, Mode::kRight, 15, 64, true,
-                adaptive);
+    const auto right = Drafted(none, 256, prompt, kTokens, false, Mode::kRight,
+                               15, 64, true, adaptive);
     for (const auto& [proposals, accepted] : right.per_round)
       Require(accepted == proposals, "adaptive: an always-right drafter");
   }

@@ -22,12 +22,12 @@
 namespace muse_glimmer {
 
 enum class ProfileStage : std::uint8_t {
-  kTargetForward,   // the target's verify append: embedding, layers, taps
-  kTargetHead,      // the target's head over the verify rows, logits to host
-  kDraftEmbed,      // the drafter's block input rows (the target's table)
-  kDraftForward,    // the drafter's block pass
-  kDraftHead,       // the target's head for the proposals (HeadArgmax)
-  kContextAppend,   // the drafter's context rows (fc, K/V of every layer)
+  kTargetForward,  // the target's verify append: embedding, layers, taps
+  kTargetHead,     // the target's head over the verify rows, logits to host
+  kDraftEmbed,     // the drafter's block input rows (the target's table)
+  kDraftForward,   // the drafter's block pass
+  kDraftHead,      // the target's head for the proposals (HeadArgmax)
+  kContextAppend,  // the drafter's context rows (fc, K/V of every layer)
   kCount,
 };
 
@@ -127,24 +127,24 @@ struct RoundProfile {
                   static_cast<double>(published) / n, 1e3 * round_seconds / n);
     out += line;
     for (std::size_t i = 0; i < kProfileStages; ++i) {
-      const double per_call =
-          calls[i] ? static_cast<double>(rows[i]) / static_cast<double>(calls[i])
-                   : 0.0;
-      std::snprintf(line, sizeof line,
-                    "  %-16s %9.2f ms/round %5.1f%%  calls %5llu  rows/call "
-                    "%5.2f\n",
-                    ProfileStageName(static_cast<ProfileStage>(i)),
-                    1e3 * seconds[i] / n,
-                    round_seconds > 0 ? 100.0 * seconds[i] / round_seconds : 0.0,
-                    static_cast<unsigned long long>(calls[i]), per_call);
+      const double per_call = calls[i] ? static_cast<double>(rows[i]) /
+                                             static_cast<double>(calls[i])
+                                       : 0.0;
+      std::snprintf(
+          line, sizeof line,
+          "  %-16s %9.2f ms/round %5.1f%%  calls %5llu  rows/call "
+          "%5.2f\n",
+          ProfileStageName(static_cast<ProfileStage>(i)), 1e3 * seconds[i] / n,
+          round_seconds > 0 ? 100.0 * seconds[i] / round_seconds : 0.0,
+          static_cast<unsigned long long>(calls[i]), per_call);
       out += line;
     }
-    std::snprintf(line, sizeof line,
-                  "  %-16s %9.2f ms/round %5.1f%%  (sampling, tap packing, "
-                  "loop, gaps)\n",
-                  "host and other", 1e3 * HostSeconds() / n,
-                  round_seconds > 0 ? 100.0 * HostSeconds() / round_seconds
-                                    : 0.0);
+    std::snprintf(
+        line, sizeof line,
+        "  %-16s %9.2f ms/round %5.1f%%  (sampling, tap packing, "
+        "loop, gaps)\n",
+        "host and other", 1e3 * HostSeconds() / n,
+        round_seconds > 0 ? 100.0 * HostSeconds() / round_seconds : 0.0);
     out += line;
     std::snprintf(line, sizeof line,
                   "  verify forward: projections %.2f ms/round, attention "

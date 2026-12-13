@@ -14,10 +14,11 @@
 // every projection runs through the vendored Gufo sixteen-row K-quant kernel
 // (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
 // of sixteen rows, or with narrow_rows (package M4) at the narrow widths 4 and
-// 8, so a row's result does not depend on how many rows a call holds; activations, norms and attention are FP32 with a fixed reduction
-// order per row; the context K/V (and the block's own K/V during a Propose)
-// are stored as binary16, llama.cpp's default cache type, or FP32 as a test
-// option. No hipBLASLt.
+// 8, so a row's result does not depend on how many rows a call holds;
+// activations, norms and attention are FP32 with a fixed reduction order per
+// row; the context K/V (and the block's own K/V during a Propose) are stored as
+// binary16, llama.cpp's default cache type, or FP32 as a test option. No
+// hipBLASLt.
 #pragma once
 
 #include <cstddef>

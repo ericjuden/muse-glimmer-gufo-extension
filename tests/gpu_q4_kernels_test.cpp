@@ -43,8 +43,8 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
-#include <utility>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
@@ -217,9 +217,10 @@ Widths Narrow(const std::string& label, QuantType type, void* w, Device& dx,
   t.ms[3] = Milliseconds([&] {
     gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, 16, false, nullptr);
   });
-  std::printf("%-40s timing: 1 row %.3f ms, 4 rows %.3f ms, 8 rows %.3f ms, "
-              "16 rows %.3f ms\n",
-              label.c_str(), t.ms[0], t.ms[1], t.ms[2], t.ms[3]);
+  std::printf(
+      "%-40s timing: 1 row %.3f ms, 4 rows %.3f ms, 8 rows %.3f ms, "
+      "16 rows %.3f ms\n",
+      label.c_str(), t.ms[0], t.ms[1], t.ms[2], t.ms[3]);
   return t;
 }
 
@@ -237,8 +238,8 @@ Widths HeadSlice(const GgufTensor& t, std::ifstream& input) {
   gguf_ops::KQuantMatmul(t.type, w.data(), dx.f(), y16.f(), m, k, 16, false,
                          nullptr);
   const auto group = y16.Get<float>(16 * m);
-  auto widths = Narrow("output.weight rows 0.." + std::to_string(m - 1),
-                       t.type, w.data(), dx, group, m, k);
+  auto widths = Narrow("output.weight rows 0.." + std::to_string(m - 1), t.type,
+                       w.data(), dx, group, m, k);
   for (auto& ms : widths.ms)
     ms *= static_cast<double>(t.rows()) / static_cast<double>(m);
   return widths;
@@ -352,7 +353,6 @@ void Embedding(const GgufTextConfig& c, const GgufTensor& t,
       norm_error);
 }
 
-
 int Main() {
   const char* dir = std::getenv("GUFO_MUSE_GLIMMER_GGUF");
   if (!dir || !*dir) {
@@ -390,10 +390,11 @@ int Main() {
   // M4 (verify): the head shape, and the expected time of one target pass.
   const auto head_ms = HeadSlice(head, input);
   for (std::size_t i = 0; i < 4; ++i)
-    std::printf("expected target pass at %2zu rows: projections %.1f ms + "
-                "head %.1f ms (sum of single launches; attention, norms and "
-                "taps not included)\n",
-                kWidths[i], pass[i], head_ms.ms[i]);
+    std::printf(
+        "expected target pass at %2zu rows: projections %.1f ms + "
+        "head %.1f ms (sum of single launches; attention, norms and "
+        "taps not included)\n",
+        kWidths[i], pass[i], head_ms.ms[i]);
   const auto& embd = files.Find(GgufRole::kTokenEmbd);
   Embedding(files.config, embd, Read(input, embd, 1000, 64), 1000);
   if (failures) {
