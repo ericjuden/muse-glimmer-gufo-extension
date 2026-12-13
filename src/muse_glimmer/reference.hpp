@@ -12,6 +12,13 @@
 // MODEL-CONTRACTS.md lists each semantic with its source line), the
 // muse_glimmer::Engine interface, taps, overrides, a read-out, and
 // fault-injection switches for the negative controls of the test.
+//
+// Two graphs run on the same engine: the transformers graph (weights from a
+// safetensors model directory, ReferenceEngine::Load) and the GGUF graph of
+// llama.cpp b11719 (weights from a GGUF through CPU dequantization,
+// reference_gguf.hpp; ReferenceGraph::kGguf). Both are fed through the
+// ReferenceWeights seam (ReferenceEngine::Create). docs/MODEL-CONTRACTS.md
+// lists where the two graphs differ.
 #pragma once
 
 #include <cstddef>
@@ -24,6 +31,7 @@
 
 #include "config.hpp"
 #include "engine.hpp"
+#include "gguf/draft_host.hpp"
 
 namespace muse_glimmer {
 
@@ -31,7 +39,15 @@ namespace muse_glimmer {
 // config goes through ParseConfig (config.hpp); the tiny fixture does not pass
 // that validator, so the reference reads the fields itself and checks only
 // that they are present and self-consistent.
+enum class ReferenceGraph {
+  kTransformers,  // modeling_muse_glimmer.py: (1 + w) norms, weightless QK
+                  // norm, qk_scale_factor, rotate_half RoPE
+  kGguf,          // llama.cpp muse-glimmer.cpp: plain `* w` norms, QK norm
+                  // weights, interleaved (NORM) RoPE, post-norm eps 1e-8
+};
+
 struct ReferenceConfig {
+  ReferenceGraph graph = ReferenceGraph::kTransformers;
   std::size_t layers = 0, hidden = 0, heads = 0, kv_heads = 0, head_dim = 0;
   std::size_t mlp = 0, vocab = 0, window = 0, max_positions = 0;
   double rms_eps = 0, post_norm_eps = 0, qk_scale_factor = 0;
@@ -52,6 +68,9 @@ struct ReferenceFaults {
   int window_delta = 0;          // sliding window = window + delta
   bool drop_softcap = false;     // logits = logits * multiplier only
   bool drop_embed_norm = false;  // no weightless norm after the embedding
+  // GGUF graph only:
+  bool ignore_q_norm_weight = false;  // attn_q_norm weight treated as ones
+  bool q5k_as_q4k = false;  // loader: Q5_K tensors decoded as Q4_K blocks
 };
 
 // Visibility rule of attention: may query position `q` read key position `k`?
@@ -59,6 +78,21 @@ struct ReferenceFaults {
 // sliding_window_overlay): exactly `window` keys, the query itself included.
 bool AttendsTo(LayerKind kind, std::size_t window, std::size_t q,
                std::size_t k);
+
+// The weights of one decoder layer as dense FP32, row-major [out][in] (the
+// nn.Linear layout; for a GGUF tensor with ne = {in, out} this is its memory
+// order). q_norm and k_norm are used by the GGUF graph only.
+struct LayerWeights {
+  std::vector<float> input_norm, q, k, v, gate, o, post_attn_norm, pre_ff_norm,
+      mlp_gate, mlp_up, mlp_down, post_ff_norm, q_norm, k_norm;
+};
+
+// The weight-source seam: whatever the source (safetensors, a GGUF through
+// CPU dequantization), the engine is built from these dense tensors.
+struct ReferenceWeights {
+  std::vector<float> embed, lm_head, final_norm;
+  std::vector<LayerWeights> layers;
+};
 
 // A tensor read from a small safetensors file (BF16/F32/I64/U8 only).
 struct LoadedTensor {
@@ -70,8 +104,14 @@ struct LoadedTensor {
 std::map<std::string, LoadedTensor> ReadSmallSafetensors(
     const std::filesystem::path& file);
 
-class ReferenceEngine final : public Engine {
+class ReferenceEngine final : public Engine, public DraftHost {
 public:
+  // Builds the engine from dense weights (checked against `config`). Used by
+  // Load and by LoadGgufReference (reference_gguf.hpp).
+  static std::unique_ptr<ReferenceEngine> Create(
+      const ReferenceConfig& config, ReferenceWeights weights,
+      const ReferenceFaults& faults = {});
+
   // Loads <model_dir>/config.json and model.safetensors (one file, BF16 or
   // F32). Refuses models above 50 million text parameters: this is a test
   // oracle for fixtures, not an engine for the real 30B model.
@@ -98,6 +138,11 @@ public:
                                                  std::size_t k) override;
   std::size_t ContextLimit() const override;
   std::size_t Length() const override;
+
+  // DraftHost (gguf/draft_host.hpp).
+  std::vector<float> EmbedRows(std::span<const TokenId> ids) override;
+  std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
+                                  std::size_t n_rows) override;
 
 private:
   struct Impl;

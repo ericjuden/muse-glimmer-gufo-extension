@@ -601,3 +601,89 @@ Token ids: the bridge's ids were proven equal to transformers' for the BF16
 model; the GGUF vocabulary is the same 202,048 rows. That the GGUF's own
 tokenizer (`gpt2`/`llama4`) tokenizes the rendered prompts like the bridge is
 package Q1's check (Q-T1) and is not claimed here.
+
+## GGUF graph, as read from llama.cpp b11719
+
+Package `q4/cpuref`. Source: llama.cpp tag `b11719` (commit
+`5aeac37a35b44fde4bdffaec9159f2fcb253b622`, MIT), read from a clone made for
+this package; this table was written from that source, not from this
+repository's C++. `M` = `src/models/muse-glimmer.cpp`, `G` =
+`src/llama-graph.cpp`, `H` = `src/llama-hparams.{h,cpp}`, `O` =
+`ggml/src/ggml-cpu/ops.cpp`, `C` = `conversion/muse_glimmer.py`, `L` =
+`src/llama-model.cpp`. The test-only FP32 engine (`ReferenceGraph::kGguf`,
+`reference.cpp` `LayerGguf`) and the torch oracle of
+`tools/reference/make_tiny_gguf.py` both follow this table; the oracle's
+comments carry the same line numbers. Header facts are from the real
+`Muse-Glimmer-30B-UD-Q4_K_XL.gguf` (731 tensors; keys read with gguf-py).
+
+| Item | What the GGUF graph does | Where |
+| --- | --- | --- |
+| Input row | `tok_embd` row (plain `get_rows`, dequantized to FP32, **no embedding scale**: `f_embedding_scale` is 0 and the arch sets none), then a weightless RMS norm `x / sqrt(mean(x^2) + eps)`. The norm sits after `build_inp_embd`, so it applies to raw embedding inputs (image features) too. | M:68-70, G:2575-2725 (scale only if `f_embedding_scale != 0`), H:238 |
+| Norm form and eps | `ggml_rms_norm(x, f_norm_rms_eps)` then `* weight`. The weight is stored as `1 + w` (the converter adds 1 to the four per-layer norms; the final norm keeps `w`), so the graph multiplies by the stored value. `f_norm_rms_eps` is the single header value `layer_norm_rms_epsilon` (float32 9.99999747e-06). RMS sum accumulates in double, `scale = 1 / sqrtf(mean + eps)`. | M:91, M:154, M:180, G:1720-1742, C:31-34, C:54-56, O:4201-4218 |
+| Post-norm eps | `ggml_rms_norm(cur, 1e-8f)` then `* weight`, for `attn_post_norm` and `ffn_post_norm`. **The 1e-8 is a constant in the graph, not read from the file** (the header has one eps key). | M:62-63, M:141-142, M:166-167 |
+| q/k norm weights | Per head over head_dim: `ggml_rms_norm(eps)` then `* attn_q_norm` / `* attn_k_norm` (128 floats each, applied to every head). The converter writes `attn_q_norm` = `qk_scale_factor` (3.87) in every element and `attn_k_norm` = ones; the graph reads whatever the file holds, so a file with other values changes the model. | M:105-110, M:39-41, C:64-76 |
+| Scale | No separate `qk_scale_factor` multiply: it lives in `attn_q_norm`. Scores use `kq_scale = 1 / sqrtf(head_dim)` = 0.0883883. | M:76, M:127-129 |
+| RoPE | Only on layers where `hparams.is_swa(il)` (the sliding layers); the full-attention layers get no position information at all. Type `LLAMA_ROPE_TYPE_NORM`: interleaved pairs (2i, 2i+1) over all 128 dims (`n_rot` = key_length, no `rope.dimension_count` key). The converter un-permutes the q/k rows so the interleaved layout is correct. Angle `pos * freq_base^(-2i/128)` built as in `ggml_rope_cache_init`: start at `pos`, multiply by `powf(freq_base, -2/n_dims)` in float per pair; no YaRN, `freq_scale` 1, `attn_factor` 1. `freq_base` 500000 for every layer (`rope_freq_base_train_swa` defaults to the base). | M:87-88, M:112-124, M:9-10, L:2748-2753, L:1498-1527, L:3509-3534 (rope type), O:6274-6288, O:6360-6377, O:6442, O:6506, C:14-23, C:59-62 |
+| Window and layer pattern | `sliding_window_pattern` 4 (one UINT32; an array of bools would also be read): layer `il` is sliding when `il % 4 < 3`, so 3, 7, ..., 51 are full attention. Sliding mask `LLAMA_SWA_TYPE_STANDARD`: key position `p0` is masked from query `p1` when `p1 - p0 >= n_swa`: the query sees exactly `n_swa` keys, itself included (keys `p1 - n_swa + 1 .. p1`); all layers are causal. | M:12-13, L:3905-3912, H:11-18, H:506-518, G:495-509 |
+| Gate | `gate = attn_gate @ attn_norm_output` (the normed input, width heads x head_dim); after SDPA `cur = cur * sigmoid(gate)`, before `attn_output`. | M:94-102, M:132-137 |
+| Attention | GQA (2 KV heads in the real file, 1 in the fixture), softmax in FP32 on the CPU backend, K/V cached after norm and RoPE (f16 by default in llama.cpp; the FP32 oracle keeps FP32). | M:127-130 |
+| Residuals and post norms | `ffn_inp = post_norm(o_proj(...)) + layer_input`; `l_out = post_norm(ffn(ffn_norm(ffn_inp))) + ffn_inp`. | M:141-150, M:166-172 |
+| MLP | `build_ffn(up, gate, down, SILU, PAR)`: `down(silu(gate(y)) * up(y))`, no bias, `y = ffn_norm(ffn_inp)` (`ffn_norm` is the pre-FFN norm tensor). | M:154-164, G:1943, G:1965-1980 |
+| Head | `output_norm` (`rms(eps) * w`), `output.weight`, then `* logit_scale` (0.19611613), then softcap as `tanh(x * (1/cap)) * cap` with cap = `final_logit_softcapping` = 20 (applied only when the key is non-zero). `logit_scale` multiplies before the cap. | M:180-196, M:6-7 |
+| Layer taps | `res->t_layer_inp[il] = inpL`: llama.cpp exposes the **input** of layer `il` for speculative drafts (`LLM_KV_TARGET_LAYERS`). Layer input `il` equals this engine's tap `il - 1` (the output of layer `il - 1`); `l_out-<il>` callbacks are the outputs (tap `il`). | M:79-80, M:171-174 |
+| Tensor set | Per block 14: `attn_norm`, `attn_q`, `attn_k`, `attn_v`, `attn_gate`, `attn_output`, `attn_q_norm`, `attn_k_norm`, `post_attention_norm`, `ffn_norm`, `ffn_gate`, `ffn_up`, `ffn_down`, `post_ffw_norm`; plus `token_embd`, `output_norm`, `output`. Shapes (GGUF order): matrices `{in, out}`, norms `{n}`. | M:21-55 |
+
+### Differences from the transformers graph (section "Graph" above)
+
+1. **Norm weights.** transformers computes `x * rsqrt(ms + eps) * (1 + w)` with
+   the checkpoint's `w`; the GGUF holds `1 + w` (already added) and multiplies.
+   Same function of the same numbers; a GGUF weight is never `1 + stored`.
+2. **Post-norm eps.** Same value (1e-8) in both graphs, but transformers reads
+   it from `post_norm_eps` in the config and llama.cpp hard-codes it. The
+   header carries only `layer_norm_rms_epsilon` (1e-5), so a reader that took
+   one eps for all four norms would be wrong by about `1e-5 / (2 ms)` of the
+   post-norm contribution (percent level when `ms` is 1e-4..1e-3, as in the
+   tiny fixture, whose test fails with 1e-5; negative control).
+3. **q/k normalisation.** transformers: weightless RMS norm, then `q * 3.87`.
+   GGUF: RMS norm times `attn_q_norm` (filled with 3.87 by the converter) and
+   times `attn_k_norm` (ones). Equal on the real file; a different weight
+   changes the GGUF result only, which is why the fixture randomises both.
+4. **RoPE layout.** transformers: `rotate_half` (element i pairs with
+   i + 64) on the stored rows. GGUF: interleaved pairs on rows the converter
+   permuted back. Equivalent on the real file; a GGUF reader that applied
+   `rotate_half` to the GGUF rows would be wrong. RoPE angles: transformers
+   `1 / theta^(2i/d)` in float with a single `pos * inv_freq`; llama.cpp
+   multiplies a running float angle (differences below 1e-6 rad at 24
+   positions).
+5. **Embedding norm for image features.** transformers scatters image features
+   after the embedding norm; llama.cpp norms every input row, features
+   included (M:68-70). The perception norm already leaves RMS 1, so the second
+   norm changes the features by a factor `1 / sqrt(1 + 1e-5)` (about
+   5e-6 relative); an engine that takes features from the vision path may skip
+   it, and the difference is within the gates.
+6. **Softcap arithmetic.** `tanh(x * (1/cap)) * cap` against
+   `tanh(x / cap) * cap`: float rounding only.
+7. **K/V precision.** llama.cpp defaults to f16 K/V and quantizes the
+   activations of K-quant matmuls to Q8_K on the CPU (assumed, not read in this
+   package); the FP32 oracle of this package does neither, so it is the
+   oracle for the algebra, not a bit-level model of llama.cpp's CPU run.
+8. **Tap meaning.** See the table row "Layer taps": llama.cpp's layer-input
+   convention is one layer behind this engine's tap numbering.
+
+### Tiny GGUF fixture (`tests/fixtures/tiny/tiny_q4.gguf`)
+
+`tools/reference/make_tiny_gguf.py` writes it. Dimensions: hidden 256, 2 heads
+x 128, 1 KV head, MLP 512, vocab 512, 8 layers, window 8, pattern 4, eps
+9.99999747e-06, logit scale 0.1961161345243454, softcap 20, `freq_base`
+500000, context 256. Q4_K everywhere except `output.weight`,
+`blk.2.attn_output.weight` and `blk.5.attn_output.weight` (Q5_K); F32 norms,
+`attn_q_norm` centred on 3.87, the others on 1 or 0.6 with random spread. It
+carries a minimal 512-token gpt2 vocabulary (no real text), so llama.cpp b11719
+opens it: `tools/reference/check_tiny_llama.py` ran its CPU build on it and got
+the same greedy ids (8 of 8 on both cases) and top-1 at every position, with
+last-position residual rel L2 0.010-0.029 and logits 0.016 / 0.036
+(`docs/artifacts/tiny-q4-llama-crosscheck.json`; Q8_K activations and f16 K/V
+explain the gap, and the post-norm eps control moves the taps by 0.009, so this
+run cannot resolve that one term: its source is the line cited above). The test
+`muse_glimmer.gguf_reference_tiny` reads it with the test-only reader
+(`reference_gguf.{hpp,cpp}`); it is described in `docs/REFERENCE.md`.
