@@ -43,5 +43,13 @@ r=$?; echo "probe rc=$r" >> "$OUT/probe-prefill512.log"; [ $r -eq 0 ] || rc=$r
 "$PROBE" --gguf "$GGUF" --ids "$IDS512" --taps none --greedy 1 --context 8192 --grouped 0 \
   --out "$OUT/prefill512-sixteen.safetensors" > "$OUT/probe-prefill512-sixteen.log" 2>&1
 r=$?; echo "probe rc=$r" >> "$OUT/probe-prefill512-sixteen.log"; [ $r -eq 0 ] || rc=$r
+# MUSE_Q4_WITH_BENCH=1: also the drafter table of gpu.dflash --bench (prose and tool prompts, maxima 0, 3,
+# 4, 8, 15; 256 tokens), so a clean rerun of both speed sets is one job.
+if [ "${MUSE_Q4_WITH_BENCH:-}" = 1 ]; then
+  TEST=$(find "$B" -name muse_glimmer_gpu_dflash_test -type f | head -1)
+  GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
+    "$TEST" --bench > "$OUT/bench.log" 2>&1
+  r=$?; echo "gpu.dflash --bench rc=$r" >> "$OUT/bench.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
+fi
 [ -e "$OUT/../overlap" ] || [ -e "$OUT/overlap" ] && echo "overlap: speed not clean" >> "$OUT/speed-note.txt"
 exit $rc

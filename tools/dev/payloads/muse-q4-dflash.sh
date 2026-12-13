@@ -16,8 +16,11 @@ start_gtt "$OUT"; trap 'stop_gtt "$OUT"' EXIT
 export GUFO_MUSE_GLIMMER_GGUF="$GGUF" GUFO_MUSE_GLIMMER_Q4_REFERENCE="$REF" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL"
 extra=(); [ "${MUSE_Q4_EMBED:-}" = normed ] && extra=(--embed normed)
 rc=0
-"$TEST" "${extra[@]}" > "$OUT/gates.log" 2>&1
-r=$?; echo "gpu.dflash rc=$r" >> "$OUT/gates.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
+# MUSE_Q4_BENCH_ONLY=1 skips the gates (a rerun of the table alone, e.g. without CPU overlap).
+if [ "${MUSE_Q4_BENCH_ONLY:-}" != 1 ]; then
+  "$TEST" "${extra[@]}" > "$OUT/gates.log" 2>&1
+  r=$?; echo "gpu.dflash rc=$r" >> "$OUT/gates.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
+fi
 "$TEST" --bench "${extra[@]}" > "$OUT/bench.log" 2>&1
 r=$?; echo "gpu.dflash --bench rc=$r" >> "$OUT/bench.log"; [ $r -eq 77 ] && r=4; [ $r -eq 0 ] || rc=$r
 exit $rc
