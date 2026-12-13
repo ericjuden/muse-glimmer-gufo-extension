@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MIT
 # lane: cpu
 # Kit payload: the llama.cpp b11719 CPU reference capture of ONE new quantized file of Muse-Glimmer-30B, chosen by
-# MUSE_Q2_FILE=q5 (UD-Q5_K_XL, capture "q5v1") or q6 (UD-Q6_K_XL, capture "q6v1"). One file per job. CPU only, never
+# MUSE_Q2_FILE=q6 (UD-Q6_K_XL, capture "q6v1"). One file per job. CPU only, never
 # opens a GPU. The GGUF is only memory-mapped read-only (page cache), so need_GiB is 8. $1 = kit output dir.
 # Made from muse-q4-ref.sh (0.3.0): same 8 prompts, same token ids (the ones stored in the BF16 v1 capture), same taps.
 # Stage this file as <kit>/payloads/muse-q2-ref.sh and the source tree as $W/muse-q2-ref; launch (in the background):
 #
-#   runtime-test -- env MUSE_Q2_FILE=q5 LANE=cpu WAIT=3600 bash --noprofile --norc \
-#     <kit>/gpu_job.sh muse-q2-ref-q5 <kit>/payloads/muse-q2-ref.sh 5400 8
+#   runtime-test -- env MUSE_Q2_FILE=q6 LANE=cpu WAIT=3600 bash --noprofile --norc \
+#     <kit>/gpu_job.sh muse-q2-ref-q6 <kit>/payloads/muse-q2-ref.sh 5400 8
 #
 # Order, so that a capture that is cut still serves gate L-T3: stage A (the three shortest chat prompts: system,
 # arithmetic, factual) is written to $REF/<label>/ at once with a PARTIAL marker (no DONE) listing the cases it
@@ -34,9 +34,8 @@ unset HF_TOKEN
 export HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= GGML_VK_VISIBLE_DEVICES=
 
 case "${MUSE_Q2_FILE:-}" in
-  q5) QUANT=UD-Q5_K_XL ;;
   q6) QUANT=UD-Q6_K_XL ;;
-  *) echo "set MUSE_Q2_FILE=q5 or q6" | tee "$OUT/not-ready.txt"; exit 2 ;;
+  *) echo "set MUSE_Q2_FILE=q6" | tee "$OUT/not-ready.txt"; exit 2 ;;
 esac
 LABEL=${MUSE_Q2_FILE}v1
 ID=gufoext-muse-glimmer-30b-unsloth-$MUSE_Q2_FILE

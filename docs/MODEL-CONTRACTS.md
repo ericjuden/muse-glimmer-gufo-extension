@@ -337,6 +337,14 @@ fast, 55.3 exact), because attention, which both routes share, is 57% of the exa
 hipBLASLt with FP32 output. So `extension.json` no longer declares `--muse-prefill`; the code below stays in the
 tree, off, and the probe and the tests can still reach it.
 
+**Tried after the first run** (`muse-q2-prefill-20261213T122541Z`, probe only, `--fast-output bf16`): the BF16
+engine of 0.1.0 multiplies with BF16 output plans, not FP32 ones. With that output, each FFN product at 512 rows
+took 0.15 to 0.17 s instead of 1.25 s, and the route read 512 tokens at 224.9 tokens/s (2.1x the exact route) and
+1,925 tokens at 98.8 tokens/s. At 1,925 tokens attention is then 15.7 of 19.5 s. The chunk route keeps the exact
+route's attention kernel over the binary16 cache; the BF16 engine's attention (hipBLASLt products over a BF16
+cache) was not ported. F-1 was not rerun with BF16 output, and the ship rule's F-1 failed as written, so the
+option stays out. The next steps are BF16 output plans and a prompt attention that reads the cache in blocks.
+
 Own work (MIT). Implemented by `src/muse_glimmer/gguf/hip/prefill_fast.{hpp,hip}`
 (kernels and the hipBLASLt call), `prefill_fast_decode.hpp` (the per-element
 rounding, shared by the device kernel and the CPU test) and

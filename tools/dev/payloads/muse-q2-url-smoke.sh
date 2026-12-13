@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # muse-q2 by-URL smoke (filing): from the module installed by URL from the tagged public commit into an empty
-# store (MUSE_MODULES=<dir holding home/ and store/>), `gufo serve llm` for the file QUANT=q4|q5|q6 with the
+# store (MUSE_MODULES=<dir holding home/ and store/>), `gufo serve llm` for the file QUANT=q4|q6 with the
 # drafter at 4 and tools/serving_check.py (drafted requests; greedy texts compared with MUSE_COMPARE, the
 # receipt of the SDK-route serve job at the same draft maximum). The install itself runs before the job
 # (docs/RELEASING.md); this step only serves from it.
-# kit: max_s 900, need_GiB 22 (q4), 28 (q5), 32 (q6). $1 = kit output dir.
-#   QUANT=q5 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-url-smoke $KIT/payloads/muse-q2-url-smoke.sh 900 28
+# kit: max_s 900, need_GiB 22 (q4), 32 (q6). $1 = kit output dir.
+#   QUANT=q6 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-url-smoke $KIT/payloads/muse-q2-url-smoke.sh 900 28
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_q2.inc"

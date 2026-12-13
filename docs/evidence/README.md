@@ -80,3 +80,6 @@ From the device round of 0.4.0 (unit muse-q2-speed); `staged-head.txt` names the
 | `device/q2-040-agent-q4-*` | `gpu.q4_reuse` (R-1, engine) and `agent_turn.py --fresh-compare` at drafter 0 and 15 with receipts (kit `out/muse-q2-agent-20261213T114814Z`) |
 | `device/q2-040-serve-q4-*` | `gufo serve llm` from the SDK-route install of the final build: serving checks with the drafter off (image included) and at 4, the served bench, `gufo prompt` (kit `out/muse-q2-serve-20261213T120340Z`) |
 | `device/q2-040-parity-q6-*` | the Q6 parity on the final build: L-T2, L-T3, L-T5, D1 with narrow on, rule G (kit `out/muse-q2-parity-20261213T120921Z`) |
+| `device/q2-040-ladder-q4-*`, `device/q2-040-ladder-q6-*` | the ladder on the final build with narrow widths on: load, decode without the drafter, prefill 512, `gpu.dflash --bench`, peak GTT (kits `out/muse-q2-ladder-20261213T121423Z`, `-121804Z`, no overlap) |
+| `device/q2-040-serve-q6-*` | `gufo serve llm` with UD-Q6_K_XL from the SDK-route install of the final build: serving checks with the drafter off and at 4, `gufo prompt` (kit `out/muse-q2-serve-20261213T122242Z`) |
+| `device/q2-040-prefill-bf16-q4-*` | the fast route's probe with BF16 product output, by stage, at 512 and 1,925 tokens; no gates (kit `out/muse-q2-prefill-20261213T122541Z`) |

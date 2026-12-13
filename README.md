@@ -32,7 +32,8 @@ repository is for tests and references only.
   - Image features against llama.cpp's (V-L): 0.084, against 5e-2.
   - The fast prompt route's L-T2 (F-1): 94.7%.
 - **Not offered:** the fast prompt route (`--muse-prefill`). It failed F-1 and
-  was slower than the exact route on the device. Adaptive draft length stays
+  was slower than the exact route on the device. A later probe with BF16
+  product output read 512 tokens at 225 tokens/s, but its gate was not rerun. Adaptive draft length stays
   off: it was below its speed rule.
 - **Long prompts are slow to read**, unchanged from 0.3.0: about 105 tokens/s
   at 512 tokens and 31 to 35 s for 1,925 tokens. A cold 5,877-token agent
@@ -45,7 +46,6 @@ Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 - **0.4.0** (this tree):
   - Narrow verify widths 4 and 8, on by default.
-  - The one-row Q8_0 product in the sixteen-row kernel's order.
   - Prefix reuse checked on the device (R-1).
   - The device half of the layer bisection.
   - Image features compared against llama.cpp's.
@@ -149,6 +149,8 @@ UD-Q4_K_XL; kit `muse-q2-serve-20261213T120340Z`), against the same measurement 
 Maxima 3 and 4 gain the most (a round verifies 4 or 5 rows, now at width 4 or 8). Maxima 8 and 15 verify 9 and 16
 rows, so they keep the sixteen-row launch. Prose is now fastest at maximum 3; the tool-calling turn is still
 fastest at 15. The same serve job passed every serving check with the drafter off (image request included) and at 4.
+UD-Q6_K_XL served from the same install (`muse-q2-serve-20261213T122242Z`) passed every serving check, drafter off
+and at 4. It answered 64 tokens at 18.63 tokens/s with the drafter at 4 (0.3.1: 13.24) and 7.51 without it.
 
 **Ladder** (`gpu.dflash --bench`, 256 tokens, greedy, narrow widths on; kits `muse-q2-ladder-20261213T121423Z`
 (Q4) and `muse-q2-ladder-20261213T121804Z` (Q6), no overlap). Every drafted run's ids equal the run at maximum 0.

@@ -15,7 +15,7 @@
 #                                (default "system factual": 46 and 70 tokens)
 #            MUSE_BISECT_THREADS threads (default 16)    MUSE_BISECT_BUDGET_S  wall budget (default 2400)
 #            MUSE_LIBRARY        weights root (default $W/weights-local)
-#            MUSE_BISECT_GGUF    another main file (0.4.0: the Q5 and Q6 files; the ids stay q4v1's, the
+#            MUSE_BISECT_GGUF    another main file (0.4.0: the Q6 file; the ids stay q4v1's, the
 #                                chat template is the same) and MUSE_BISECT_DEST its own directory
 #                                (default $W/muse-q4.ref/q4layers)
 # Cut rule: when the run with every case is not finished after the budget (40 minutes), it is

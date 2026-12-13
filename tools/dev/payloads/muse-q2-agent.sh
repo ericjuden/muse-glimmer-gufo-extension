@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# muse-q2 reuse step (S5): prefix reuse on the device for the file QUANT=q4|q5|q6.
+# muse-q2 reuse step (S5): prefix reuse on the device for the file QUANT=q4|q6.
 #   1. gpu.q4_reuse: gate R-1 at engine level on the tiny file and on the real file
 #      (GUFO_MUSE_GLIMMER_GGUF_FILE), exact prefill route.
 #   2. tools/agent_turn.py against `gufo serve llm` from an SDK-route module install, once per setting in
@@ -10,8 +10,8 @@
 # The module must be installed first: W=<work root> NAME=<tree> sh tools/dev/sdk-install.sh prints the store
 # directory; pass it as MUSE_MODULES=<that dir> (it holds home/ and store/).
 # kit: max_s 1800 (about 600 per server load and run; two loads per setting), need_GiB 28 for q4 (22 + the
-# drafter's second state), 34 for q5, 38 for q6. $1 = kit output dir.
-#   QUANT=q5 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-agent $KIT/payloads/muse-q2-agent.sh 1800 34
+# drafter's second state), 38 for q6. $1 = kit output dir.
+#   QUANT=q6 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-agent $KIT/payloads/muse-q2-agent.sh 1800 34
 set -uo pipefail
 OUT=${1:?out dir}
 KIT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,12 +19,11 @@ W=$(dirname "$KIT")
 EXT=${MUSE_EXT:-$W/muse-q2-int}
 B=${MUSE_BUILD:-$W/muse-q2-int.build}
 LIB=${MUSE_LIBRARY:?set MUSE_LIBRARY to the directory that holds the model folders}
-QUANT=${QUANT:?set QUANT to q4, q5 or q6}
+QUANT=${QUANT:?set QUANT to q4 or q6}
 case $QUANT in
   q4) FILE_NAME=Muse-Glimmer-30B-UD-Q4_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q4-k-xl ;;
-  q5) FILE_NAME=Muse-Glimmer-30B-UD-Q5_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q5-k-xl ;;
   q6) FILE_NAME=Muse-Glimmer-30B-UD-Q6_K_XL.gguf; MODEL_ID=muse-glimmer-30b-ud-q6-k-xl ;;
-  *) echo "QUANT must be q4, q5 or q6 (got '$QUANT')" >&2; exit 3 ;;
+  *) echo "QUANT must be q4 or q6 (got '$QUANT')" >&2; exit 3 ;;
 esac
 GGUF_DIR=$LIB/gufoext-muse-glimmer-30b-unsloth-$QUANT
 GGUF=$GGUF_DIR/$FILE_NAME

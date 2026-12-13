@@ -6,7 +6,7 @@
       --device dump.safetensors [--report report.json] [--gates T2,T3,T5,V1,V2,V3,L1]
       [--drift-vs v1 --v1 DIR_OR_capture.safetensors]
 
-Muse quantization round 2 (llama.cpp captures q4v1, q5v1, q6v1 of the same file as the device run):
+Muse quantization round 2 (llama.cpp captures q4v1, q6v1 of the same file as the device run):
   L-T2  teacher-forced top-1 equal at 100% of positions where llama.cpp's margin is >= 1.0 and at >= 97% of
         all positions (cases pooled; the cases the dump holds)
   L-T3  greedy ids, the first 32 per prompt: a prompt passes when identical, or when the first difference

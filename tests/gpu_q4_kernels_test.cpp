@@ -1,7 +1,7 @@
 // muse_glimmer.gpu.q4_kernels (own work, MIT): gate K2 and the per-row
 // invariance of the vendored K-quant kernels, on the real GGUF
-// (GUFO_MUSE_GLIMMER_GGUF_FILE: the main GGUF, any of UD-Q4_K_XL, UD-Q5_K_XL
-// and UD-Q6_K_XL; or GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory; exit 77 when
+// (GUFO_MUSE_GLIMMER_GGUF_FILE: the main GGUF, UD-Q4_K_XL
+// or UD-Q6_K_XL; or GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory; exit 77 when
 // neither is set). Written and compiled in the code round; it runs only on a
 // gfx1151 device (labels gpu, RESOURCE_LOCK muse_glimmer_gpu), with under
 // 1 GB of device memory.

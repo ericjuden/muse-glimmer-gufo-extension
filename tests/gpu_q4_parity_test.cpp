@@ -1,7 +1,7 @@
 // muse_glimmer.gpu.q4_parity (own work, MIT): the GGUF engine on a real
-// unsloth file (GUFO_MUSE_GLIMMER_GGUF_FILE: UD-Q4_K_XL, UD-Q5_K_XL or
+// unsloth file (GUFO_MUSE_GLIMMER_GGUF_FILE: UD-Q4_K_XL or
 // UD-Q6_K_XL; or GUFO_MUSE_GLIMMER_GGUF, the 0.3.0 directory) against the
-// llama.cpp capture of the same file (q4v1, q5v1, q6v1:
+// llama.cpp capture of the same file (q4v1, q6v1:
 // --ref-dir DIR, else GUFO_MUSE_GLIMMER_Q4_REFERENCE; the capture directory
 // or its capture.safetensors). Written and compiled in the code round; it runs only
 // on a gfx1151 device with about 18 GB free (labels gpu, RESOURCE_LOCK

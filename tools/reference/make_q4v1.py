@@ -206,7 +206,7 @@ def main():
     f.add_argument("--model", required=True)
     f.add_argument("--model-sha256")
     f.add_argument("--llama-commit", required=True)
-    f.add_argument("--label", default="q4v1", help="capture name (q4v1, q5v1, q6v1)")
+    f.add_argument("--label", default="q4v1", help="capture name (q4v1, q6v1)")
     f.add_argument("--v1", required=True)
     f.add_argument("--prompts", default=str(Path(__file__).with_name("prompts.json")))
     args = ap.parse_args()

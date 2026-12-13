@@ -1,6 +1,6 @@
 // Test-only (own work, MIT): where a test finds the real GGUF files.
 //
-//   GUFO_MUSE_GLIMMER_GGUF_FILE   the main GGUF (UD-Q4_K_XL, UD-Q5_K_XL or UD-Q6_K_XL)
+//   GUFO_MUSE_GLIMMER_GGUF_FILE   the main GGUF (UD-Q4_K_XL or UD-Q6_K_XL)
 //   GUFO_MUSE_GLIMMER_DFLASH      the drafter GGUF (dflash-kquant.gguf)
 //   GUFO_MUSE_GLIMMER_MMPROJ      the projector GGUF (mmproj-kquant.gguf)
 //   GUFO_MUSE_GLIMMER_GGUF        the 0.3.0 variable, still honoured: a directory

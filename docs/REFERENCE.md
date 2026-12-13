@@ -121,51 +121,43 @@ thresholds), and `--drift-vs v1 --v1 <v1 capture>` adds the agreement of the ref
 with the BF16 capture (top-1 over all positions and over margin >= 1.0, greedy identical cases and first
 difference). The drift is information, not a gate.
 
-## The quantized reference for Q5 and Q6: captures `q5v1` and `q6v1`
+## The quantized reference for Q6: capture `q6v1`
 
-Release 0.4.0 also serves `Muse-Glimmer-30B-UD-Q5_K_XL.gguf` (21,789,618,976 B, sha256
-`97a66c4b41d9e778af7cdfa43508e08dbf765fb5049b740c69ad815e5191c637`) and `Muse-Glimmer-30B-UD-Q6_K_XL.gguf`
-(26,265,362,976 B, sha256 `fb5f80d110c4fa932cc652e70873c0bd12c0954009038aa675e65086104c2739`). Their oracle is the
-same llama.cpp b11719 CPU build as for `q4v1` (recipe above), run on the same file the device loads. The captures
-use the same 8 prompts, the same token ids (the ones stored in the BF16 `v1` capture; Q-T1 passes 8 of 8 on both
-files), the same taps (`l_out` 1, 13, 25, 37, 49, 51, last position), logits, 32 greedy ids with `greedy_margin`
-and the same capture tool; only the model file differs. Layout: `<ref>/q5v1/{capture.safetensors,capture.json,DONE,draft_llama.json}`
-and the same for `q6v1`. Hashes of the capture files:
+Release 0.3.1 and later also serve `Muse-Glimmer-30B-UD-Q6_K_XL.gguf`
+(26,265,362,976 B, sha256 `fb5f80d110c4fa932cc652e70873c0bd12c0954009038aa675e65086104c2739`). Its oracle is the
+same llama.cpp b11719 CPU build as for `q4v1` (recipe above), run on the same file the device loads. The capture
+uses the same 8 prompts, the same token ids (the ones stored in the BF16 `v1` capture; Q-T1 passes 8 of 8), the same
+taps (`l_out` 1, 13, 25, 37, 49, 51, last position), logits, 32 greedy ids with `greedy_margin` and the same capture
+tool; only the model file differs. Layout: `<ref>/q6v1/{capture.safetensors,capture.json,DONE,draft_llama.json}`.
+`capture.safetensors` sha256: `16bcc21fda6233ba4bf4b89235064e0587b03e010d894db15a10bb274aa6c6b6`.
 
-| capture | capture.safetensors sha256 |
-| --- | --- |
-| q5v1 | `4d8caf8864b87f40ae29abf18744a02290a33208b60a4cd045b21303167211b1` |
-| q6v1 | `16bcc21fda6233ba4bf4b89235064e0587b03e010d894db15a10bb274aa6c6b6` |
+`docs/artifacts/reference-q6v1.json` is the scrubbed `capture.json`; `draft_llama-q6.json` the drafted run.
 
-`docs/artifacts/reference-q5v1.json` and `reference-q6v1.json` are the scrubbed `capture.json` files;
-`draft_llama-q5.json` and `draft_llama-q6.json` the drafted runs.
-
-Payload: `tools/dev/payloads/muse-q2-ref.sh` (CPU lane, `need_GiB` 8: the GGUF is only mapped), one file per job,
-chosen by `MUSE_Q2_FILE=q5|q6`. The capture runs in two stages so that a cut job still leaves something usable: stage A
+Payload: `tools/dev/payloads/muse-q2-ref.sh` (CPU lane, `need_GiB` 8: the GGUF is only mapped), with
+`MUSE_Q2_FILE=q6`. The capture runs in two stages so that a cut job still leaves something usable: stage A
 (`system`, `arithmetic`, `factual`, the three shortest chat prompts) is published at once to `<ref>/<label>/` with a
 `PARTIAL` marker and no `DONE`; stage B (the other five) is merged in (`make_q4v1.py merge`), `PARTIAL` goes away and `DONE`
 is written (only with all 8 prompts and Q-T1 passing). Then the DFlash drafted run (prose, toolcall, maximum 15) runs
 for information. The drafter file is the Q4 directory's `dflash-kquant.gguf`.
 
-    runtime-test -- env MUSE_Q2_FILE=q5 LANE=cpu WAIT=3600 bash --noprofile --norc \
-      <kit>/gpu_job.sh muse-q2-ref-q5 <kit>/payloads/muse-q2-ref.sh 5400 8
+    runtime-test -- env MUSE_Q2_FILE=q6 LANE=cpu WAIT=3600 bash --noprofile --norc \
+      <kit>/gpu_job.sh muse-q2-ref-q6 <kit>/payloads/muse-q2-ref.sh 5400 8
 
-Checks (measured, on the compute host): `compare_reference.py --gates Q-T2,Q-T3,Q-T5` of each capture against itself
-passes all three. Information: the Q5 and Q6 captures against `q4v1`: top-1 agreement over all positions 0.9807 for
-both; greedy ids identical on 5 of 8 (`factual` at position 3, `french` at 26, `multiturn` at 4, all at a reference
-margin below 0.5); the worst residual distance at the taps is 0.77 (Q5) and 0.73 (Q6), so the three files are
-different references and must not be exchanged. Q5 against Q6: top-1 1.0, greedy ids identical 8 of 8.
+Checks (measured, on the compute host): `compare_reference.py --gates Q-T2,Q-T3,Q-T5` of the capture against itself
+passes all three. Information: the Q6 capture against `q4v1`: top-1 agreement over all positions 0.9807; greedy ids
+identical on 5 of 8 (`factual` at position 3, `french` at 26, `multiturn` at 4, all at a reference margin below
+0.5); the worst residual distance at the taps is 0.73, so the two files are different references and must not be
+exchanged.
 
 Drafted run (llama-server, `--spec-type draft-dflash`, maximum 15, greedy, 256 tokens), acceptance rate per drafted
-token: Q5 prose 0.21, toolcall 0.33; Q6 prose 0.22, toolcall 0.27 (Q4: 0.20 and 0.38). The drafted ids equal the plain
-ids only for Q6 prose; llama.cpp's drafted ids differ from its own undrafted ids (as for Q4), so they are an
-acceptance reference, not an id reference.
+token: prose 0.22, toolcall 0.27 (Q4: 0.20 and 0.38). The drafted ids equal the plain ids for prose only;
+llama.cpp's drafted ids differ from its own undrafted ids (as for Q4), so they are an acceptance reference, not an
+id reference.
 
-**CPU decode speed, a CPU number only.** llama.cpp b11719, 16 threads, plain run, prose prompt: Q5 1.30 tokens/s,
-Q6 1.28 tokens/s. Both jobs ran at the same time and another lane job overlapped (`overlap` marker in the kit output),
-so these figures are measured under CPU and memory-bandwidth load and are not clean; the toolcall prompt (a 658-token
-prompt, slower still) gave 0.52 and 0.72 tokens/s. They say nothing about the device. Prompt reading on the CPU
-server ran at about 1.5 tokens/s in the drafted run.
+**CPU decode speed, a CPU number only.** llama.cpp b11719, 16 threads, plain run, prose prompt: 1.28 tokens/s.
+Another lane job overlapped (`overlap` marker in the kit output), so this figure was measured under CPU and
+memory-bandwidth load and is not clean; the toolcall prompt (658 tokens, slower still) gave 0.72 tokens/s. It says
+nothing about the device. Prompt reading on the CPU server ran at about 1.5 tokens/s in the drafted run.
 
 ## GGUF reference (package q4/cpuref)
 

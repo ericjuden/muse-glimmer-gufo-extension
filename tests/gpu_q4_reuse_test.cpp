@@ -10,7 +10,7 @@
 //
 // It runs on the tiny K-quant file (tests/fixtures/tiny/tiny_q4.gguf; argument
 // 1) and, when GUFO_MUSE_GLIMMER_GGUF_FILE names a GGUF, on that file (a real
-// UD-Q4_K_XL, Q5_K_XL or Q6_K_XL). The reused session prefills in chunks of
+// UD-Q4_K_XL or UD-Q6_K_XL). The reused session prefills in chunks of
 // 7 (tiny) or 61 (real) and the fresh one in the runner's chunks, so the
 // comparison covers the chunking as well. The "fresh" session is the same
 // engine after Reset, so the real file is loaded once.

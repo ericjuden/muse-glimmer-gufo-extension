@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# muse-q2 step 4: `gufo serve llm` on loopback from an SDK-route module install, for the file QUANT=q4|q5|q6:
+# muse-q2 step 4: `gufo serve llm` on loopback from an SDK-route module install, for the file QUANT=q4|q6:
 # tools/serving_check.py with the drafter off (0), then at the maxima in MUSE_Q2_DRAFTS (default "4") compared
 # with the undrafted greedy texts (non-stream, stream, stop sequence, context-limit error, tool-prompt request),
 # and one `gufo prompt`. MUSE_Q2_SERVE_BENCH=1 adds tools/bench_decode.py (maxima 0,3,4,8,15). MUSE_IMAGE=<png>
 # adds the image request of serving_check (the tower is loaded on the first image: +4 GiB).
 # The module must be installed first: W=<work root> NAME=muse-q2-ladder sh tools/dev/sdk-install.sh prints the
 # store directory; pass it as MUSE_MODULES=<that dir> (it holds home/ and store/).
-# kit: max_s 1800, need_GiB 27 (q4), 33 (q5), 37 (q6): the ladder figure plus 5 for an image. $1 = kit output dir.
-#   QUANT=q5 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-serve $KIT/payloads/muse-q2-serve.sh 1800 33
+# kit: max_s 1800, need_GiB 27 (q4), 37 (q6): the ladder figure plus 5 for an image. $1 = kit output dir.
+#   QUANT=q6 MUSE_LIBRARY=<library> MUSE_MODULES=<dir> ... gpu_job.sh muse-q2-serve $KIT/payloads/muse-q2-serve.sh 1800 33
 set -uo pipefail
 OUT=${1:?out dir}
 . "$(dirname "$0")/_q2.inc"

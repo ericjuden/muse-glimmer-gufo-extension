@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # muse-q2 steps S1 and S2 (0.4.0): the cost of a drafted round and the narrow launch widths on the file
-# QUANT=q4|q5|q6 (default q4).
+# QUANT=q4|q6 (default q4).
 #   1. gpu.q4_kernels: K2, route bits, "narrow bits same" per class and width, timings at 1/4/8/16 rows.
 #   2. gpu.q4_tiny: G-inv with narrow_rows on (the tiny fixture, no weights needed).
 #   3. gpu.dflash --narrow both --bench --profile (round profile, prose and tool turn), then --loop served,
@@ -8,7 +8,7 @@
 # The flip rule (docs/HARDWARE.md): kNarrowRowsDefault = true only if step 1 prints "narrow bits same" for every
 # class, step 2's G-inv narrow lines are bit-identical and D1 passes with narrow on (parity payload with
 # MUSE_Q2_NARROW=both).
-# kit: max_s 1800, need_GiB 22 (q4), 28 (q5), 32 (q6). $1 = kit output dir.
+# kit: max_s 1800, need_GiB 22 (q4), 32 (q6). $1 = kit output dir.
 #   QUANT=q4 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-narrow $KIT/payloads/muse-q2-narrow.sh 1800 22
 set -uo pipefail
 OUT=${1:?out dir}

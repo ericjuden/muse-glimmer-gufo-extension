@@ -5,7 +5,7 @@
 // muse_glimmer_gpu).
 //
 // Inputs (tests only; exit 77 when one is unset or missing):
-//   GUFO_MUSE_GLIMMER_GGUF_FILE     the main GGUF (UD-Q4_K_XL, UD-Q5_K_XL or
+//   GUFO_MUSE_GLIMMER_GGUF_FILE     the main GGUF (UD-Q4_K_XL or
 //                                   UD-Q6_K_XL)
 //   GUFO_MUSE_GLIMMER_DFLASH        the drafter, dflash-kquant.gguf (the same
 //                                   file for all three)
@@ -13,7 +13,7 @@
 //    still works for both)
 //   --ref-dir DIR  or  GUFO_MUSE_GLIMMER_Q4_REFERENCE
 //                                   the capture directory of the same file
-//                                   (q4v1, q5v1, q6v1: ids.<case> of the 8
+//                                   (q4v1, q6v1: ids.<case> of the 8
 //                                   frozen prompts; draft_llama.json)
 //   GUFO_MUSE_GLIMMER_TOKENIZER     the model's tokenizer directory (encodes
 //                                   the rendered draft prompts)
@@ -43,7 +43,7 @@
 //   --kv f32         FP32 drafter K/V instead of binary16.
 //   --tokens N       new tokens per D1 run (default 64).
 //   --d2 report      print the D2 figure without gating on it (the ladder
-//                    payload uses it for the Q5 and Q6 files: D2 is a statement
+//                    payload uses it for the Q6 file: D2 is a statement
 //                    about the drafter's acceptance, and is not one of the
 //                    per-file gates of the quantization ladder; default gate).
 //   --ref-dir DIR    the capture directory (else GUFO_MUSE_GLIMMER_Q4_REFERENCE).

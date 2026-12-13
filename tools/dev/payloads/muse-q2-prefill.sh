@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# muse-q2 step S4 (0.4.0): the fast prompt-reading route on the file QUANT=q4|q5|q6 (default q4).
+# muse-q2 step S4 (0.4.0): the fast prompt-reading route on the file QUANT=q4|q6 (default q4).
 #   1. gpu.q4_prefill: gates F-1 to F-4 against the llama.cpp capture of the same file, prefill tokens/s of both
 #      routes at 512 and 1,925 ids, and the 16-row append bits across two engines.
 #   2. the probe with --prefill exact|fast --profile on 1,925 ids (time per stage), and once with
 #      --fast-chunk 2048.
-# kit: max_s 1500, need_GiB 22 (q4), 28 (q5), 32 (q6); the fast route adds 0.74 GB (1.14 GB at chunk 2048) and
+# kit: max_s 1500, need_GiB 22 (q4), 32 (q6); the fast route adds 0.74 GB (1.14 GB at chunk 2048) and
 # gpu.q4_prefill opens four engines one after another. $1 = kit output dir.
 #   QUANT=q4 MUSE_LIBRARY=<library> ... gpu_job.sh muse-q2-prefill $KIT/payloads/muse-q2-prefill.sh 1500 22
 set -uo pipefail
