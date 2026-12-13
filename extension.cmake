@@ -74,15 +74,22 @@ endif()
 # ---- P2: reference tooling and tokenizer -----------------------------------
 # The tokenizer bridge (HF tokenizers + MiniJinja, Rust, locked crates, built
 # offline by cargo --frozen) is a static library, muse_glimmer_hf_tokenizer.
-# P5 links it into the provider with src/muse_glimmer/tokenizer.cpp.
+# The provider links it with src/muse_glimmer/tokenizer.cpp (integration, P8).
 gufo_extension_target(
   NAME muse_glimmer_tokenizer_test
   SOURCES tests/tokenizer_test.cpp src/muse_glimmer/tokenizer.cpp
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
 )
-if(TARGET muse_glimmer_tokenizer_test)
+if(TARGET muse_glimmer_tokenizer_test OR TARGET gufo_muse_glimmer_hip)
   add_subdirectory("${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer-rs"
                    "${CMAKE_CURRENT_BINARY_DIR}/tokenizer-rs")
+endif()
+if(TARGET gufo_muse_glimmer_hip)
+  target_sources(gufo_muse_glimmer_hip PRIVATE
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer.cpp")
+  target_link_libraries(gufo_muse_glimmer_hip PRIVATE muse_glimmer_hf_tokenizer)
+endif()
+if(TARGET muse_glimmer_tokenizer_test)
   target_include_directories(muse_glimmer_tokenizer_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
   target_link_libraries(muse_glimmer_tokenizer_test PRIVATE muse_glimmer_hf_tokenizer)
   # Both tests read the model's small tokenizer files from
@@ -208,9 +215,9 @@ endif()
 # ---- P5: provider, runner and session (added by P5) ------------------------
 # The shipped target gains the runner, session, generation, the engine factory
 # (fails clearly without the HIP engine; there is no CPU engine), the image
-# hook seam and, until packages P2 and P6 land, link stand-ins for the
-# tokenizer and the image hook. P8 drops tokenizer_unavailable.cpp and
-# image_hook_none.cpp and defines MUSE_GLIMMER_HAVE_HIP_ENGINE (P4's block).
+# hook seam. image_hook_none.cpp is the text-only image hook; P6's block swaps
+# it for the vision hook when MUSE_GLIMMER_IMAGE_INPUT is ON. The tokenizer is
+# linked in P2's block and MUSE_GLIMMER_HAVE_HIP_ENGINE is defined in P4's.
 if(TARGET gufo_muse_glimmer_hip)
   target_sources(gufo_muse_glimmer_hip PRIVATE
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/runner.cpp"
@@ -218,7 +225,6 @@ if(TARGET gufo_muse_glimmer_hip)
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/engine_factory.cpp"
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/image_hook_none.cpp"
-    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer_unavailable.cpp"
   )
 endif()
 
@@ -312,9 +318,10 @@ if(TARGET muse_glimmer_vision_reference_tiny_test)
     LABELS "muse_glimmer;cpu;vision")
 endif()
 
-# Device tower tests (docs/RECIPES.md, "Vision tests"). V3 needs the text engine; the
-# integration (P8) turns MUSE_GLIMMER_GPU_VISION_ENGINE on and links it.
-option(MUSE_GLIMMER_GPU_VISION_ENGINE "Link the text engine into muse_glimmer.gpu.vision_v3" OFF)
+# Device tower tests (docs/RECIPES.md, "Vision tests"). V3 needs the text engine,
+# which comes from the provider target (engine factory, HIP engine). The option
+# is ON after integration; turn it off only to build the tower tests alone.
+option(MUSE_GLIMMER_GPU_VISION_ENGINE "Link the text engine into muse_glimmer.gpu.vision_v3" ON)
 gufo_extension_target(
   NAME muse_glimmer_gpu_vision_test
   SOURCES
@@ -328,8 +335,9 @@ if(TARGET muse_glimmer_gpu_vision_test)
   target_include_directories(muse_glimmer_gpu_vision_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
   set_target_properties(muse_glimmer_gpu_vision_test PROPERTIES
     HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES)
-  if(MUSE_GLIMMER_GPU_VISION_ENGINE)
+  if(MUSE_GLIMMER_GPU_VISION_ENGINE AND TARGET gufo_muse_glimmer_hip)
     target_compile_definitions(muse_glimmer_gpu_vision_test PRIVATE MUSE_GLIMMER_GPU_VISION_ENGINE=1)
+    target_link_libraries(muse_glimmer_gpu_vision_test PRIVATE gufo_muse_glimmer_hip)
   endif()
   add_test(NAME muse_glimmer.gpu.vision_tiny COMMAND muse_glimmer_gpu_vision_test tiny
     "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
