@@ -75,6 +75,23 @@ endif()
 # ---- end P2 ----------------------------------------------------------------
 
 # ---- P3: CPU reference graph (test-only targets added by P3) ---------------
+# TEST-ONLY: reference.cpp is never a source of any provider target.
+gufo_extension_target(
+  NAME muse_glimmer_reference_tiny_test
+  SOURCES
+    tests/reference_tiny_test.cpp
+    src/muse_glimmer/reference.cpp
+    src/muse_glimmer/config.cpp
+    src/muse_glimmer/safetensors.cpp
+    src/muse_glimmer/model_files.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_reference_tiny_test)
+  target_include_directories(muse_glimmer_reference_tiny_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.reference_tiny COMMAND muse_glimmer_reference_tiny_test
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tiny")
+  set_tests_properties(muse_glimmer.reference_tiny PROPERTIES LABELS "muse_glimmer;cpu;reference")
+endif()
 # ---- end P3 ----------------------------------------------------------------
 
 # ---- P4: HIP text engine (sources, probe and GPU tests added by P4) --------

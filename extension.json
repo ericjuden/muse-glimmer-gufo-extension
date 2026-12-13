@@ -84,6 +84,13 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_reference_tiny_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -94,6 +101,10 @@
     {
       "target": "muse_glimmer_weight_map_test",
       "ctest": "muse_glimmer\\.weight_map"
+    },
+    {
+      "target": "muse_glimmer_reference_tiny_test",
+      "ctest": "muse_glimmer\\.reference_tiny"
     }
   ],
   "test_labels": [

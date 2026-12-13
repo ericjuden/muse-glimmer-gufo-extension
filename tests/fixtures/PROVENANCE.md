@@ -22,3 +22,27 @@ parses them against the real file sizes, so tiling and shapes are checked
 without the weights.
 
 The four JSON files equal the hashes pinned in `models.lock.json`.
+
+## Tiny fixture (`tiny/`), added by package P3
+
+Generated, not downloaded. Regeneration (compute-host, CPU, under `ref.lock`):
+
+    /var/tmp/extension-tests/venv/python/bin/python -I tools/reference/make_tiny.py --out tests/fixtures/tiny
+
+Environment: Python 3.13.16, torch 2.14.1 (CPU), transformers 5.17.0, safetensors 0.8.0;
+seed 20261213 (each parameter is seeded by seed XOR crc32(parameter name)). Model
+weights are BF16 as saved by `save_pretrained`; both captures run eager attention.
+The weights are deterministic; the BF16 capture can differ in last bits across
+torch builds (its test is a loose check). The FP32 capture is what the 1e-5 gate uses.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `tiny/model/config.json` | `ee14491c397f7cac4e0bc9baadb07a6e0959534354f2b782b5c2040014eb6f37` |
+| `tiny/model/model.safetensors` | `aba71f759d139390b370865751975a126cf6fe02b77f1a035b5e617cff17cdb0` |
+| `tiny/capture_fp32.safetensors` | `80621d2d65195f4abae7dc7845aeab61ea389c17e5d84d34ea224c450c1a4e64` |
+| `tiny/capture_bf16.safetensors` | `88ab1ccd9e73eb8015ee3ec006039292c8310b0e58e0130054259c6af9c7bd91` |
+| `tools/reference/make_tiny.py` (generator) | `fc9fa4f9698050e5f972a808eaca529ea57b5f0650230dd163e15f1dc8e582cb` |
+
+The whole `tiny/` directory is 588 KB. Capture tensors: `ids.<case>`, `taps.<case>`
+[8][T][48], `logits.<case>` [T][256], `greedy.<case>` [8] for cases `short` (T=12) and
+`window` (T=24), plus `mask.window` [24][24] uint8 in the FP32 file.
