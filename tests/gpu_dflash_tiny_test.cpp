@@ -232,10 +232,11 @@ void PartOne(const DflashFiles& files, const Safetensors& capture) {
          "anchor outside the vocabulary accepted");
   Expect(r->BlockSize() == 4, "block size");
   const auto& claim = r->report().claim;
-  std::printf("  memory claim (context 24, binary16): %llu bytes, %llu per "
-              "position\n",
-              static_cast<unsigned long long>(claim.Total()),
-              static_cast<unsigned long long>(claim.per_position));
+  std::printf(
+      "  memory claim (context 24, binary16): %llu bytes, %llu per "
+      "position\n",
+      static_cast<unsigned long long>(claim.Total()),
+      static_cast<unsigned long long>(claim.per_position));
 }
 
 // The engine's raw embedding rows and head for both drafters, so the CPU
@@ -318,19 +319,18 @@ bool PartTwo(const DflashFiles& draft_files, const fs::path& tiny_dir) {
   for (std::size_t p = 0; p < prompts.size(); ++p) {
     const auto plain =
         Loop(*engine, nullptr, nullptr, taps, prompts[p], 0, kTokens);
-    for (const std::size_t max : {std::size_t{1}, std::size_t{2},
-                                  std::size_t{3}}) {
-      const auto drafted_run =
-          Loop(*engine, device.get(), engine.get(), taps, prompts[p], max,
-               kTokens);
+    for (const std::size_t max :
+         {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+      const auto drafted_run = Loop(*engine, device.get(), engine.get(), taps,
+                                    prompts[p], max, kTokens);
       Expect(drafted_run.ids == plain.ids,
              "D1 tiny: prompt " + std::to_string(p) + " draft max " +
                  std::to_string(max) + ": drafted ids differ from undrafted");
       rounds += drafted_run.counters.rounds;
       drafted += drafted_run.counters.drafted;
       accepted += drafted_run.counters.accepted;
-      const auto dev32 = Loop(*engine, device32.get(), &raw, taps, prompts[p],
-                              max, kTokens);
+      const auto dev32 =
+          Loop(*engine, device32.get(), &raw, taps, prompts[p], max, kTokens);
       const auto cpu =
           Loop(*engine, &reference, &raw, taps, prompts[p], max, kTokens);
       Expect(dev32.ids == plain.ids && cpu.ids == plain.ids,
@@ -360,8 +360,8 @@ int Main(int argc, char** argv) {
         "usage: gpu_dflash_tiny_test <tiny_dflash dir> <tiny target dir>");
   const fs::path dir = argv[1];
   std::string error;
-  const auto files = DflashFiles::OpenWithExpectation(
-      dir / "tiny_dflash.gguf", TinyConfig(), &error);
+  const auto files = DflashFiles::OpenWithExpectation(dir / "tiny_dflash.gguf",
+                                                      TinyConfig(), &error);
   if (!files)
     throw std::runtime_error("tiny drafter file: " + error);
   const Safetensors capture(dir / "dflash_capture_fp32.safetensors");

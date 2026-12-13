@@ -39,21 +39,24 @@ int main(int argc, char** argv) {
         return 77;
       }
       std::string error;
-      const auto files =
-          DflashFiles::Open(std::filesystem::path(dir) / "dflash-kquant.gguf", &error);
+      const auto files = DflashFiles::Open(
+          std::filesystem::path(dir) / "dflash-kquant.gguf", &error);
       Require(files != nullptr, "drafter file: " + error);
       weights = files->tensor_bytes();
-      Require(weights == kReleasedTensorBytes, "tensor bytes of the released file");
+      Require(weights == kReleasedTensorBytes,
+              "tensor bytes of the released file");
     }
     const DflashConfig released;  // the released drafter's values
     const auto f16 = draft_plan::PlanMemory(released, weights, 8192, false);
-    Require(f16.per_position == 20480, "binary16 K/V per position is not 20 KiB");
+    Require(f16.per_position == 20480,
+            "binary16 K/V per position is not 20 KiB");
     Require(f16.kv_cache == 20480ULL * (8192 + 16), "K/V cache bytes");
     Require(f16.rope_tables == 2ULL * (8192 + 16) * 64 * 4, "RoPE table bytes");
     // 64 x 33280 + 2 x 64 x 6656 + 2 x 64 x 1024 + 16 x 6656 + 2 x 16 x 4096
     // + 2 x 16 x 19968 floats.
     Require(f16.activations == 4ULL * 3'989'504, "activation bytes");
-    Require(f16.Total() == weights + f16.kv_cache + f16.rope_tables + f16.activations,
+    Require(f16.Total() ==
+                weights + f16.kv_cache + f16.rope_tables + f16.activations,
             "total");
     const auto f32 = draft_plan::PlanMemory(released, weights, 8192, true);
     Require(f32.per_position == 2 * f16.per_position, "FP32 K/V per position");

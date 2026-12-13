@@ -1,6 +1,6 @@
 // What the device DFlash drafter allocates, computed before any allocation and
-// printed (the "device bytes claimed" line). Own work (MIT). HIP-free; CPU-tested
-// by muse_glimmer.dflash_plan.
+// printed (the "device bytes claimed" line). Own work (MIT). HIP-free;
+// CPU-tested by muse_glimmer.dflash_plan.
 #pragma once
 
 #include <cstddef>

@@ -223,9 +223,9 @@ int Main(int argc, char** argv) {
   if (!fs::is_directory(reference))
     reference = reference.parent_path();
   const fs::path capture_path = reference / "capture.safetensors";
-  const fs::path prompts_path =
-      prompts_env && *prompts_env ? fs::path(prompts_env)
-                                  : reference / "draft_llama.json";
+  const fs::path prompts_path = prompts_env && *prompts_env
+                                    ? fs::path(prompts_env)
+                                    : reference / "draft_llama.json";
   const auto main_file = FindMainGguf(gguf_dir);
   const auto draft_file = gguf_dir / "dflash-kquant.gguf";
   for (const auto& needed : {capture_path, prompts_path, draft_file})
@@ -275,12 +275,12 @@ int Main(int argc, char** argv) {
 
   if (args.bench) {
     using Named = std::pair<const char*, const std::vector<std::int32_t>*>;
-    for (const auto& [name, ids] : {Named{"prose", &prose},
-                                    Named{"toolcall", &tool}}) {
+    for (const auto& [name, ids] :
+         {Named{"prose", &prose}, Named{"toolcall", &tool}}) {
       std::vector<std::int32_t> plain;
-      for (const std::size_t max : {std::size_t{0}, std::size_t{3},
-                                    std::size_t{4}, std::size_t{8},
-                                    std::size_t{15}}) {
+      for (const std::size_t max :
+           {std::size_t{0}, std::size_t{3}, std::size_t{4}, std::size_t{8},
+            std::size_t{15}}) {
         const auto run = Generate(setup, *ids, max, 256, true);
         if (max == 0)
           plain = run.ids;
@@ -327,21 +327,22 @@ int Main(int argc, char** argv) {
     tokens4 += d4.ids.size();
     tokens15 += d15.ids.size();
   }
-  std::printf("D1: %zu of %zu prompts identical at maxima 4 and 15 (%zu new "
-              "tokens each)\n",
-              equal, cases.size(), args.tokens);
-  std::printf("D1 totals: max 0 %.2f tokens/s; max 4 %.2f tokens/s, rounds "
-              "%llu, drafted %llu, accepted %llu; max 15 %.2f tokens/s, "
-              "rounds %llu, drafted %llu, accepted %llu\n",
-              tokens0 / std::max(seconds0, 1e-9),
-              tokens4 / std::max(seconds4, 1e-9),
-              static_cast<unsigned long long>(totals4.rounds),
-              static_cast<unsigned long long>(totals4.drafted),
-              static_cast<unsigned long long>(totals4.accepted),
-              tokens15 / std::max(seconds15, 1e-9),
-              static_cast<unsigned long long>(totals15.rounds),
-              static_cast<unsigned long long>(totals15.drafted),
-              static_cast<unsigned long long>(totals15.accepted));
+  std::printf(
+      "D1: %zu of %zu prompts identical at maxima 4 and 15 (%zu new "
+      "tokens each)\n",
+      equal, cases.size(), args.tokens);
+  std::printf(
+      "D1 totals: max 0 %.2f tokens/s; max 4 %.2f tokens/s, rounds "
+      "%llu, drafted %llu, accepted %llu; max 15 %.2f tokens/s, "
+      "rounds %llu, drafted %llu, accepted %llu\n",
+      tokens0 / std::max(seconds0, 1e-9), tokens4 / std::max(seconds4, 1e-9),
+      static_cast<unsigned long long>(totals4.rounds),
+      static_cast<unsigned long long>(totals4.drafted),
+      static_cast<unsigned long long>(totals4.accepted),
+      tokens15 / std::max(seconds15, 1e-9),
+      static_cast<unsigned long long>(totals15.rounds),
+      static_cast<unsigned long long>(totals15.drafted),
+      static_cast<unsigned long long>(totals15.accepted));
 
   // D2 on the tool-calling prompt.
   const auto tool_plain = Generate(setup, tool, 0, 256, true);
@@ -351,9 +352,10 @@ int Main(int argc, char** argv) {
   Expect(tool15.ids == tool_plain.ids,
          "D1 (tool prompt): drafted ids differ from the undrafted ids");
   const double per_round = tool15.AcceptedPerRound();
-  std::printf("D2: mean accepted draft tokens per round %.2f (gate >= %.1f) "
-              "-> %s\n",
-              per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
+  std::printf(
+      "D2: mean accepted draft tokens per round %.2f (gate >= %.1f) "
+      "-> %s\n",
+      per_round, kD2Gate, per_round >= kD2Gate ? "pass" : "fail");
   Expect(per_round >= kD2Gate,
          "D2: mean accepted per round below the gate (docs/HARDWARE.md, "
          "drafter section: try --embed normed first)");

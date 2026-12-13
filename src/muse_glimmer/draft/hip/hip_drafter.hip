@@ -62,9 +62,9 @@ struct DeviceBlock {
 QuantType ToQuant(gufo::core::GgmlType type) {
   const auto code = static_cast<std::uint32_t>(type);
   if (!IsAcceptedType(code))
-    throw std::invalid_argument(
-        "Muse-Glimmer DFlash drafter: tensor type " + std::to_string(code) +
-        " is not one the device kernels take");
+    throw std::invalid_argument("Muse-Glimmer DFlash drafter: tensor type " +
+                                std::to_string(code) +
+                                " is not one the device kernels take");
   return static_cast<QuantType>(code);
 }
 
@@ -110,8 +110,8 @@ struct HipDrafter::Impl {
     if (c.block_size < 2 || c.block_size > plan::kBlockRows)
       throw std::invalid_argument(
           "Muse-Glimmer DFlash drafter: block size must be 2..16");
-    if (c.head_dim < 64 || c.head_dim > 256 || c.head_dim % 32 ||
-        !c.kv_heads || c.heads % c.kv_heads || c.hidden % 16 || c.ffn % 16 ||
+    if (c.head_dim < 64 || c.head_dim > 256 || c.head_dim % 32 || !c.kv_heads ||
+        c.heads % c.kv_heads || c.hidden % 16 || c.ffn % 16 ||
         c.target_layers.empty() || c.blocks == 0)
       throw std::invalid_argument(
           "Muse-Glimmer DFlash drafter: unsupported dimensions");
@@ -209,7 +209,8 @@ struct HipDrafter::Impl {
         std::to_string(all.size()) + " tensors as stored; uploading");
     const auto begin = std::chrono::steady_clock::now();
     std::string error;
-    auto upload = gufo::hip::WeightUpload::Create(files.mapped_regions(), &error);
+    auto upload =
+        gufo::hip::WeightUpload::Create(files.mapped_regions(), &error);
     if (!upload)
       throw std::runtime_error("Muse-Glimmer DFlash weight upload: " + error);
     try {
@@ -269,8 +270,8 @@ struct HipDrafter::Impl {
                           c.head_dim, KW(), c.rms_eps, stream);
     draft_ops::RopeNeox(F(k), rows, c.kv_heads, c.head_dim, KW(), start,
                         F(cos_table), F(sin_table), stream);
-    gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
-                      KW(), start, options.kv_fp32, stream);
+    gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
+                      start, options.kv_fp32, stream);
   }
 
   // [2], [3]: fc, enc.output_norm, then per layer K = wk g (k norm, RoPE at
@@ -300,7 +301,8 @@ struct HipDrafter::Impl {
         StoreKv(l, n, length + at);
       }
       // The host rows and the features buffer are reused: wait per chunk.
-      Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer DFlash context");
+      Check(hipStreamSynchronize(stream),
+            "wait for Muse-Glimmer DFlash context");
     }
     length += rows;
   }
@@ -335,7 +337,8 @@ struct HipDrafter::Impl {
     ids[0] = anchor;
     const auto input = BlockInput(ids, host);
     if (input.size() != rows * H())
-      throw std::runtime_error("DFlash Propose: EmbedRows returned the wrong size");
+      throw std::runtime_error(
+          "DFlash Propose: EmbedRows returned the wrong size");
     // The residual lives in `fused` and the normed rows in `normed`: the
     // context pass is not running (one stream, one caller).
     Check(hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
@@ -359,10 +362,9 @@ struct HipDrafter::Impl {
       StoreKv(l, rows, position);
       // [5] context keys in the window plus the whole block.
       draft_ops::BlockAttention(F(q), keys[l].data(), values[l].data(),
-                                F(attention), rows, position, last_key,
-                                c.heads, c.kv_heads, c.head_dim,
-                                c.sliding_window, scale, options.kv_fp32,
-                                stream);
+                                F(attention), rows, position, last_key, c.heads,
+                                c.kv_heads, c.head_dim, c.sliding_window, scale,
+                                options.kv_fp32, stream);
       // x += wo . attention (no post norm, no gate).
       Project(b.attn_output, F(attention), F(branch), rows);
       gguf_ops::Add(F(fused), F(branch), rows * H(), stream);
@@ -386,7 +388,8 @@ struct HipDrafter::Impl {
     Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer DFlash block");
     auto proposals = host.HeadArgmax(last_hidden, n);
     if (proposals.size() != n)
-      throw std::runtime_error("DFlash Propose: HeadArgmax returned the wrong size");
+      throw std::runtime_error(
+          "DFlash Propose: HeadArgmax returned the wrong size");
     return proposals;
   }
 };
