@@ -60,6 +60,12 @@ lint() {
       FetchContent 'file(DOWNLOAD' ExternalProject add_custom_command \
       'install(CODE' 'install(SCRIPT' try_run pkg_get_variable; do
     for f in $src_files; do
+      # The tokenizer bridge's CMake runs cargo --frozen offline through one
+      # add_custom_command (as hymemory and granite do); nothing else may.
+      if [ "$pattern" = add_custom_command ] &&
+         [ "$f" = src/muse_glimmer/tokenizer-rs/CMakeLists.txt ]; then
+        continue
+      fi
       if grep -n -F -- "$pattern" "$f" >/dev/null; then
         report "$f: forbidden '$pattern': $(grep -n -F -- "$pattern" "$f" | head -1)"
       fi

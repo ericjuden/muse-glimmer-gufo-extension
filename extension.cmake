@@ -71,7 +71,31 @@ if(TARGET muse_glimmer_weight_map_test)
 endif()
 # ---- end P1 ----------------------------------------------------------------
 
-# ---- P2: reference tooling and tokenizer (targets added by P2) -------------
+# ---- P2: reference tooling and tokenizer -----------------------------------
+# The tokenizer bridge (HF tokenizers + MiniJinja, Rust, locked crates, built
+# offline by cargo --frozen) is a static library, muse_glimmer_hf_tokenizer.
+# P5 links it into the provider with src/muse_glimmer/tokenizer.cpp.
+gufo_extension_target(
+  NAME muse_glimmer_tokenizer_test
+  SOURCES tests/tokenizer_test.cpp src/muse_glimmer/tokenizer.cpp
+  LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
+)
+if(TARGET muse_glimmer_tokenizer_test)
+  add_subdirectory("${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tokenizer-rs"
+                   "${CMAKE_CURRENT_BINARY_DIR}/tokenizer-rs")
+  target_include_directories(muse_glimmer_tokenizer_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  target_link_libraries(muse_glimmer_tokenizer_test PRIVATE muse_glimmer_hf_tokenizer)
+  # Both tests read the model's small tokenizer files from
+  # GUFO_MUSE_GLIMMER_TOKENIZER or GUFO_MUSE_GLIMMER_MODEL; unset is exit 77.
+  add_test(NAME muse_glimmer.tokenizer COMMAND muse_glimmer_tokenizer_test tokenizer
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/tokenizer_goldens.json")
+  set_tests_properties(muse_glimmer.tokenizer PROPERTIES
+    LABELS "muse_glimmer;cpu;tokenizer" SKIP_RETURN_CODE 77)
+  add_test(NAME muse_glimmer.chat_template COMMAND muse_glimmer_tokenizer_test chat
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/chat_goldens.json")
+  set_tests_properties(muse_glimmer.chat_template PROPERTIES
+    LABELS "muse_glimmer;cpu;tokenizer" SKIP_RETURN_CODE 77)
+endif()
 # ---- end P2 ----------------------------------------------------------------
 
 # ---- P3: CPU reference graph (test-only targets added by P3) ---------------

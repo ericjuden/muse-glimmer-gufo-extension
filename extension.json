@@ -84,6 +84,13 @@
         "testing"
       ],
       "role": "test"
+    },
+    "muse_glimmer_tokenizer_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
     }
   },
   "tests": [
@@ -94,6 +101,14 @@
     {
       "target": "muse_glimmer_weight_map_test",
       "ctest": "muse_glimmer\\.weight_map"
+    },
+    {
+      "target": "muse_glimmer_tokenizer_test",
+      "ctest": "muse_glimmer\\.tokenizer"
+    },
+    {
+      "target": "muse_glimmer_tokenizer_test",
+      "ctest": "muse_glimmer\\.chat_template"
     }
   ],
   "test_labels": [
