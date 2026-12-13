@@ -49,11 +49,12 @@ constexpr std::size_t PaddedRows(std::size_t rows) {
 
 // ---- M4 (verify): row-proportional projections ----
 // Default of GgufEngineOptions::narrow_rows and HipDrafterOptions::narrow_rows
-// (one switch for the target, the drafter and both heads). Off until
-// muse_glimmer.gpu.q4_kernels prints "narrow bits same" for every class of
-// the three files and D1 passes with it on the device (plan muse-quant-2,
-// section 1.1); the hardware unit flips this constant and nothing else.
-inline constexpr bool kNarrowRowsDefault = false;
+// (one switch for the target, the drafter and both heads). On since 0.4.0, by
+// the rule of plan muse-quant-2, section 1.1: muse_glimmer.gpu.q4_kernels
+// printed "narrow bits same" for every class of the three files, the tiny
+// G-inv narrow lines were bit-identical and D1 passed with it on the device
+// (docs/QUALITY.md, release 0.4.0).
+inline constexpr bool kNarrowRowsDefault = true;
 
 // The rows one launch of a projection computes for `rows` real rows (plan
 // muse-quant-2, section 1.2, steps 2 to 4): 1 for a single row through the

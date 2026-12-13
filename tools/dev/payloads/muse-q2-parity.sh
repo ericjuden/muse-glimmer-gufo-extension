@@ -13,6 +13,15 @@ record_env "$OUT"
 need "$REF/DONE" "$GGUF" "$DFLASH" "$MODEL/tokenizer.json" || exit 3
 start_gtt "$OUT"; trap 'stop_gtt "$OUT"' EXIT
 rc=0
+# MUSE_Q2_D1_ONLY=1 runs step 4 alone (D1 after a default flip; nothing else is repeated).
+if [ "${MUSE_Q2_D1_ONLY:-}" = 1 ]; then
+  TEST=$(find "$B" -name muse_glimmer_gpu_dflash_test -type f | head -1)
+  d2=report; [ "$QUANT" = q4 ] && d2=gate
+  GUFO_MUSE_GLIMMER_GGUF_FILE="$GGUF" GUFO_MUSE_GLIMMER_DFLASH="$DFLASH" GUFO_MUSE_GLIMMER_TOKENIZER="$MODEL" \
+    "$TEST" --ref-dir "$REF" --d2 "$d2" --narrow "${MUSE_Q2_NARROW:-off}" > "$OUT/d1.log" 2>&1
+  r=$?; echo "gpu.dflash rc=$r" >> "$OUT/d1.log"; [ $r -eq 77 ] && r=4
+  exit $r
+fi
 # 1. load smoke: the claim is printed before any allocation; load time, memory before and after.
 PROBE=$(find "$B" -name muse_glimmer_q4_probe -type f | head -1)
 "$PROBE" --gguf "$GGUF" --ids 200000,9906,11 --taps none --greedy 8 --out "$OUT/smoke.safetensors" > "$OUT/probe-smoke.log" 2>&1

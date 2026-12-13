@@ -87,9 +87,10 @@ struct GgufEngineOptions {
   // group of sixteen (gguf_plan::LaunchWidth), and HeadArgmax of one row
   // through the GEMV. Each row keeps the bits of the sixteen-row launch only
   // if muse_glimmer.gpu.q4_kernels prints "narrow bits same" for every class;
-  // off by default (gguf_plan::kNarrowRowsDefault) until it has on the device
-  // and D1 has passed with it (plan muse-quant-2, section 1.1). With it off
-  // the engine launches exactly what 0.3.0 launched.
+  // on by default since 0.4.0 (gguf_plan::kNarrowRowsDefault): it did on the
+  // device for the three files and D1 passed with it (plan muse-quant-2,
+  // section 1.1). With it off the engine launches exactly what 0.3.0
+  // launched.
   bool narrow_rows = gguf_plan::kNarrowRowsDefault;
   // Stage times of drafted rounds (tests and the probe; the provider never
   // sets it). The engine adds to it only while profile->active(), and then

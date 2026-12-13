@@ -645,7 +645,9 @@ void NarrowOrder() {
         Expect(width == 1 || width >= rows || width == plan::kGroupRows,
                "a launch holds its rows");
       }
-  Expect(!plan::kNarrowRowsDefault, "narrow_rows stays off by default");
+  // On since 0.4.0 (device: narrow bits same on every class of the three
+  // files, G-inv and D1 with it on; docs/QUALITY.md).
+  Expect(plan::kNarrowRowsDefault, "narrow_rows is on by default");
   // The shape choice per type and width keeps to that type and width; the
   // donor's down and head shapes are taken where they apply.
   const struct {
