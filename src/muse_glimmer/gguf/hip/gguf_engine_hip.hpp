@@ -102,8 +102,8 @@ struct GgufEngineOptions {
   // release 0.3.0 launched. kFast: appends of at least fast_min_rows rows go
   // through the fast route in chunks of up to fast_chunk_rows rows (a
   // multiple of 64, at most 4096); its scratch is allocated and claimed only
-  // then. The provider sets kFast for --muse-prefill fast with the defaults
-  // below; tests and the probe may change both numbers.
+  // then. Only tests and the diagnostic probe select kFast.
+  // The provider always uses kExact.
   PrefillRoute prefill = PrefillRoute::kExact;
   std::size_t fast_min_rows = gguf_plan::kFastMinRows;
   std::size_t fast_chunk_rows = gguf_plan::kFastChunkRows;

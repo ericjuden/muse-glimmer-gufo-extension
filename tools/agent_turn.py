@@ -32,15 +32,11 @@ Where the numbers come from:
     so the figure is the same as bench_decode.py's.
   * draft counters: usage.draft_tokens and usage.draft_tokens_accepted.
 
-Settings. `--prefill exact|fast` passes `--muse-prefill` to a server the
-script starts (exact is the default and is not passed; with --base-url the
-value only labels the row). `--draft-max N` is `--muse-draft-max`.
+The provider always uses exact prefill. `--draft-max N` is `--muse-draft-max`.
 
 `--fresh-compare` (R-1 served): after turn 1 and turn 2 on one server it stops
 the server, starts a new one with the same settings, sends turn 2 directly
-and compares the generated text with the reused turn 2. In exact prefill mode
-they must be equal (exit 1 when not); in fast mode the comparison is only
-reported (prefilled and decoded rows differ in arithmetic there).
+and compares the generated text with the reused turn 2. A mismatch exits 1.
 
 `--chain-reply` replaces the fixture's fixed assistant tool call in turn 2
 by the text the model answered in turn 1 (what a real agent does); the shared
@@ -48,7 +44,7 @@ prefix then also covers the generated tokens.
 
     agent_turn.py --base-url http://127.0.0.1:8748 --out OUT [--draft-max 15]
     agent_turn.py --gufo-bin GUFO --extensions-dir DIR --model-dir DIR \\
-        --out OUT --prefill fast --draft-max 15 --fresh-compare
+        --out OUT --prefill exact --draft-max 15 --fresh-compare
     agent_turn.py --selftest      # scripted local server, no model, no gufo
 
 Loopback only; Python standard library only. Run on the compute host inside
@@ -159,8 +155,6 @@ class GufoServer:
                    "--served-model-name", args.model, "--host", LOOPBACK, "--port", str(port),
                    "--sessions", "1", "--cache-ram-bytes", "off", "--muse-ctx", str(args.context),
                    "--muse-draft-max", str(args.draft_max)]
-        if args.prefill == "fast":
-            command += ["--muse-prefill", "fast"]
         if args.draft_model:
             command += ["--muse-dflash", str(args.draft_model)]
         if args.tokenizer_dir:
@@ -339,7 +333,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="output directory (must not exist)")
     parser.add_argument("--fixtures", type=Path, default=FIXTURES)
-    parser.add_argument("--prefill", choices=("exact", "fast"), default="exact")
+    parser.add_argument("--prefill", choices=("exact",), default="exact")
     parser.add_argument("--draft-max", type=int, default=15, help="--muse-draft-max, 0 to 15")
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--fresh-compare", action="store_true",
@@ -423,9 +417,9 @@ def run(args, turn1: dict, turn2: dict) -> int:
             receipt["rows"]["turn2_fresh"] = fresh
             receipt["fresh_compare"] = {"text_equal": same,
                                         "reused_tokens_turn2": done["turn2"]["reused"],
-                                        "gate": "R-1 (hard, exact mode)" if args.prefill == "exact" else "reported, not gated"}
+                                        "gate": "R-1 (hard, exact mode)"}
             print("R-1 served: reused turn 2 text", "EQUAL" if same else "DIFFERS", "to the fresh server's")
-            if not same and args.prefill == "exact":
+            if not same:
                 code = 1
         receipt["status"] = "passed" if code == 0 else "texts-differ"
     except (urllib.error.URLError, OSError, SystemExit) as failure:

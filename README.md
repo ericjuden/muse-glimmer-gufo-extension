@@ -7,6 +7,8 @@ vision projector. It also serves the original BF16 safetensors model (0.1.0)
 and the Jacobian lens (0.2.0). There is no CPU provider: the CPU code in this
 repository is for tests and references only.
 
+**Version 0.4.1 targets Gufo API 0.3.111.** The measurements below are from 0.4.0.
+
 **Status of 0.4.0: measured on the device (gfx1151, Gufo 0.41.0).**
 
 - **Faster drafted decoding, same output.** A verify pass of 2 to 8 rows now
@@ -44,7 +46,11 @@ Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
-- **0.4.0** (this tree):
+- **0.4.1** declares the neutral GGUF id for compatible local files outside
+  the two released quantization profiles. The runner now calls only the
+  exact prefill entry point. The fast path remains in the diagnostic probe.
+  Model files and the default execution path are unchanged.
+- **0.4.0**:
   - Narrow verify widths 4 and 8, on by default.
   - Prefix reuse checked on the device (R-1).
   - The device half of the layer bisection.
@@ -260,7 +266,7 @@ not idle-host figures.
 
 ## Install
 
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.4.0
+    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.4.1
     gufo model install muse-glimmer-30b-ud-q4-k-xl   # 18.9 GB: main GGUF, drafter, projector and tokenizer files
     gufo model install muse-glimmer-30b-ud-q6-k-xl   # 29.3 GB: the UD-Q6_K_XL file with the same drafter, projector, tokenizer
     gufo model install muse-glimmer-30b              # BF16, 59.6 GB, pinned revision 1297fd7d
@@ -271,7 +277,7 @@ build itself then needs no network.
 
 ## Build requirements
 
-- A Gufo SDK for API 0.3.76 or later (tested against Gufo 0.41.0), Linux.
+- A Linux Gufo SDK for API 0.3.111 (commit `1669d55c`). Use 0.4.0 for Gufo 0.41.0.
 - ROCm with HIP, **hipBLAS and hipBLASLt** CMake packages (`hip`, `roc::hipblas`,
   `roc::hipblaslt`); configure stops with a message naming a missing one.
 - **Rust 1.88 or newer** (`cargo`, `rustc`): the tokenizer (Hugging Face
@@ -288,6 +294,11 @@ build itself then needs no network.
   for the lens (61.5 GB measured).
 
 ## Use
+
+The model id follows the tensor types in the main GGUF. Files containing
+Q4_K use the Q4 id. Files containing Q6_K and neither Q4_K nor Q5_K use the
+Q6 id. Other compatible local files use `muse-glimmer-30b-gguf`. This is a
+served id only. It has no downloadable weights or separate quality claim.
 
 The quantized model with the drafter (a directory holding the three GGUF files;
 the tokenizer files come from the model's own install or `--muse-tokenizer`):
@@ -408,13 +419,13 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Gufo compatibility
 
-`api_version >= 0.3.76`; the module is rebuilt for each Gufo release. Gufo is
+The 0.4.1 manifest accepts `>= 0.3.111, < 0.3.112`. Gufo is
 included only through `<gufo/ext/...>`. One header is outside the promised API,
 listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
-| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
+| 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | 0.4.0 SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
 
 ## Tests
 

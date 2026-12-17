@@ -93,16 +93,12 @@ first-token logits, and equal ids with the reference drafter),
 comparison; gate R-1) and `tools/agent_turn.py --fresh-compare` (served: a
 restarted server given turn 2 directly must answer with the same text).
 
-**Why fast mode is only reported.** (Release 0.4.0 does not offer `--muse-prefill`. On the device, F-1 failed as
-written and the fast route was slower than the exact one: [QUALITY.md](QUALITY.md), "Release 0.4.0". The runner
-reads every prompt through the exact route. This paragraph describes the code that stays in the tree.) The
-`--muse-prefill fast` route (package M3) multiplies large prefill chunks through BF16 matrix units, which
-changes the arithmetic of prefilled rows against decoded ones. A kept prefix
-then holds rows computed in the other way than a fresh prefill would compute
-them, so the reused and the fresh answer may differ in later digits and, rarely,
-in a token. The comparison is still made and printed (`--fresh-compare`,
-`gpu.q4_reuse` on a fast engine when M3 is present), but it is not a gate.
-Exact stays the default for that reason.
+**Why the runner always uses exact prefill.** In 0.4.0 fast prefill failed
+F-1 and was slower on the device ([QUALITY.md](QUALITY.md)). Large chunks
+use BF16 products, so a kept prefix and a fresh prefill can use different
+arithmetic for the same rows. The diagnostic probe still accepts
+`--prefill fast`. The provider exposes only the exact route, and
+`tools/agent_turn.py --fresh-compare` treats different answers as a failure.
 
 ## Limits
 

@@ -370,11 +370,11 @@ void SplitAndClaim() {
 
 void Options() {
   Expect(ParsePrefillRoute(std::nullopt) == PrefillRoute::kExact,
-         "--muse-prefill absent: exact");
+         "probe --prefill absent: exact");
   Expect(ParsePrefillRoute(std::string("exact")) == PrefillRoute::kExact,
-         "--muse-prefill exact");
+         "probe --prefill exact");
   Expect(ParsePrefillRoute(std::string("fast")) == PrefillRoute::kFast,
-         "--muse-prefill fast");
+         "probe --prefill fast");
   for (const char* bad : {"", "Fast", "bf16", "fast "}) {
     bool refused = false;
     try {
@@ -382,7 +382,7 @@ void Options() {
     } catch (const std::invalid_argument&) {
       refused = true;
     }
-    Expect(refused, std::string("--muse-prefill '") + bad + "' refused");
+    Expect(refused, std::string("probe --prefill '") + bad + "' refused");
   }
   Expect(PrefillRouteName(PrefillRoute::kFast) == "fast" &&
              PrefillRouteName(PrefillRoute::kExact) == "exact",

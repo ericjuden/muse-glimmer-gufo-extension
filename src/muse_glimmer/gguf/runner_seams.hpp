@@ -17,7 +17,6 @@
 
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/gguf/components.hpp"
-#include "muse_glimmer/gguf/prefill_route.hpp"
 #include "muse_glimmer/gguf/spec_decoder.hpp"
 
 namespace muse_glimmer::gguf {
@@ -27,13 +26,6 @@ namespace muse_glimmer::gguf {
 // Never a CPU engine.
 std::unique_ptr<Engine> MakeEngine(const Components& components,
                                    std::size_t context, std::string* error);
-// The same with the prompt-reading route (--muse-prefill); `*fast_bytes`
-// receives the device bytes the fast route adds (0 with kExact).
-std::unique_ptr<Engine> MakeEngine(const Components& components,
-                                   std::size_t context, PrefillRoute prefill,
-                                   std::string* error,
-                                   std::uint64_t* fast_bytes);
-
 // The drafter for `components.dflash`, bound to `engine` (which implements the
 // seam's DraftHost). `*device_bytes` receives the bytes the drafter claims
 // (weights plus its K/V for `context` positions). Null and `*error` set when

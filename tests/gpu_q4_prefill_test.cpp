@@ -1,5 +1,5 @@
 // muse_glimmer.gpu.q4_prefill (own work, MIT): the fast prefill route
-// (GgufEngineOptions::prefill = kFast, provider option --muse-prefill fast)
+// (GgufEngineOptions::prefill = kFast, probe option --prefill fast)
 // against the exact route and the llama.cpp capture, on the real GGUF.
 // Written and compiled in the code round; it runs only on a gfx1151 device
 // with about 19 GB free (one engine at a time; labels gpu, RESOURCE_LOCK

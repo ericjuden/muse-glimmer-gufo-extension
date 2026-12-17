@@ -18,10 +18,7 @@ gufo_extension_target(
     # P4/P5 sources are added in their own blocks below.
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core gufo_ext_hip hip::host roc::hipblas roc::hipblaslt
 )
-# The Gufo SDK's HIP build finds these ROCm CMake packages (find_package
-# hip/hipblas/hipblaslt); the manifest's packages field names only pkg-config
-# modules, so the imported targets are checked here at configure. A missing one
-# would otherwise fail only at generate time, with a generic CMake error.
+# Check the imported ROCm targets on non-Nix SDK installations as well.
 if(TARGET gufo_muse_glimmer_hip)
   foreach(_muse_glimmer_rocm IN ITEMS hip::host roc::hipblas roc::hipblaslt)
     if(NOT TARGET ${_muse_glimmer_rocm})

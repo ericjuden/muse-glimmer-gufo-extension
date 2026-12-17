@@ -3,10 +3,9 @@
 #   1. gpu.q4_reuse: gate R-1 at engine level on the tiny file and on the real file
 #      (GUFO_MUSE_GLIMMER_GGUF_FILE), exact prefill route.
 #   2. tools/agent_turn.py against `gufo serve llm` from an SDK-route module install, once per setting in
-#      MUSE_Q2_AGENT_SETTINGS (default "exact:15"; the full matrix is "exact:0 exact:15 fast:0 fast:15",
+#      MUSE_Q2_AGENT_SETTINGS (default "exact:15"; the full matrix is "exact:0 exact:15",
 #      <prefill>:<draft maximum>): turn 1 cold, turn 2 with the prefix kept, then --fresh-compare (a restarted
-#      server given turn 2 directly). R-1 served is a hard gate in exact mode; fast is reported only, and needs
-#      the --muse-prefill option (package M3): skip it with MUSE_Q2_AGENT_SETTINGS when the tree has none.
+#      server given turn 2 directly). R-1 served is a hard gate.
 # The module must be installed first: W=<work root> NAME=<tree> sh tools/dev/sdk-install.sh prints the store
 # directory; pass it as MUSE_MODULES=<that dir> (it holds home/ and store/).
 # kit: max_s 1800 (about 600 per server load and run; two loads per setting), need_GiB 28 for q4 (22 + the

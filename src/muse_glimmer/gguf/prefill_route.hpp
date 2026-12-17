@@ -30,13 +30,13 @@ inline constexpr std::string_view PrefillRouteName(PrefillRoute route) {
   return route == PrefillRoute::kFast ? "fast" : "exact";
 }
 
-// The provider option --muse-prefill: "exact" (also when absent) or "fast".
+// The diagnostic probe option --prefill: "exact" (also when absent) or "fast".
 inline PrefillRoute ParsePrefillRoute(const std::optional<std::string>& value) {
   if (!value || *value == "exact")
     return PrefillRoute::kExact;
   if (*value == "fast")
     return PrefillRoute::kFast;
-  throw std::invalid_argument("--muse-prefill must be exact or fast, not '" +
+  throw std::invalid_argument("--prefill must be exact or fast, not '" +
                               *value + "'");
 }
 

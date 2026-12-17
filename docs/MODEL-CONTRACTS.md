@@ -356,8 +356,7 @@ docs/STATUS.md, and the device results above.
 
 ### When it is taken
 
-- Only with `GgufEngineOptions::prefill = kFast` (provider: `--muse-prefill
-  fast`). With `kExact` (the default) `SplitFastAppend` is not called, no
+- Only with `GgufEngineOptions::prefill = kFast` (probe: `--prefill fast`). With `kExact` (the default) `SplitFastAppend` is not called, no
   scratch is allocated, the claim is the 0.3.0 one and every launch is the
   0.3.0 launch.
 - An append of at least `fast_min_rows` (96) rows is cut into chunks of up to

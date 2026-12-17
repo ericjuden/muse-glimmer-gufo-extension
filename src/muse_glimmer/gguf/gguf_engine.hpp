@@ -29,7 +29,7 @@ std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
                                          std::uint32_t context,
                                          std::string* error);
 
-// The same with the prompt-reading route (--muse-prefill); kExact is the
+// The same with the diagnostic prompt-reading route; kExact is the
 // call above. With kFast, `*fast_bytes` (when non-null) receives the device
 // bytes the fast route adds to the engine's claim (gguf_plan
 // FastPrefillPlan::Total(); 0 with kExact).

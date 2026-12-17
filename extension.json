@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.4.0",
-  "api_version": ">= 0.3.76",
+  "version": "0.4.1",
+  "api_version": ">= 0.3.111, < 0.3.112",
+  "packages": [
+    {"nix": "rocmPackages.clr"},
+    {"nix": "rocmPackages.hipblas"},
+    {"nix": "rocmPackages.hipblaslt"},
+    {"nix": "cargo"},
+    {"nix": "rustc"}
+  ],
   "entry": "muse_glimmer_register",
   "registration_target": "gufo_muse_glimmer",
   "depends": [],
@@ -45,7 +52,8 @@
       ],
       "model_ids": [
         "muse-glimmer-30b-ud-q4-k-xl",
-        "muse-glimmer-30b-ud-q6-k-xl"
+        "muse-glimmer-30b-ud-q6-k-xl",
+        "muse-glimmer-30b-gguf"
       ],
       "speculative": [
         "dflash2"

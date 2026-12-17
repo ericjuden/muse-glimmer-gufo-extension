@@ -16,7 +16,7 @@ its source path, the revision and what changed.
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
 | `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
-| `ggml_dequant.{hpp,cpp}` | `src/runtime/quant/ggml_dequant.{hpp,cpp}` | **test only**: Q4_K, Q5_K, Q6_K, Q8_0 and the half conversion; never a provider source |
+| `ggml_dequant.{hpp,cpp}` | `src/runtime/quant/ggml_dequant.{hpp,cpp}` | Q4_K, Q5_K, Q6_K, Q8_0 and the half conversion. Used by tests and by the HIP provider to unpack vision projector weights when `MUSE_GLIMMER_GGUF_IMAGE_INPUT` is on (the default). |
 
 The F32 type stays in the type mirror (`GgmlType::kF32`) and in `LaunchGEMV`
 (the dense GEMV); the engine itself runs every matrix through the

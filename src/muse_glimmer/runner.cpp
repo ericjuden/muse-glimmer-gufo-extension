@@ -264,8 +264,6 @@ struct RunnerSetup {
   std::size_t weight_bytes = 0;  // resident weights (and drafter) claimed
   std::size_t identity_bytes = 0;
   std::string identity_extra;
-  // Device scratch beyond the engine's own (the fast prefill route).
-  std::size_t extra_scratch_bytes = 0;
   std::size_t drafter_state_bytes_per_token = 0;
   std::shared_ptr<const ImageHook> image_hook;
   std::string image_error;
@@ -324,8 +322,7 @@ public:
     return {.resident_weights_bytes = weights,
             .state_capacity_bytes = std::nullopt,
             .per_request_state_bytes = state,
-            .temporary_scratch_bytes =
-                (std::size_t{1} << 30U) + setup_.extra_scratch_bytes,
+            .temporary_scratch_bytes = std::size_t{1} << 30U,
             .retained_snapshot_capacity_bytes = kRamCacheFloor,
             .retained_snapshot_ceiling_bytes = kRamCacheFloor,
             .requires_device_runtime_lock = true,
@@ -697,7 +694,6 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     const auto* adaptive =
         e::FindOption<bool>(options.provider_options, "--muse-draft-adaptive");
     const auto context = ResolveContext(muse_ctx, options.max_context);
-    const auto prefill = ParsePrefillRoute(text("--muse-prefill"));
 
     gguf::ComponentRequest request;
     request.model_path = options.model_path;
@@ -730,9 +726,9 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
           "Muse-Glimmer tokenizer exceeds the GGUF vocabulary");
 
     std::string seam_error;
-    std::uint64_t fast_bytes = 0;
-    std::shared_ptr<Engine> engine(gguf::MakeEngine(
-        components, context, prefill, &seam_error, &fast_bytes));
+    // Fast prefill failed F-1 and remains available only to the probe and tests.
+    std::shared_ptr<Engine> engine(
+        gguf::MakeEngine(components, context, &seam_error));
     if (!engine)
       throw std::runtime_error(seam_error.empty()
                                    ? "Muse-Glimmer engine could not be created"
@@ -761,11 +757,6 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
         static_cast<std::size_t>(components.model.tensor_bytes);
     setup.identity_bytes =
         static_cast<std::size_t>(components.model.tensor_bytes);
-    // --muse-prefill fast: its scratch is claimed, and its K/V rows are not
-    // the exact route's bits, so the state identity names it.
-    setup.extra_scratch_bytes = static_cast<std::size_t>(fast_bytes);
-    if (prefill == PrefillRoute::kFast)
-      setup.identity_extra += "\nprefill=fast";
     if (components.dflash) {
       std::uint64_t drafter_state = 0;
       std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(

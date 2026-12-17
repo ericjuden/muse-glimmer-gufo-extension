@@ -1,4 +1,4 @@
-// TEST-ONLY CPU oracle: exact dequantization of the block formats.
+// CPU dequantization for tests and the vision projector.
 // Vendored from Gufo v0.41.0 (commit 06aea4c2a05a199eb053e10a14ec6ee4b858673f,
 // MIT, third_party/gufo-qwen-kernels/LICENSE):
 //   src/runtime/quant/ggml_dequant.hpp.
