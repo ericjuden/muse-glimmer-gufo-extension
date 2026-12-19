@@ -42,6 +42,9 @@ medium, high and xhigh reasoning effort. The default comes from the template
 allocates 8,192 by default and supports up to 32,768. Video and native API
 tool calls remain unsupported. The Jacobian lens is specific to 1.0.
 
+For extension authors, see the [Gufo extension survey](docs/EXTENSIONS.md)
+and [validation criteria](docs/QUALITY.md).
+
 ## Muse Glimmer 1.0
 
 The original providers serve Unsloth UD-Q4_K_XL and UD-Q6_K_XL with their

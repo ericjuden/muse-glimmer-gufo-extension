@@ -1,5 +1,48 @@
 # Quality
 
+## Release 0.5.0 on Strix Halo
+
+[Initial validation](STATUS.md) covers the Meta releases. [Answer checks](QUALITY15.md)
+compare two INT4 exports with Q8 and the optional activation and KV modes.
+[Measurements](STRIX-HALO.md) link the benchmark rows and token hashes.
+The [extension survey](EXTENSIONS.md) identifies relevant patterns in
+other Gufo projects.
+
+### Selecting an INT4 pair
+
+Compare each target with its published assistant. For the default
+arithmetic use FP32 projection inputs and FP16 KV, draft maximum 3 for
+prose and 15 for the tool request. Those were the best settings in the
+earlier [paired-attention build](DFLASH2.md). Compare both a short prompt
+and a longer one, counting prefill once per answer and excluding model
+loading. Run in both orders. CPU load and GPU clocks vary on this
+machine. If the direction reverses between passes, report both. Treat
+differences of a few percent under fluctuating load as inconclusive.
+When there is no clear winner, prefer the release with closer agreement
+after rounding to the trained INT4 values for new downloads. Existing
+users can keep either file. Compare W4A8 independently since it changes
+model arithmetic.
+
+### Additional optimization checks
+
+- For a kernel replacement within one arithmetic mode, compare every
+  output bit on representative shapes and cover boundary sizes with
+  the original route. Require exact generated token IDs through the
+  full 256-token runs against the original arithmetic mode. A changed
+  prompt hash invalidates the comparison.
+- A speculative optimization must still agree with undrafted greedy
+  output. Record acceptance and verification rounds along with speed.
+  Compare against the best fixed setting for the same workload. Leave
+  policies that help only a subset of requests opt-in.
+- Keep an explicit fallback for unsupported layouts, precisions or
+  dimensions. Check API behavior and perform a real model run from
+  the advertised installation layout. Report image acceptance separately
+  from caption accuracy.
+- Pair timing runs on the same board. Exclude profiler timings from
+  end-to-end speed comparisons and distinguish a microbenchmark win
+  from a generation result. Keep negative results available to other
+  extension authors.
+
 ## Release 0.4.0: gates written before the runs, and the device results
 
 The gates are those of plan `muse-quant-2`, section 1.1, copied as written before any run. The results come from
