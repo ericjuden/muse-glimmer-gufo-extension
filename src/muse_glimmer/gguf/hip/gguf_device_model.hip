@@ -10,6 +10,8 @@
 #include <string>
 
 #include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/gguf/hip/w4a8.hpp"
 
 namespace muse_glimmer {
 namespace {
@@ -142,6 +144,25 @@ GgufDeviceModel::GgufDeviceModel(const GgufFiles& files, const Log& log)
 
 const GgufDeviceTensor& GgufDeviceModel::Get(GgufRole role, int layer) const {
   return tensors_.at(Index(role, layer));
+}
+
+void GgufDeviceModel::RepackLayers(GgufLayout layout, hipStream_t stream) {
+  if (layout != GgufLayout::kW4A8 && layout != GgufLayout::kCompact)
+    throw std::invalid_argument("Muse-Glimmer GGUF: invalid repack layout");
+  for (std::size_t layer = 0; layer < layers_; ++layer) {
+    for (const auto role : kGgufLayerRoles) {
+      if (IsVectorRole(role))
+        continue;
+      const auto i = Index(role, static_cast<int>(layer));
+      auto& t = tensors_[i];
+      if (layout == GgufLayout::kCompact)
+        gguf_ops::RepackCompact(buffers_[i].data(), t, stream);
+      else
+        w4a8::RepackLayer(buffers_[i].data(), t, stream);
+      t.layout = layout;
+    }
+  }
+  native::Check(hipStreamSynchronize(stream), "repack GGUF layer matrices");
 }
 
 }  // namespace muse_glimmer

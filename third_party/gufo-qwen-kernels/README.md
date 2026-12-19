@@ -8,11 +8,11 @@ its source path, the revision and what changed.
 
 | File here | Gufo source | Cut to |
 | --- | --- | --- |
-| `quant_blocks.hpp` | `src/families/qwen/hip_common/quant_ops.hpp` (block layouts, scale unpacking, `DecodeQuantSub16`, `QuantRowBytes`, `QuantBlockElement`) | Q8_0, Q4_K, Q5_K, Q6_K; host and device compilable |
+| `quant_blocks.hpp` | `src/families/qwen/hip_common/quant_ops.hpp` (block layouts, scale unpacking, `DecodeQuantSub16`, `QuantRowBytes`, `QuantBlockElement`) | Q8_0, Q4_K, Q5_K, Q6_K; host and device compilable, plus the local HIP-only compact reader |
 | `quant_ops.hpp` | the same file (`QuantWarpSub16Dot`, `QuantWarpBlockDot`) | the four formats; device only |
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
-| `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | one schedule (`DistributedOutput` false), one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
-| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4, batch-5, batch-8 and batch-9 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8 for all types, 5 and 9 for Q4_K, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the shape table is plain C++ for the CPU mirror |
+| `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | generic schedule (`DistributedOutput` false) and verified uniform Q4_K schedules, one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
+| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4, batch-5, batch-8 and batch-9 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8 for all types, 5 and 9 for Q4_K, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the generic shape table is plain C++ for the CPU mirror. The local uniform Q4_K schedules are described below |
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
 | `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
@@ -55,7 +55,9 @@ From Gufo `src/families/qwen/kernels/CMakeLists.txt` at the same revision:
 exactly these. The
 engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
 `-ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt` as the BF16
-engine is.
+engine is. The local `UniformQ4Gemv` in `gguf_ops.hip` restores
+`#pragma clang fp contract(on)` inside that function alone, so the dot and
+offset calculation follow the vendored single-row arithmetic.
 
 ## Uniform 1.5 target matrices
 
@@ -66,18 +68,37 @@ one. This permits a shorter scale decode for selected FP32 schedules. The
 DFlash-2 drafter checks its 36 Q4_K matrices separately. The generic decoder
 remains available for nonuniform layouts and mixed or older models.
 
-The extension instantiates the additional FP32 schedules in
-`small_batch_quant16_wave64.hip` with the same wave64 compiler options
-as the sixteen-row launch. Input widths divisible by 512 use full tiles
-and the donor's alternating FMA operands. Other widths fall back to the
-generic launch. Both preserve sequential 16-term dots and the descending
-butterfly reduction. The `muse_glimmer.gpu.w4a8` test compares their FP32
-outputs bit for bit and exercises the fallback with 768 input columns.
+The [compact FP32 path](../../docs/INT4.md#compact-fp32-layer-matrices)
+keeps the existing stride. `DecodeCompactQ4` reads each 16-code packet
+with a 32-bit vector index, then reads the matching pair of FP32 factors.
+The original file, embedding and shared output head retain the GGUF layout.
+The in-place transformation and single-row product live in the extension.
+The two wave64 launchers instantiate the updated kernel with the same
+compiler options as their canonical counterparts.
+
+| Verified Q4_K path | Rows of input | 32-lane groups per block | Output rows per group | Tiles per stage | Input rows per step |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compact | 4 | 8 | 4 | 2 | 1 |
+| Compact | 5 | 8 | 4 | 1 | 5 |
+| Compact or canonical | 8 | 8 | 4 | 1 | 8 |
+| Compact | 9 | 16 | 4 | 1 | 9 |
+| Canonical | 9 | 8 | 4 | 1 | 9 |
+| Compact or canonical | 16 | 8 | 6 | 1 | 1 |
+
+Widths 5, 8, 9 and 16 above distribute output columns over lanes and
+use complete 512-column tiles. The four-row schedule keeps the tail
+mask for its two-tile stage. A canonical matrix with a partial tile takes
+the generic route. A compact matrix requires all tiles to be complete
+and a matching reader. Invalid combinations fail before dispatch.
+These schedules preserve the sequential 16-term dots and descending
+butterfly reduction. The local schedules were selected on gfx1151 using
+the [pinned Unsloth target](../../docs/UNSLOTH.md). The Qwen source
+revision at the top of this file remains the donor for these templates.
 
 ## The narrow widths (package M4)
 
 A DFlash round with four or eight proposals also verifies the anchor.
-Q4_K uses the donor's five- and nine-row schedules for these calls.
+The generic Q4_K route uses the donor’s five- and nine-row schedules.
 A mixed-quant model can still pad its other formats to eight or sixteen.
 The profile counts verify forward projections by actual launch width.
 
@@ -87,11 +108,11 @@ whatever the tiles per stage, the token step only groups independent dots,
 the compact staging permutes storage only, and the column-distributed
 reduction keeps the descending butterfly of the wave reduction. Both donor
 files say the shapes are bit-identical to the full-width launch;
-`muse_glimmer.gguf_kquant_cpu` mirrors the loop nest of every shape here and
+`muse_glimmer.gguf_kquant_cpu` mirrors the loop nest of each generic shape and
 the sixteen-row shape on the host, and `muse_glimmer.gpu.q4_kernels` compares
 the device bits ("narrow bits same" per class and width). The engine and the
 drafter use the widths only with `narrow_rows` on
-(`gguf_plan::kNarrowRowsDefault`, off until the device test has passed).
+(`gguf_plan::kNarrowRowsDefault` is on).
 
 The donor's `verify_gemm_27b.hip` table is wave32 and tuned to Qwen3.8-27B's
 attention shapes; the wave64 table of `small_batch_wave64.hip` is the one the

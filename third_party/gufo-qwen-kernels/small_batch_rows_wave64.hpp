@@ -136,6 +136,12 @@ constexpr bool RowsDistributedOutput(GgmlType type, std::size_t width) {
 void LaunchKQuantRowsWave64(GgmlType type, const void* w, const float* x,
                             float* y, std::size_t m, std::size_t k,
                             hipStream_t stream, std::size_t width);
+
+// Verified 1.5 uniform Q4_K, k divisible by 512. The 4- and 5-row
+// specializations apply only to compact layers.
+void LaunchUniformRowsWave64(const void* w, const float* x, float* y,
+                             std::size_t m, std::size_t k, hipStream_t stream,
+                             std::size_t width, bool compact);
 #endif
 
 }  // namespace muse_glimmer::gufo_kernels

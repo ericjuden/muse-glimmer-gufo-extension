@@ -391,15 +391,197 @@ constexpr unsigned kKeyStride = 65;
 // The generic tree first combines lanes i and i+32, then halves its stride.
 // Each wave repeats that tree and broadcasts lane 0 in the same order.
 template<bool Max>
-__device__ float ReduceTile(const float* values, unsigned lane) {
-  float x = Max ? fmaxf(values[lane], values[lane + 32])
-                : values[lane] + values[lane + 32];
+__device__ float ReducePair(float a, float b) {
+  float x = Max ? fmaxf(a, b) : a + b;
 #pragma unroll
   for (int step = 16; step > 0; step >>= 1) {
     const float y = __shfl_down(x, step, 32);
     x = Max ? fmaxf(x, y) : x + y;
   }
   return __shfl(x, 0, 32);
+}
+
+template<bool Max>
+__device__ float ReduceTile(const float* values, unsigned lane) {
+  return ReducePair<Max>(values[lane], values[lane + 32]);
+}
+
+// Short target appends do not expose enough independent heads to fill the
+// GPU. Work on several 64-key tiles at once within a head, then replay
+// their contributions in sequence. Each tile must use the maximum *through
+// that tile* for its exponentials. Combining independent softmaxes changes
+// the rounding and can change the greedy sequence.
+template<unsigned Tiles>
+__global__ void ParallelAttention128(const float* __restrict__ q,
+                                     const __half2* __restrict__ k,
+                                     const __half2* __restrict__ v,
+                                     float* __restrict__ out, unsigned start,
+                                     unsigned window, float scale) {
+  static_assert(kTile == 64 && Tiles >= 2);
+  const unsigned lane = threadIdx.x % kTile;
+  const unsigned group = threadIdx.x / kTile;
+  const unsigned offset = (blockIdx.x * 32 + blockIdx.y) * 128;
+  const unsigned kv = blockIdx.y / 16;
+  const unsigned position = start + blockIdx.x;
+  const unsigned first = gguf_plan::FirstKey(position, window);
+  __shared__ float query[128], scores[Tiles][kTile], probs[Tiles][kTile];
+  __shared__ float maxima[Tiles], totals[Tiles];
+  __shared__ float weighted0[Tiles][kTile], weighted1[Tiles][kTile];
+  if (threadIdx.x < 128)
+    query[threadIdx.x] = q[offset + threadIdx.x];
+  float m = -INFINITY, sum = 0, acc0 = 0, acc1 = 0;
+  __syncthreads();
+  for (unsigned chunk = first; chunk <= position; chunk += kTile * Tiles) {
+    const unsigned tile = chunk + group * kTile;
+    const unsigned count = tile > position ? 0u : min(64u, position + 1 - tile);
+    float score = -INFINITY;
+    if (lane < count) {
+      float dot = 0;
+#pragma unroll 16
+      for (unsigned d = 0; d < 64; ++d) {
+        const auto index = KeyOffset<false>(tile + lane, kv * 128 + 2 * d);
+        const auto pair = __half22float2(k[index / 2]);
+        dot += query[2 * d] * pair.x;
+        dot += query[2 * d + 1] * pair.y;
+      }
+      score = dot * scale;
+    }
+    scores[group][lane] = score;
+    __syncthreads();
+    const float high = ReduceTile<true>(scores[group], lane % 32);
+    if (!lane)
+      maxima[group] = high;
+    __syncthreads();
+    float through = m;
+#pragma unroll
+    for (unsigned i = 0; i < Tiles; ++i)
+      if (i <= group)
+        through = fmaxf(through, maxima[i]);
+    probs[group][lane] = lane < count ? expf(score - through) : 0.F;
+    __syncthreads();
+    const float mass = ReduceTile<false>(probs[group], lane % 32);
+    if (!lane)
+      totals[group] = mass;
+    const auto base = tile * 128 + kv * 64 + lane;
+    float x = 0, y = 0;
+#pragma unroll 16
+    for (unsigned i = 0; i < count; ++i) {
+      const auto pair = __half22float2(v[base + i * 128]);
+      x += probs[group][i] * pair.x;
+      y += probs[group][i] * pair.y;
+    }
+    weighted0[group][lane] = x;
+    weighted1[group][lane] = y;
+    __syncthreads();
+    // Inactive tail groups have maximum -inf and zero mass. The next
+    // scores barrier protects these arrays until the fold is complete.
+#pragma unroll
+    for (unsigned i = 0; i < Tiles; ++i) {
+      const float next = fmaxf(m, maxima[i]);
+      const float alpha = expf(m - next);
+      m = next;
+      if (!group) {
+        sum = sum * alpha + totals[i];
+        acc0 = acc0 * alpha + weighted0[i][lane];
+        acc1 = acc1 * alpha + weighted1[i][lane];
+      }
+    }
+  }
+  if (!group) {
+    out[offset + 2 * lane] = acc0 / sum;
+    out[offset + 2 * lane + 1] = acc1 / sum;
+  }
+}
+
+// Four adjacent query heads share each load from the same KV head. A wave
+// covers 64 keys in two halves, folding them in the same order as ReduceTile.
+// Only full target prefill chunks have enough waves to amortize this grouping.
+constexpr unsigned kPrefillHeads = 4;
+__global__ void PrefillAttention128(const float* __restrict__ q,
+                                    const __half2* __restrict__ k,
+                                    const __half2* __restrict__ v,
+                                    float* __restrict__ out, std::size_t start,
+                                    std::size_t window, float scale) {
+  constexpr unsigned heads = kPrefillHeads;
+  static_assert(kTile == 64 && kTargetKeyTile == 64 && 16 % heads == 0);
+  const unsigned lane = threadIdx.x;
+  const unsigned head = blockIdx.y * heads;
+  const unsigned kv = head / 16;
+  const unsigned offset = (blockIdx.x * 32 + head) * 128;
+  const unsigned position = start + blockIdx.x;
+  const unsigned first = gguf_plan::FirstKey(position, window);
+  __shared__ float query[heads][128];
+  float m[heads], sum[heads] = {}, acc[heads][4] = {};
+#pragma unroll
+  for (unsigned h = 0; h < heads; ++h) {
+#pragma unroll
+    for (unsigned j = 0; j < 4; ++j)
+      query[h][lane + 32 * j] = q[offset + h * 128 + lane + 32 * j];
+    m[h] = -INFINITY;
+  }
+  __syncthreads();
+  for (unsigned tile = first; tile <= position; tile += kTile) {
+    const unsigned count = min(64u, position + 1 - tile);
+    float dot[heads][2] = {};
+    // Inactive lanes read the first valid key and contribute zero mass.
+    const unsigned lo = tile + (lane < count ? lane : 0);
+    const unsigned hi = tile + (lane + 32 < count ? lane + 32 : 0);
+#pragma unroll 8
+    for (unsigned d = 0; d < 64; ++d) {
+      const unsigned channel = kv * 128 + 2 * d;
+      const auto a = __half22float2(k[KeyOffset<false>(lo, channel) / 2]);
+      const auto b = __half22float2(k[KeyOffset<false>(hi, channel) / 2]);
+#pragma unroll
+      for (unsigned h = 0; h < heads; ++h) {
+        const float x = query[h][2 * d], y = query[h][2 * d + 1];
+        dot[h][0] += x * a.x;
+        dot[h][1] += x * b.x;
+        dot[h][0] += y * a.y;
+        dot[h][1] += y * b.y;
+      }
+    }
+    float alpha[heads], p[heads][2];
+#pragma unroll
+    for (unsigned h = 0; h < heads; ++h) {
+      const float a = lane < count ? dot[h][0] * scale : -INFINITY;
+      const float b = lane + 32 < count ? dot[h][1] * scale : -INFINITY;
+      const float next = fmaxf(m[h], ReducePair<true>(a, b));
+      p[h][0] = lane < count ? expf(a - next) : 0.F;
+      p[h][1] = lane + 32 < count ? expf(b - next) : 0.F;
+      alpha[h] = expf(m[h] - next);
+      sum[h] = sum[h] * alpha[h] + ReducePair<false>(p[h][0], p[h][1]);
+      m[h] = next;
+    }
+    float weighted[heads][4] = {};
+#pragma unroll
+    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 8
+      for (unsigned i = 0; i < 32 && 32 * half + i < count; ++i) {
+        const auto index = (tile + 32 * half + i) * 128 + kv * 64 + lane;
+        const auto a = __half22float2(v[index]);
+        const auto b = __half22float2(v[index + 32]);
+#pragma unroll
+        for (unsigned h = 0; h < heads; ++h) {
+          const float prob = __shfl(p[h][half], i, 32);
+          weighted[h][0] += a.x * prob;
+          weighted[h][1] += a.y * prob;
+          weighted[h][2] += b.x * prob;
+          weighted[h][3] += b.y * prob;
+        }
+      }
+    }
+#pragma unroll
+    for (unsigned h = 0; h < heads; ++h)
+#pragma unroll
+      for (unsigned j = 0; j < 4; ++j)
+        acc[h][j] = acc[h][j] * alpha[h] + weighted[h][j];
+  }
+#pragma unroll
+  for (unsigned h = 0; h < heads; ++h)
+#pragma unroll
+    for (unsigned j = 0; j < 4; ++j)
+      out[offset + h * 128 + 2 * lane + (j / 2) * 64 + j % 2] =
+          acc[h][j] / sum[h];
 }
 
 // One 32-channel group per wave. The offset is measured in units of the
@@ -879,6 +1061,16 @@ void TiledAttention128(const float* q, const void* keys, const void* values,
   if (block_end)
     Attention128Kernel<true, true><<<grid, kTile, 0, stream>>>(
         q, k, v, out, start, window, scale, *block_end);
+  else if (rows <= 5 && start >= 255 && (!window || window >= 256)) {
+    if (rows <= 2)
+      ParallelAttention128<8>
+          <<<grid, 8 * kTile, 0, stream>>>(q, k, v, out, start, window, scale);
+    else
+      ParallelAttention128<4>
+          <<<grid, 4 * kTile, 0, stream>>>(q, k, v, out, start, window, scale);
+  } else if (rows == 64)
+    PrefillAttention128<<<dim3(64, 32 / kPrefillHeads), 32, 0, stream>>>(
+        q, k, v, out, start, window, scale);
   else
     Attention128Kernel<false, true>
         <<<grid, kTile, 0, stream>>>(q, k, v, out, start, window, scale, 0);
@@ -1016,6 +1208,63 @@ void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
 }
 
 namespace {
+// At most 78 uniform groups in a 1.5 target row. A workgroup reads an
+// entire row before any writes to the same storage. Each group consumes
+// 136 of its original 144 bytes, leaving the row stride and claim intact.
+constexpr unsigned kCompactGroups = 19968 / 256;
+__global__ void CompactQ4(kq::Q4KBlock* src, unsigned groups) {
+  auto* row = src + blockIdx.x * groups;
+  const unsigned t = threadIdx.x;
+  __shared__ float2 factors[kCompactGroups];
+  __shared__ uint4 payload[kCompactGroups * 8];
+  for (unsigned j = t; j < groups * 8; j += blockDim.x)
+    payload[j] = reinterpret_cast<const uint4*>(row[j / 8].qs)[j % 8];
+  if (t < groups) {
+    const auto& b = row[t];
+    factors[t] = {kq::KqHalfToFloat(b.d) * float(b.scales[0] & 63u),
+                  kq::KqHalfToFloat(b.dmin) * float(b.scales[4] & 63u)};
+  }
+  __syncthreads();
+  for (unsigned j = t; j < groups * 8; j += blockDim.x)
+    reinterpret_cast<uint4*>(row)[j] = payload[j];
+  if (t < groups)
+    reinterpret_cast<float2*>(row)[groups * 16 + t] = factors[t];
+}
+
+// One wave per output, preserving every sub16 product, activation sum
+// and descending butterfly from the canonical GEMV.
+template<bool Compact>
+__global__ __launch_bounds__(128) void UniformQ4Gemv(const kq::Q4KBlock* w,
+                                                     const float* x, float* y,
+                                                     unsigned k) {
+  // Match the contraction policy of the vendored single-row GEMV.
+#pragma clang fp contract(on)
+  const unsigned lane = threadIdx.x % 32;
+  const unsigned row = blockIdx.x * 4 + threadIdx.x / 32;
+  float total = 0.F;
+  for (unsigned sub = lane; sub < k / 16; sub += 32) {
+    kq::QuantSub16 block;
+    if constexpr (Compact)
+      kq::DecodeCompactQ4(w, row * (k / 256) * sizeof(kq::Q4KBlock), k, sub,
+                          block);
+    else
+      kq::DecodeQuantSub16<true, true>(kq::GgmlType::kQ4_K, w + row * (k / 256),
+                                       sub, block);
+    float dot = 0.F, sum = 0.F;
+#pragma unroll
+    for (unsigned j = 0; j < 16; ++j) {
+      const auto v = x[sub * 16 + j];
+      sum += v;
+      dot += float(block.q[j]) * v;
+    }
+    total += block.scale * dot - block.offset * sum;
+  }
+  for (int off = 16; off; off /= 2)
+    total += __shfl_xor(total, off);
+  if (!lane)
+    y[row] = total;
+}
+
 // The shape checks of every K-quant launch (the kernels index in 32 bits).
 void CheckKQuantShape(QuantType type, std::size_t m, std::size_t k) {
   if (!IsBlockType(type))
@@ -1028,12 +1277,42 @@ void CheckKQuantShape(QuantType type, std::size_t m, std::size_t k) {
     throw std::invalid_argument(
         "Muse-Glimmer GGUF: K-quant product shape outside 32-bit indexing");
 }
+
+bool CompactShape(const void* w, QuantType type, std::size_t m, std::size_t k) {
+  return w && reinterpret_cast<std::uintptr_t>(w) % 16 == 0 &&
+         type == QuantType::kQ4_K && m && m <= 19968 && m % 16 == 0 &&
+         (k == 4096 || k == 6656 || k == 19968);
+}
+
+// A compact layer cannot fall back to a reader of canonical GGUF bytes.
+void CheckLayout(GgufLayout layout, bool uniform_q4, const void* w,
+                 QuantType type, std::size_t m, std::size_t k) {
+  if (layout == GgufLayout::kCanonical)
+    return;
+  if (layout != GgufLayout::kCompact || !uniform_q4 ||
+      !CompactShape(w, type, m, k))
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: invalid FP32 weight layout");
+}
 }  // namespace
+
+void RepackCompact(void* data, const GgufDeviceTensor& t, hipStream_t stream) {
+  CheckKQuantShape(t.type, t.rows, t.cols);
+  if (t.data != data || t.layout != GgufLayout::kCanonical ||
+      !CompactShape(data, t.type, t.rows, t.cols) ||
+      t.row_bytes != RowBytes(t.type, t.cols))
+    throw std::invalid_argument(
+        "Muse-Glimmer GGUF: invalid compact Q4_K layer");
+  CompactQ4<<<t.rows, 256, 0, stream>>>(static_cast<kq::Q4KBlock*>(data),
+                                        t.cols / 256);
+  CheckLaunch("repack compact Q4_K");
+}
 
 void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows, bool grouped,
-                  hipStream_t stream, bool uniform_q4) {
+                  hipStream_t stream, bool uniform_q4, GgufLayout layout) {
   CheckKQuantShape(type, m, k);
+  CheckLayout(layout, uniform_q4, w, type, m, k);
   if (rows % gguf_plan::kGroupRows)
     throw std::invalid_argument(
         "Muse-Glimmer GGUF: K-quant product rows must be a multiple of 16");
@@ -1044,7 +1323,7 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
     const std::size_t groups = four ? 4 : 1;
     if (uniform_q4 && type == QuantType::kQ4_K)
       kq::LaunchUniformQ4Wave64(w, x + done * k, y + done * m, m, k, stream,
-                                groups);
+                                groups, layout == GgufLayout::kCompact);
     else
       kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m,
                                     m, k, stream, groups);
@@ -1076,12 +1355,28 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   // narrow or the sixteen-row launch in this route (unchanged from M4).
   const bool gemv = route.gemv && type != QuantType::kQ8_0;
   const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow, type);
+  if (width >= gguf_plan::kGroupRows)
+    return KQuantMatmul(type, w, x, y, m, k, gguf_plan::PaddedRows(rows),
+                        route.grouped, stream, route.uniform_q4, route.layout);
+  CheckLayout(route.layout, route.uniform_q4, w, type, m, k);
+  const bool compact = route.layout == GgufLayout::kCompact;
+  if (route.uniform_q4 && type == QuantType::kQ4_K && k % 512 == 0 &&
+      (compact || width == 8 || width == 9 || (width == 1 && m % 4 == 0))) {
+    CheckKQuantShape(type, m, k);
+    if (width == 1) {
+      const auto* blocks = static_cast<const kq::Q4KBlock*>(w);
+      if (compact)
+        UniformQ4Gemv<true><<<m / 4, 128, 0, stream>>>(blocks, x, y, k);
+      else
+        UniformQ4Gemv<false><<<m / 4, 128, 0, stream>>>(blocks, x, y, k);
+    } else {
+      kq::LaunchUniformRowsWave64(w, x, y, m, k, stream, width, compact);
+    }
+    return CheckLaunch("uniform Q4_K product");
+  }
   if (width == 1)
     return Gemv(type, w, x, y, m, k, stream);
-  if (width < gguf_plan::kGroupRows)
-    return KQuantRows(type, w, x, y, m, k, width, stream);
-  KQuantMatmul(type, w, x, y, m, k, gguf_plan::PaddedRows(rows), route.grouped,
-               stream, route.uniform_q4);
+  KQuantRows(type, w, x, y, m, k, width, stream);
 }
 // ---- end M4 (verify) ----
 

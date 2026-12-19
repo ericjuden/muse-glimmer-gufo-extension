@@ -2,6 +2,7 @@
 // as stored in the file (K-quant blocks unchanged, F32 norm weights), one
 // device allocation per tensor, through the SDK's WeightUpload (the same use
 // as hip/device_model.hip: the file is opened read-only and never mapped).
+// Verified uniform layer matrices can then be tiled in place.
 #pragma once
 
 #include <cstddef>
@@ -15,12 +16,15 @@
 
 namespace muse_glimmer {
 
+enum class GgufLayout { kCanonical, kW4A8, kCompact };
+
 struct GgufDeviceTensor {
   const void* data = nullptr;
   QuantType type = QuantType::kF32;
   std::size_t cols = 0;       // row width (the input side of a matrix)
   std::size_t rows = 0;       // row count (its output side)
   std::size_t row_bytes = 0;  // bytes of one stored row
+  GgufLayout layout = GgufLayout::kCanonical;
   const float* f32() const { return static_cast<const float*>(data); }
 };
 
@@ -36,6 +40,9 @@ public:
   GgufDeviceModel& operator=(const GgufDeviceModel&) = delete;
 
   const GgufDeviceTensor& Get(GgufRole role, int layer = -1) const;
+  // Only after the full uniform-group scan. Leaves embeddings, the shared
+  // output head and all norm weights in their canonical layout.
+  void RepackLayers(GgufLayout layout, hipStream_t stream);
   std::uint64_t ResidentBytes() const noexcept { return resident_; }
   double upload_seconds() const noexcept { return upload_seconds_; }
 

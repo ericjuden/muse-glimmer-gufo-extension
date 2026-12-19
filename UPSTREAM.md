@@ -89,9 +89,12 @@ Adapted files, all by the same author:
   The Q8_0 GEMV follows the batch kernel's reduction order. The extension
   adds schedules for verified uniform Muse-Glimmer 1.5 Q4_K matrices.
   A device scan rejects the shortcut unless every block has one common
-  scale factor and one common minimum factor. The 16-row launch uses the
-  donor's alternating FMA operands for complete 512-column tiles and
-  otherwise falls back. It preserves accumulation and reduction order.
+  scale factor and one common minimum factor. The extension adds a
+  compact layer reader, 32-bit vector addressing and specialized
+  [wave64 schedules](third_party/gufo-qwen-kernels/README.md#uniform-15-target-matrices).
+  They preserve the original FP32 accumulation and reduction order.
+  Canonical partial tiles fall back to the generic launch. The compact
+  layout and its in-place transformation are local changes.
 - `third_party/gufo-qwen-kernels/small_batch_rows_wave64.{hpp,hip}` uses
   the same Gufo revision's `src/families/qwen/kernels/small_batch_wave64.hip`
   and the Q6_K four-row shape from `verify_gemm_27b.hip`. The Q4_K

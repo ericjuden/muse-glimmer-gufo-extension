@@ -197,9 +197,23 @@ struct GgufEngine::Impl {
         Log(uniform_q4 ? "Muse-Glimmer GGUF: verified uniform 1.5 Q4_K groups"
                        : "Muse-Glimmer GGUF: using generic Q4_K kernels");
       }
-      if (options.w4a8) {
-        int8_input.Allocate(stream);
-        Log("Muse-Glimmer GGUF: W4A8 enabled for target projections and head");
+      // Fast prefill dequantizes the original GGUF. Leave its weights and
+      // the diagnostic wide-only controls in the original layout.
+      if (options.w4a8 ||
+          (uniform_q4 && options.prefill == PrefillRoute::kExact &&
+           options.narrow_rows && !options.emulate_q8k_activations)) {
+        const auto start = std::chrono::steady_clock::now();
+        model->RepackLayers(
+            options.w4a8 ? GgufLayout::kW4A8 : GgufLayout::kCompact, stream);
+        const double seconds = std::chrono::duration<double>(
+                                   std::chrono::steady_clock::now() - start)
+                                   .count();
+        if (options.w4a8)
+          int8_input.Allocate(stream);
+        Log(std::string("Muse-Glimmer GGUF: ") +
+            (options.w4a8 ? "W4A8 enabled for target projections and head, "
+                          : "compact FP32 path, ") +
+            "layer matrices repacked in " + std::to_string(seconds) + " s");
       }
       report.resident_weight_bytes = model->ResidentBytes();
       report.load_seconds = model->upload_seconds();
@@ -369,17 +383,21 @@ struct GgufEngine::Impl {
       gguf_ops::Q8KRoundTrip(in, F(q8k_input), rows, w.cols, stream);
       in = F(q8k_input);
     }
-    if (options.gemv_decode && rows == 1) {
+    const bool single = options.gemv_decode && rows == 1;
+    if (single && !uniform_q4) {
       gguf_ops::Gemv(w.type, w.data, in, out, w.rows, w.cols, stream);
       return;
     }
     // M4: with narrow_rows, up to 9 rows at the narrow widths (plan
     // muse-quant-2, section 1.2, step 3); otherwise the 0.3.0 launch.
     Timed(false, [&] {
-      if (options.narrow_rows)
+      // SetNarrowRows may change the launch width after upload. The
+      // stored layout must still select the matching weight reader.
+      if (options.narrow_rows || single || w.layout != GgufLayout::kCanonical)
         gguf_ops::KQuantMatmul(
             w.type, w.data, in, out, w.rows, w.cols, rows,
-            gguf_ops::MatmulRoute{false, true, options.grouped, uniform_q4},
+            gguf_ops::MatmulRoute{single, options.narrow_rows, options.grouped,
+                                  uniform_q4, w.layout},
             stream);
       else
         gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
@@ -389,9 +407,9 @@ struct GgufEngine::Impl {
 
   // In W4A8 mode the norm stage produces the shared packed input directly.
   void InputNorm(const float* input, const float* weight, float* normalized,
-                 std::size_t rows) {
+                 std::size_t rows, GgufLayout layout) {
     if (options.w4a8)
-      int8_input.Prepare(input, rows, H(), stream, weight, t.rms_eps);
+      int8_input.Prepare(input, rows, H(), stream, weight, t.rms_eps, layout);
     else
       gguf_ops::RmsNorm(input, weight, normalized, rows, H(), t.rms_eps,
                         stream);
@@ -408,7 +426,7 @@ struct GgufEngine::Impl {
         options.profile->AddWidth(plan::LaunchWidth(rows, true, true, w.type));
       Timed(false, [&] {
         if (stage == S::kProductAttnOut || stage == S::kProductFfnDown)
-          int8_input.Prepare(in, rows, w.cols, stream);
+          int8_input.Prepare(in, rows, w.cols, stream, nullptr, 0.F, w.layout);
         int8_input.Project(w, out, stream);
       });
       return;
@@ -429,7 +447,8 @@ struct GgufEngine::Impl {
     // attention, sigmoid gate, output projection.
     {
       auto timed = profiler.Time(S::kNorms);
-      InputNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows);
+      InputNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows,
+                m.Get(GgufRole::kAttnQ, L).layout);
     }
     ProjectAs(S::kProductQ, m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows,
               padded);
@@ -516,7 +535,8 @@ struct GgufEngine::Impl {
     // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
     {
       auto timed = profiler.Time(S::kNorms);
-      InputNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows);
+      InputNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
+                m.Get(GgufRole::kFfnGate, L).layout);
     }
     ProjectAs(S::kProductFfnGate, m.Get(GgufRole::kFfnGate, L), F(norm),
               F(mlp_gate), rows, padded);
@@ -739,18 +759,21 @@ struct GgufEngine::Impl {
   void Head(const float* residual, std::size_t rows) {
     const auto& out = model->Get(GgufRole::kOutput);
     InputNorm(residual, model->Get(GgufRole::kOutputNorm).f32(), F(head_norm),
-              rows);
+              rows, out.layout);
     if (options.emulate_q8k_activations)
       gguf_ops::Q8KRoundTrip(F(head_norm), F(head_norm), rows, H(), stream);
     if (options.w4a8) {
       int8_input.Project(out, F(head_out), stream);
-    } else if (options.gemv_decode && rows == 1)
+    } else if (options.gemv_decode && rows == 1 &&
+               !(uniform_q4 && options.narrow_rows))
       gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
                      out.cols, stream);
     else if (options.narrow_rows)  // M4: narrow verify head
       gguf_ops::KQuantMatmul(
           out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
-          rows, gguf_ops::MatmulRoute{false, true, false, uniform_q4}, stream);
+          rows,
+          gguf_ops::MatmulRoute{options.gemv_decode, true, false, uniform_q4},
+          stream);
     else
       gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                              out.rows, out.cols, plan::kHeadRows, false,

@@ -8,8 +8,9 @@
 // kKQuantDistributedOutput and kCompact removed (IQ4_XS is not compiled
 // here; both are compile-time constants that are false for every format
 // kept); namespace muse_glimmer::gufo_kernels; includes. UniformQ4 selects
-// a verified constant-factor decode. FullUniformTiles removes two tail
-// branches for 512-column tiles and uses the paired FMA schedule below.
+// a verified constant-factor decode, CompactQ4 reads its repacked form.
+// FullUniformTiles removes two tail branches for 512-column tiles. Both
+// specializations use paired FMA where qualified.
 // Accumulation and reduction order are unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
@@ -96,7 +97,7 @@ template<std::uint32_t WavesPerBlock, std::size_t Batch,
          bool DistributedOutput =
              kKQuantDistributedOutput<Batch, WType, HardwareWaveSize>,
          bool FusedSwiGLU = false, bool Ragged = false, bool UniformQ4 = false,
-         bool FullUniformTiles = false>
+         bool FullUniformTiles = false, bool CompactQ4 = false>
 __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                            ? MinWaves * 32 / HardwareWaveSize
                                            : 1)) __global__
@@ -107,9 +108,9 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                              std::size_t wide_k,
                                              std::size_t valid_rows = 0) {
   static_assert(!UniformQ4 || WType == core::GgmlType::kQ4_K);
+  static_assert(!CompactQ4 || (UniformQ4 && NarrowIndex));
   static_assert(!FullUniformTiles ||
-                (UniformQ4 && Batch == 16 && LogicalLanes == 32 &&
-                 TilesPerStage == 1 && TokensPerStep == 1));
+                (UniformQ4 && LogicalLanes == 32 && TilesPerStage == 1));
   static_assert(TokensPerStep > 0 && Batch % TokensPerStep == 0);
   // Ragged launches stage zeros for, and never store, tokens at or beyond
   // valid_rows. Each token keeps its own partials, so real rows keep the bits
@@ -205,10 +206,14 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                     ? (row_base + r) / 2 + ((row_base + r) % 2) * output_rows
                     : row_base + r;
             const Index safe_row = row < m ? row : m - 1;
-            DecodeQuantSub16<NarrowIndex, UniformQ4>(
-                WType,
-                static_cast<const std::uint8_t*>(w) + (safe_row * row_bytes),
-                sub, decoded[r]);
+            if constexpr (CompactQ4) {
+              DecodeCompactQ4(w, safe_row * row_bytes, k, sub, decoded[r]);
+            } else {
+              DecodeQuantSub16<NarrowIndex, UniformQ4>(
+                  WType,
+                  static_cast<const std::uint8_t*>(w) + (safe_row * row_bytes),
+                  sub, decoded[r]);
+            }
           }
           // Group independent token dots without reordering an output's sums.
 #pragma unroll
@@ -225,7 +230,7 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
               __builtin_amdgcn_sched_barrier(0);
             }
             float dots[RowsPerWave][TokensPerStep] = {};
-            if constexpr (FullUniformTiles ||
+            if constexpr (FullUniformTiles || CompactQ4 ||
                           (RowsPerWave == 4 && NarrowIndex &&
                            ((WType == core::GgmlType::kQ5_K && Batch == 8 &&
                              TokensPerStep == 1) ||
@@ -325,7 +330,8 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
   }
 
   if constexpr (DistributedOutput) {
-    static_assert(Batch == 5 || Batch == 8 || Batch == 14 || Batch == 16);
+    static_assert(Batch == 5 || Batch == 8 || Batch == 9 || Batch == 14 ||
+                  Batch == 16);
     constexpr Index kColumns = Batch <= 8 ? 8 : 16;
     constexpr Index kLanesPerToken = LogicalLanes / kColumns;
     float final[RowsPerWave];

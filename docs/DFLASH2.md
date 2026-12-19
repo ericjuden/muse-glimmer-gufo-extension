@@ -201,6 +201,43 @@ clang++ -std=c++20 -O3 --offload-arch=gfx1151 -x hip -mwavefrontsize64 \
 
 ## Historical full-model runs
 
+### Parallel target attention on gfx1151
+
+On a short append the 32 query heads alone leave much of the GPU idle.
+For at least 256 visible keys, one or two new rows use eight 64-key
+tiles per workgroup. Three through five rows use four tiles. Each tile
+computes its scores in parallel. Its softmax uses the running maximum
+through that tile. A final sequential fold combines the tile contributions
+in the original order. This preserves the FP32 rounding of the single-tile
+path, including a partial last tile.
+
+A full 64-row prefill chunk already has enough independent work. Here one
+wave handles four adjacent query heads sharing a KV head. It reads each
+key and value once for all four heads. Lanes 0–31 handle the two halves
+of a tile and combine them in the same order as the reference reduction.
+Other widths and the drafter retain the single-head path in this test.
+These changes use the existing tiled FP16 cache and require no additional
+persistent memory.
+
+On 19 December 2026 we ran `muse_glimmer_gpu_q4_kernels_test --attention`
+three times per build, reversing the order in pair two. These are medians
+of that test's per-layer HIP event times in milliseconds for the target,
+with a prepared cache. [All six runs](evidence/device/glimmer15-attention.csv)
+passed the bitwise checks against generic attention. The baseline uses
+[the earlier tiled kernel](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/769224340749f470aceef2205b7b301fdaf7af8d).
+The two controls at 9 and 16 rows retain the same kernel.
+
+| Rows | Start | Window | Earlier tiled | New tiled | Speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 511 | Full | 0.0302 | 0.0104 | 2.90× |
+| 4 | 511 | Full | 0.0336 | 0.0226 | 1.49× |
+| 9 | 511 | Full | 0.0380 | 0.0378 | 1.01× |
+| 16 | 511 | Full | 0.0512 | 0.0515 | 0.99× |
+| 1 | 4095 | Full | 0.2099 | 0.0444 | 4.73× |
+| 4 | 4092 | 2048 | 0.1144 | 0.0619 | 1.85× |
+| 16 | 4080 | 2048 | 0.1789 | 0.1788 | 1.00× |
+| 64 | 4032 | Full | 1.8176 | 1.0696 | 1.70× |
+
 ### Paired attention before tiled keys and device verification
 
 The following [second run](evidence/device/glimmer15-optimized.log) used

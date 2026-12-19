@@ -1,7 +1,10 @@
 // Vendored from Gufo v0.41.0 (commit 06aea4c2a05a199eb053e10a14ec6ee4b858673f,
 // MIT, third_party/gufo-qwen-kernels/LICENSE):
 //   src/families/qwen/kernels/small_batch_quant16_wave64.hip.
-// Changes for the Muse-Glimmer extension: Q6_K and Q8_0 instantiated besides
+// Changes for the Muse-Glimmer extension: verified Q4_K also accepts the
+// compact layout, with explicit 32-bit vector indices and a separate
+// occupancy hint. Generic launches retain the canonical layout.
+// Q6_K and Q8_0 instantiated besides
 // Q4_K and Q5_K (same template, same arguments); one generic output schedule for
 // every shape (DistributedOutput false, the donor's choice for every shape
 // but the Qwen27B FFN and Q5_K ssm_out shapes, which Muse-Glimmer does not
@@ -70,23 +73,29 @@ void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
 // block. The paired FMA schedule requires complete 32-lane x 16-value tiles.
 void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
                            std::size_t m, std::size_t k, hipStream_t stream,
-                           std::size_t groups) {
+                           std::size_t groups, bool compact) {
   assert(groups == 1 || groups == 4);
   if (k % 512 != 0) {
+    assert(!compact);
     LaunchKQuantSixteenWave64(core::GgmlType::kQ4_K, w, x, y, m, k, stream,
                               groups);
     return;
   }
-  auto launch = [&]<std::size_t Groups>() {
-    SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, core::GgmlType::kQ4_K, 1, 4,
-                                       Groups, true, 1, 64, 32, true, false,
-                                       false, true, true>
+  auto launch = [&]<std::size_t Groups, bool Compact>() {
+    SmallBatchKQuantExactFp32GEMMKernel<
+        8, 16, 6, core::GgmlType::kQ4_K, 1, Compact ? 6 : 4, Groups, true, 1,
+        64, 32, true, false, false, true, true, Compact>
         <<<((m + 47) / 48) * Groups, 256, 0, stream>>>(w, x, y, m, k);
   };
-  if (groups == 4)
-    launch.operator()<4>();
+  if (groups == 4) {
+    if (compact)
+      launch.operator()<4, true>();
+    else
+      launch.operator()<4, false>();
+  } else if (compact)
+    launch.operator()<1, true>();
   else
-    launch.operator()<1>();
+    launch.operator()<1, false>();
 }
 
 }  // namespace muse_glimmer::gufo_kernels

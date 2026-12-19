@@ -16,6 +16,7 @@
 #include <optional>
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
+#include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
 
 namespace muse_glimmer::gguf_ops {
 
@@ -154,6 +155,10 @@ void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
 void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
                 std::size_t width, std::int32_t* out, hipStream_t stream);
 
+// Only after a complete uniform Q4_K scan. Rewrites a target layer
+// matrix in place. The owner marks its layout compact after this call.
+void RepackCompact(void* data, const GgufDeviceTensor& t, hipStream_t stream);
+
 // y [rows][m] = x [rows][k] x w^T for a stored block matrix w [m][k], through
 // the vendored sixteen-row kernel: `rows` must be a multiple of 16. With
 // `grouped`, full 64-row spans run as one four-group launch; otherwise every
@@ -162,7 +167,8 @@ void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
 // for the grouped form).
 void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows, bool grouped,
-                  hipStream_t stream, bool uniform_q4 = false);
+                  hipStream_t stream, bool uniform_q4 = false,
+                  GgufLayout layout = GgufLayout::kCanonical);
 
 // ---- M4 (verify) ----
 // Which launch a projection of `rows` real rows takes (plan muse-quant-2,
@@ -172,6 +178,7 @@ struct MatmulRoute {
   bool narrow = false;   // widths 4 and 8, plus 5 and 9 for Q4_K
   bool grouped = false;  // full 64-row spans as one four-group launch
   bool uniform_q4 = false;  // 1.5 only, verified by the engine's load scan
+  GgufLayout layout = GgufLayout::kCanonical;
 };
 
 // y [rows][m] = x [rows][k] x w^T through the launch MatmulRoute picks. x and

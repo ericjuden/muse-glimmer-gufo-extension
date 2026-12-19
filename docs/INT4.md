@@ -24,6 +24,71 @@ The conversion preserves the trained 4-bit codes and per-256 scales. It packs fr
 
 Run `python3 -I tools/test_convert_int4.py` for offline synthetic tests. Replace `--output /models/gguf` with `--verify-only` for a full conversion and SHA-256 check without storing a second copy.
 
+## Compact FP32 layer matrices
+
+The default exact FP32 route can use the same compact layout for Meta
+INT4 and [Unsloth UD-Q4_K_XL](UNSLOTH.md). The loader checks the 1.5
+geometry and requires all 418 target matrices in Q4_K. On the GPU it
+checks every block for finite FP16 parameters and identical scale and
+minimum multipliers across its eight subgroups. The multipliers can vary
+between blocks. Mixed, nonuniform and older models keep their generic
+readers. Fast prefill, Q8_K activation emulation and starting with narrow
+launches disabled retain the original layout. [W4A8](W4A8.md) has its own
+layer layout.
+
+A workgroup stages one layer matrix row at a time in shared memory.
+For each 256 weights the compact reader needs 128 code bytes plus two
+FP32 values, `d * scale` and `dmin * minimum`. The loader writes all code
+packets first, followed by those factor pairs. It preserves the original
+144-byte stride per block on average, leaving eight bytes per block unused
+at the end of the row. The total allocation stays the same. The source
+file, embedding, shared output head and assistant stay in the GGUF layout.
+
+The [kernel notes](../third_party/gufo-qwen-kernels/README.md#uniform-15-target-matrices)
+give the launch shapes. Each token keeps the original order of operations,
+including the 16-term dots and the wave reduction. The reader follows the
+stored layout even when a test toggles narrow launches after loading.
+
+To check the synthetic guards and the actual layer shapes, set `TARGET`
+to the text GGUF and `BUILD` to a Gufo build containing the device tests.
+
+```sh
+export GUFO_MUSE_GLIMMER_GGUF_FILE="$TARGET"
+ctest --test-dir "$BUILD" --output-on-failure -V \
+  -R '^muse_glimmer[.]gpu[.](w4a8|q4_kernels)$'
+```
+
+The synthetic test compares FP32 outputs bit for bit and exercises partial
+tiles, an unsupported 33,280-column repack, a second repack attempt and an
+incompatible reader. The file test checks one real matrix per layer shape.
+Its `FP32` lines compare median HIP event times over five warm launches
+at 1, 4, 5, 8, 9, 16 and 64 input rows. The canonical control uses the prior
+uniform kernel at 16 and 64 rows. Timings exclude loading and repacking,
+and repeated reads can benefit from cache.
+
+### Measured FP32 projection times on Strix Halo
+
+The [six device runs](evidence/device/glimmer15-projections.csv) used
+the Meta GGUF above and the [pinned Unsloth release](UNSLOTH.md). All
+sampled layer shapes produced bit-identical FP32 outputs. For each
+activation mode, target, row count and repeat, multiply each timing by
+`matrices` and sum the five shapes. The table shows the median of three
+such totals for each layout, in milliseconds.
+
+| Rows | Meta canonical | Meta compact | UD canonical | UD compact |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 63.94 | 56.28 | 64.31 | 56.33 |
+| 4 | 65.19 | 62.39 | 65.81 | 62.39 |
+| 5 | 67.19 | 64.04 | 67.61 | 64.37 |
+| 8 | 76.72 | 75.27 | 76.51 | 75.41 |
+| 9 | 91.10 | 87.91 | 91.16 | 88.77 |
+| 16 | 110.10 | 107.00 | 110.46 | 108.22 |
+| 64 | 400.37 | 383.17 | 400.87 | 383.71 |
+
+Each total estimates 416 individual layer products. It excludes the
+output head, attention, the assistant and sampling. See [W4A8](W4A8.md)
+for the INT8 activation measurements in the same CSV.
+
 ## Dynamic INT8 activation experiment on gfx1151
 
 [Meta’s ROCm guide](https://github.com/meta-models/muse-inference/blob/57869f069fd28eb961b3b8500c411648e1884f8e/docs/rocm.md)

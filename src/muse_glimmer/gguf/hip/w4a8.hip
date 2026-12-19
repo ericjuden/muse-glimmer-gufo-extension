@@ -13,18 +13,127 @@ namespace muse_glimmer::w4a8 {
 namespace {
 using native::Check;
 
-// Shorter chunks use dot4. At eight or nine tokens use the WMMA tile
-// with unused partials omitted and four independent groups of waves.
-constexpr std::size_t kWmmaMinRows = 8;
+// The shared head stays in GGUF layout. The tiled body uses WMMA for
+// every multi-token projection, with unused partials omitted.
+constexpr std::size_t kHeadWmmaMinRows = 8;
 using I32x4 = int __attribute__((ext_vector_type(4)));
 using I32x8 = int __attribute__((ext_vector_type(8)));
+
+// The original allocation for sixteen output channels is 16*groups*144
+// bytes. Store the nibbles as [group][slice][channel][16 bytes], then
+// [group][channel] pairs of FP32 factors. The last 16*groups*8 bytes
+// are unused. A WMMA operand now reads sixteen adjacent packets.
+constexpr int kChannels = 16;
+struct LayerTile {
+  const uint4* packets;
+  const float2* params;
+
+  __device__ LayerTile(const Q4* weights, int groups, int column) {
+    const auto* base = weights + blockIdx.x * kChannels * groups;
+    packets = reinterpret_cast<const uint4*>(base) + column;
+    params = reinterpret_cast<const float2*>(base) + kChannels * groups * 16 +
+             column;
+  }
+
+  __device__ uint4 Codes(int group, int slice) const {
+    return packets[(group * 8 + slice) * kChannels];
+  }
+  __device__ float2 Factors(int group) const {
+    return params[group * kChannels];
+  }
+};
+
+// One block owns a whole tile. Every packet and both factors are in
+// registers before any writes to the original allocation. Four adjacent
+// lanes load four 16-byte packets from one row.
+constexpr int kRepackThreads = 1024;
+template<int Groups>
+__global__ __launch_bounds__(kRepackThreads) void Repack(Q4* weights) {
+  constexpr int blocks = Groups * kChannels;
+  constexpr int packets = blocks * 8;
+  constexpr int rounds = (packets + kRepackThreads - 1) / kRepackThreads;
+  constexpr int metadata = (blocks + kRepackThreads - 1) / kRepackThreads;
+  const int t = threadIdx.x;
+  Q4* tile = weights + blockIdx.x * blocks;
+  // Use native 128-bit vectors here. HIP's uint4 wrapper placed this
+  // array in scratch memory for Groups=78 on gfx1151.
+  I32x4 codes[rounds];
+  float2 factors[metadata];
+#pragma unroll
+  for (int j = 0; j < rounds; ++j) {
+    const int i = t + j * kRepackThreads;
+    if (i < packets) {
+      const int channel = (i / 4) % kChannels;
+      const int p = i / (4 * kChannels) * 4 + i % 4;
+      const auto& b = tile[channel * Groups + p / 8];
+      codes[j] = reinterpret_cast<const I32x4*>(b.qs)[p % 8];
+    }
+  }
+#pragma unroll
+  for (int j = 0; j < metadata; ++j) {
+    const int i = t + j * kRepackThreads;
+    if (i < blocks) {
+      const auto& b = tile[(i % kChannels) * Groups + i / kChannels];
+      factors[j] = make_float2(float(b.d) * (b.scales[0] & 63u),
+                               float(b.dmin) * (b.scales[4] & 63u));
+    }
+  }
+  __syncthreads();
+#pragma unroll
+  for (int j = 0; j < rounds; ++j) {
+    const int i = t + j * kRepackThreads;
+    if (i < packets) {
+      const int channel = (i / 4) % kChannels;
+      const int p = i / (4 * kChannels) * 4 + i % 4;
+      reinterpret_cast<I32x4*>(tile)[p * kChannels + channel] = codes[j];
+    }
+  }
+#pragma unroll
+  for (int j = 0; j < metadata; ++j) {
+    const int i = t + j * kRepackThreads;
+    if (i < blocks)
+      reinterpret_cast<float2*>(tile)[2 * packets + i] = factors[j];
+  }
+}
+
+// One wave computes four columns of a single token. The four group sums
+// stay in registers, then eight lanes reduce the slices as in dot().
+__global__ __launch_bounds__(128) void LayerGemv(
+    const Q4* __restrict__ weights, const uint4* __restrict__ codes,
+    const float* __restrict__ sums, const float* __restrict__ scales,
+    float* __restrict__ out, int groups) {
+  const int lane = threadIdx.x % 32, slice = lane / 4;
+  const int column = (threadIdx.x / 32) * 4 + lane % 4;
+  const LayerTile tile(weights, groups, column);
+  const int packet = (slice / 2) * 4 + slice % 2;
+  float acc[4] = {};
+  for (int base = 0; base < groups; base += 4) {
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      const int g = base + j;
+      if (g >= groups)
+        continue;
+      const auto dm = tile.Factors(g);
+      const int offset = g * 16 + packet;
+      const int z =
+          Dot32(tile.Codes(g, slice), codes[offset], codes[offset + 2]);
+      acc[j] += float(z) * dm.x - sums[g * 8 + slice] * dm.y;
+    }
+  }
+  float sum = (acc[0] + acc[2]) + (acc[1] + acc[3]);
+#pragma unroll
+  for (int i = 16; i >= 4; i /= 2)
+    sum += __shfl_xor(sum, i);
+  if (lane < 4)
+    out[blockIdx.x * kChannels + column] = sum * scales[0];
+}
 
 // Each workgroup produces sixteen output channels for one or two 16-token
 // tiles. Groups of eight waves cover the same eight slices of each 256-weight
 // group as dot4's lanes. Keep its four interleaved FP32 sums per slice and
 // the full XOR reduction order. A single integer sum over the whole group
 // would change rounding between prefill and decode.
-template<int Tiles, int Rows, int Waves>
+template<int Tiles, int Rows, int Waves, bool Tiled>
 __global__ __launch_bounds__(32 * Waves) void Wmma(
     const Q4* __restrict__ weights, const I32x4* __restrict__ panel,
     const float* __restrict__ panel_sums, const float* __restrict__ scales,
@@ -33,8 +142,9 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
   const int column = lane % 16, half_id = lane / 16;
   const int row = blockIdx.x * 16 + column;
   const int tile = first_tile + blockIdx.y * Tiles;
-  static_assert((Waves == 8 && Rows == 16) ||
-                (Waves == 32 && Tiles == 1 && (Rows == 8 || Rows == 9)));
+  static_assert(Waves == 8 || Waves == 16 || Waves == 32);
+  static_assert(Rows == 16 || Tiles == 1);
+  const LayerTile layer(weights, groups, column);
   constexpr int pairs = (Rows + 1) / 2;
   constexpr int parts = 32 / Waves;
   const int slice = wave % 8;
@@ -43,13 +153,24 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
   for (int base = wave / 8; base < groups; base += 4) {
 #pragma unroll
     for (int u = 0; u < parts; ++u) {
-      const int g = base + u;
+      // With 16 waves each pair of slices handles groups (0,2) and
+      // (1,3), preserving the first XOR step in registers.
+      const int g = base + u * (Waves / 8);
       if (g >= groups)
         continue;
-      const auto& b = weights[row * groups + g];
-      const I32x4 w = reinterpret_cast<const I32x4*>(b.qs)[slice];
-      const float d = float(b.d) * (b.scales[0] & 63u);
-      const float mn = float(b.dmin) * (b.scales[4] & 63u);
+      I32x4 w;
+      float d, mn;
+      if constexpr (Tiled) {
+        w = __builtin_bit_cast(I32x4, layer.Codes(g, slice));
+        const auto dm = layer.Factors(g);
+        d = dm.x;
+        mn = dm.y;
+      } else {
+        const auto& b = weights[row * groups + g];
+        w = reinterpret_cast<const I32x4*>(b.qs)[slice];
+        d = float(b.d) * (b.scales[0] & 63u);
+        mn = float(b.dmin) * (b.scales[4] & 63u);
+      }
 #pragma unroll
       for (int t = 0; t < Tiles; ++t) {
         const int group = (tile + t) * groups + g;
@@ -77,6 +198,8 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
       if constexpr (parts == 4)
         partial[wave][t][i][lane] =
             (acc[t][0][i] + acc[t][2][i]) + (acc[t][1][i] + acc[t][3][i]);
+      else if constexpr (parts == 2)
+        partial[wave][t][i][lane] = acc[t][0][i] + acc[t][1][i];
       else
         partial[wave][t][i][lane] = acc[t][0][i];
     }
@@ -120,7 +243,7 @@ __global__ void CheckGroups(const Q4* blocks, unsigned count, int* invalid) {
     atomicExch(invalid, 1);
 }
 
-bool CanCheckGroups(const GgufDeviceTensor& w) {
+bool SupportedMatrix(const GgufDeviceTensor& w) {
   // The drafter's feature projection is wider than the target. It uses
   // the same scan for FP32, never the W4A8 activation workspace.
   return w.data && w.type == QuantType::kQ4_K && w.rows && w.rows % 16 == 0 &&
@@ -155,7 +278,7 @@ bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
   if (weights.empty())
     return false;
   for (const auto& w : weights)
-    if (!CanCheckGroups(w))
+    if (!SupportedMatrix(w) || w.layout != GgufLayout::kCanonical)
       return false;
   native::DeviceBuffer status(sizeof(int));
   auto* invalid = static_cast<int*>(status.data());
@@ -174,6 +297,31 @@ bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
   return bad == 0;
 }
 
+void RepackLayer(void* data, const GgufDeviceTensor& w, hipStream_t stream) {
+  if (!SupportedMatrix(w) || data != w.data ||
+      w.layout != GgufLayout::kCanonical || w.rows > Workspace::kMaxWidth ||
+      w.cols > Workspace::kMaxWidth)
+    throw std::invalid_argument("Muse-Glimmer W4A8: invalid repack request");
+  auto launch = [&]<int Groups>() {
+    Repack<Groups><<<w.rows / kChannels, kRepackThreads, 0, stream>>>(
+        static_cast<Q4*>(data));
+  };
+  switch (w.cols) {
+    case 4096:
+      launch.operator()<16>();
+      break;
+    case 6656:
+      launch.operator()<26>();
+      break;
+    case 19968:
+      launch.operator()<78>();
+      break;
+    default:
+      throw std::invalid_argument("Muse-Glimmer W4A8: invalid repack width");
+  }
+  Check(hipGetLastError(), "tile W4A8 layer matrix");
+}
+
 void Workspace::Allocate(hipStream_t stream) {
   constexpr auto elements = gguf_plan::kChunkRows * kMaxWidth;
   packed_.Resize(elements);
@@ -187,18 +335,22 @@ void Workspace::Allocate(hipStream_t stream) {
 }
 
 void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
-                        hipStream_t stream, const float* norm_weight,
-                        float eps) {
+                        hipStream_t stream, const float* norm_weight, float eps,
+                        GgufLayout layout) {
   if (!packed_.data() || !in || !rows || rows > gguf_plan::kChunkRows)
     throw std::invalid_argument("Muse-Glimmer W4A8: invalid activation buffer");
   if (norm_weight && (width != 6656 || !(eps > 0.F)))
     throw std::invalid_argument(
         "Muse-Glimmer W4A8: invalid RMS shape or epsilon");
+  if (layout != GgufLayout::kCanonical && layout != GgufLayout::kW4A8)
+    throw std::invalid_argument("Muse-Glimmer W4A8: invalid weight layout");
+  const bool panel =
+      layout == GgufLayout::kW4A8 ? rows > 1 : rows >= kHeadWmmaMinRows;
   auto launch = [&]<int K, int T = 512, bool Normalize = false>() {
     quant<K, T, Normalize><<<rows, T, 0, stream>>>(
         in, static_cast<uint32_t*>(packed_.data()),
         static_cast<float*>(sums_.data()), static_cast<float*>(scales_.data()),
-        rows >= kWmmaMinRows, norm_weight, eps);
+        panel, norm_weight, eps);
   };
   switch (width) {
     case 4096:
@@ -220,20 +372,32 @@ void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
   Check(hipGetLastError(), "pack W4A8 activations");
   rows_ = rows;
   width_ = width;
+  layout_ = layout;
 }
 
 void Workspace::Project(const GgufDeviceTensor& w, float* out,
                         hipStream_t stream) const {
-  if (!CanCheckGroups(w) || w.cols > kMaxWidth)
+  if (!SupportedMatrix(w) || w.cols > kMaxWidth || w.layout != layout_)
     throw std::invalid_argument("Muse-Glimmer W4A8: unsupported target matrix");
   if (!out || width_ != w.cols)
     throw std::invalid_argument("Muse-Glimmer W4A8: activation shape mismatch");
-  if (rows_ >= kWmmaMinRows) {
+  const bool tiled = layout_ == GgufLayout::kW4A8;
+  if (tiled && rows_ == 1) {
+    LayerGemv<<<w.rows / kChannels, 128, 0, stream>>>(
+        static_cast<const Q4*>(w.data),
+        static_cast<const uint4*>(packed_.data()),
+        static_cast<const float*>(sums_.data()),
+        static_cast<const float*>(scales_.data()), out,
+        static_cast<int>(width_ / 256));
+    Check(hipGetLastError(), "W4A8 tiled GEMV");
+    return;
+  }
+  if (tiled || rows_ >= kHeadWmmaMinRows) {
     const int tiles = static_cast<int>(gguf_plan::PaddedRows(rows_) / 16);
-    auto launch = [&]<int Tiles, int Rows = 16>(int count, int first) {
-      constexpr int waves = Rows == 16 ? 8 : 32;
-      Wmma<Tiles, Rows, waves>
-          <<<dim3(w.rows / 16, count), 32 * waves, 0, stream>>>(
+    auto launch = [&]<bool Tiled, int Tiles, int Rows, int Waves>(int count,
+                                                                  int first) {
+      Wmma<Tiles, Rows, Waves, Tiled>
+          <<<dim3(w.rows / 16, count), 32 * Waves, 0, stream>>>(
               static_cast<const Q4*>(w.data),
               static_cast<const I32x4*>(packed_.data()),
               static_cast<const float*>(sums_.data()),
@@ -241,16 +405,35 @@ void Workspace::Project(const GgufDeviceTensor& w, float* out,
               static_cast<int>(w.rows), static_cast<int>(width_ / 256), first);
       Check(hipGetLastError(), "W4A8 WMMA projection");
     };
-    if (rows_ == 8)
-      launch.operator()<1, 8>(1, 0);
-    else if (rows_ == 9)
-      launch.operator()<1, 9>(1, 0);
-    else {
-      if (tiles >= 2)
-        launch.operator()<2>(tiles / 2, 0);
-      if (tiles % 2)
-        launch.operator()<1>(1, tiles - 1);
-    }
+    auto dispatch = [&]<bool Tiled>() {
+      if constexpr (Tiled) {
+        if (rows_ <= 4)
+          return launch.operator()<true, 1, 4, 32>(1, 0);
+        if (rows_ == 5)
+          return launch.operator()<true, 1, 5, 32>(1, 0);
+      }
+      if (rows_ <= 8)
+        launch.operator()<Tiled, 1, 8, 32>(1, 0);
+      else if (rows_ == 9)
+        launch.operator()<Tiled, 1, 9, Tiled ? 16 : 32>(1, 0);
+      else {
+        constexpr int waves = Tiled ? 16 : 8;
+        // Only FFN down has 78 groups. More concurrent groups pay for
+        // the extra LDS on paired tiles at this contraction width.
+        if (tiles >= 2) {
+          if (Tiled && w.cols == kMaxWidth)
+            launch.operator()<true, 2, 16, 32>(tiles / 2, 0);
+          else
+            launch.operator()<Tiled, 2, 16, waves>(tiles / 2, 0);
+        }
+        if (tiles % 2)
+          launch.operator()<Tiled, 1, 16, waves>(1, tiles - 1);
+      }
+    };
+    if (tiled)
+      dispatch.operator()<true>();
+    else
+      dispatch.operator()<false>();
     return;
   }
   auto launch = [&]<int B, int R>() {

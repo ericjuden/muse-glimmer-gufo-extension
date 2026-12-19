@@ -483,8 +483,19 @@ void AttentionShape(bool draft) {
   run(1, 4095, 0, true);
   run(4, 4092, 2048, true);
   run(16, 4080, 2048, true);
-  if (!draft)
+  if (!draft) {
+    for (std::size_t rows : {1, 2, 3, 4, 5, 6}) {
+      run(rows, 254, 0, false);
+      run(rows, 255, 0, false);
+      run(rows, 512, 0, false);
+      run(rows, 2059, 2048, false);
+    }
+    run(64, 0, 0, false);
+    run(64, 63, 0, false);
+    run(64, 2040, 2048, false);
+    run(64, 4032, 2048, true);
     run(64, 4032, 0, true);
+  }
   // Truncate a speculative block and overwrite its suffix across a key
   // tile boundary. A shorter second append must not read the rejected tail.
   for (const std::size_t start : {63, 2046, 4093}) {
@@ -540,7 +551,8 @@ void PostNormTest(std::size_t rows) {
 }
 
 void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
-  constexpr std::size_t m = 16, n = 64;
+  // Two independent 16-channel tiles expose mistakes in the block stride.
+  constexpr std::size_t m = 32, n = 64;
   constexpr auto type = QuantType::kQ4_K;
   const auto stride = RowBytes(type, k);
   std::vector<std::uint8_t> bytes(m * stride);
@@ -589,17 +601,60 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     values[3 * k + j] *= 12.25F;
   }
   x.Put(values.data(), values.size() * sizeof(float));
-  for (std::size_t rows : {10, 16, 17, 32, 48, 49, 64}) {
-    auto fp32 = [&](bool specialized) {
+  // Check compact and canonical readers independently, including a
+  // width change after upload and a grouped 64-row prefill.
+  const bool can_pack = k % 512 == 0 && k <= w4a8::Workspace::kMaxWidth;
+  Device compact(bytes.size());
+  compact.Put(bytes.data(), bytes.size());
+  auto packed = w;
+  packed.data = compact.data();
+  bool repacked = false;
+  try {
+    gguf_ops::RepackCompact(compact.data(), packed, nullptr);
+    packed.layout = GgufLayout::kCompact;
+    repacked = true;
+  } catch (const std::invalid_argument&) {
+  }
+  Expect(repacked == can_pack, "unexpected compact Q4_K repack result");
+  for (std::size_t rows : {1, 2, 4, 5, 6, 8, 9, 10, 16, 17, 32, 48, 49, 64}) {
+    auto fp32 = [&](const GgufDeviceTensor& matrix, bool specialized,
+                    bool narrow = true) {
       Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
           "poison FP32 output");
       gguf_ops::KQuantMatmul(
-          type, weights.data(), x.f(), y.f(), m, k, rows,
-          gguf_ops::MatmulRoute{false, true, true, specialized}, nullptr);
+          type, matrix.data, x.f(), y.f(), m, k, rows,
+          gguf_ops::MatmulRoute{true, narrow, true, specialized, matrix.layout},
+          nullptr);
       return y.Get<float>(rows * m);
     };
-    Expect(SameBits(fp32(false), fp32(true)),
+    const auto expected = fp32(w, false);
+    Expect(SameBits(expected, fp32(w, true)),
            "uniform FP32 Q4_K differs at width " + std::to_string(rows));
+    if (repacked) {
+      Expect(SameBits(expected, fp32(packed, true)),
+             "compact FP32 Q4_K differs at width " + std::to_string(rows));
+      if (rows == 5)
+        Expect(SameBits(expected, fp32(packed, true, false)),
+               "compact layer read as GGUF when narrow launches disabled");
+      bool refused = false;
+      try {
+        (void)fp32(packed, false);
+      } catch (const std::invalid_argument&) {
+        refused = true;
+      }
+      Expect(refused, "compact FP32 bytes accepted on generic route");
+    }
+  }
+  if (repacked) {
+    Expect(!w4a8::HasUniformGroups(std::span(&packed, 1), nullptr),
+           "scanned compact bytes as canonical blocks");
+    bool refused = false;
+    try {
+      gguf_ops::RepackCompact(compact.data(), packed, nullptr);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    Expect(refused, "repacked a compact FP32 matrix twice");
   }
   if (k % 512)
     return;
@@ -695,6 +750,50 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
              "W4A8 fused RMS norm differs at " + std::to_string(rows));
     }
   }
+
+  // Compare the in-place body layout with the canonical path used by
+  // the head. Include every partial WMMA panel and every token via GEMV.
+  auto tiled = w;
+  w4a8::RepackLayer(weights.data(), tiled, nullptr);
+  tiled.layout = GgufLayout::kW4A8;
+  Expect(!w4a8::HasUniformGroups(std::span(&tiled, 1), nullptr),
+         "scanned repacked bytes as canonical blocks");
+  auto refused = [&](const GgufDeviceTensor& invalid) {
+    try {
+      w4a8::RepackLayer(weights.data(), invalid, nullptr);
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  Expect(refused(tiled), "accepted repeated W4A8 repack");
+  auto head = w;
+  head.rows = 202048;
+  Expect(refused(head), "accepted W4A8 repack of the shared head");
+  input.Prepare(x.f(), 4, k, nullptr);
+  bool mismatched = false;
+  try {
+    input.Project(tiled, y.f(), nullptr);
+  } catch (const std::invalid_argument&) {
+    mismatched = true;
+  }
+  Expect(mismatched, "accepted mismatched W4A8 activation and weight layouts");
+  auto compare = [&](std::size_t start, std::size_t rows) {
+    Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
+        "poison tiled output");
+    input.Prepare(x.f() + start * k, rows, k, nullptr, nullptr, 0.F,
+                  tiled.layout);
+    input.Project(tiled, y.f(), nullptr);
+    const auto got = y.Get<float>(rows * m);
+    Expect(std::memcmp(got.data(), all.data() + start * m,
+                       got.size() * sizeof(float)) == 0,
+           "W4A8 tiled differs at row " + std::to_string(start) + " length " +
+               std::to_string(rows));
+  };
+  for (std::size_t rows = 1; rows <= n; ++rows)
+    compare(0, rows);
+  for (std::size_t row = 1; row < n; ++row)
+    compare(row, 1);
 
   // The upper two bits of a factor in groups 4..7 live in the first
   // eight bytes of scales. Reject changes to either half of a factor.
@@ -943,6 +1042,71 @@ int AttentionTest() {
   return failures ? 1 : 0;
 }
 
+// Time the actual layer shapes with the same activations on each path.
+// Compare projections only. Packing the input and rearranging the weights
+// happen before the events. Measurements have no pass/fail threshold.
+void UniformMatrix(const GgufTensor& t,
+                   const std::vector<std::uint8_t>& bytes) {
+  const auto m = t.rows(), k = t.cols();
+  Device original(bytes.size()), packed(bytes.size());
+  original.Put(bytes.data(), bytes.size());
+  const GgufDeviceTensor plain{original.data(), t.type, k, m, t.row_bytes()};
+  if (!w4a8::HasUniformGroups(std::span(&plain, 1), nullptr)) {
+    std::cout << "W4A8 skipped nonuniform " << t.name << "\n";
+    return;
+  }
+  packed.Put(bytes.data(), bytes.size());
+  auto tiled = plain;
+  tiled.data = packed.data();
+  w4a8::RepackLayer(packed.data(), tiled, nullptr);
+  tiled.layout = GgufLayout::kW4A8;
+
+  const auto values = Input(64, k, 9753);
+  Device x(values.size() * sizeof(float)), y(64 * m * sizeof(float));
+  x.Put(values.data(), values.size() * sizeof(float));
+  w4a8::Workspace activations;
+  activations.Allocate(nullptr);
+  for (const std::size_t rows : {1, 4, 5, 8, 9, 16, 17, 32, 48, 64}) {
+    auto measure = [&](const GgufDeviceTensor& w) {
+      Hip(hipMemset(y.data(), 0xff, rows * m * sizeof(float)), "poison output");
+      activations.Prepare(x.f(), rows, k, nullptr, nullptr, 0.F, w.layout);
+      return Milliseconds([&] { activations.Project(w, y.f(), nullptr); });
+    };
+    const auto baseline = measure(plain);
+    const auto expected = y.Get<float>(rows * m);
+    const auto current = measure(tiled);
+    Expect(SameBits(expected, y.Get<float>(rows * m)),
+           t.name + ": W4A8 layouts differ at " + std::to_string(rows));
+    std::printf("W4A8 %s rows %zu: canonical %.5f ms, tiled %.5f ms\n",
+                t.name.c_str(), rows, baseline, current);
+  }
+
+  // Reuse the second allocation for compact FP32. Baseline is the
+  // original 1.5 path with uniform decoding only at 16+ rows.
+  packed.Put(bytes.data(), bytes.size());
+  auto compact = plain;
+  compact.data = packed.data();
+  gguf_ops::RepackCompact(packed.data(), compact, nullptr);
+  compact.layout = GgufLayout::kCompact;
+  for (const std::size_t rows : {1, 4, 5, 8, 9, 16, 64}) {
+    auto measure = [&](const GgufDeviceTensor& w, bool uniform) {
+      Hip(hipMemset(y.data(), 0xff, rows * m * sizeof(float)), "poison output");
+      const gguf_ops::MatmulRoute route{true, true, true, uniform, w.layout};
+      return Milliseconds([&] {
+        gguf_ops::KQuantMatmul(t.type, w.data, x.f(), y.f(), m, k, rows, route,
+                               nullptr);
+      });
+    };
+    const auto baseline = measure(plain, rows >= 16);
+    const auto expected = y.Get<float>(rows * m);
+    const auto current = measure(compact, true);
+    Expect(SameBits(expected, y.Get<float>(rows * m)),
+           t.name + ": FP32 layouts differ at " + std::to_string(rows));
+    std::printf("FP32 %s rows %zu: canonical %.5f ms, compact %.5f ms\n",
+                t.name.c_str(), rows, baseline, current);
+  }
+}
+
 int Main() {
   if (!muse_test::AnyMainConfigured()) {
     std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE is not set; skipped\n";
@@ -973,9 +1137,12 @@ int Main() {
     ++tensors[key];
   }
   double pass[6] = {};
+  const bool uniform_candidate = w4a8::IsUniformCandidate(files);
   for (const auto& [key, t] : classes) {
-    const auto widths =
-        Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
+    const auto bytes = Read(input, *t, 0, t->rows());
+    const auto widths = Matrix(t->name, *t, bytes, t->rows());
+    if (uniform_candidate)
+      UniformMatrix(*t, bytes);
     for (std::size_t i = 0; i < 6; ++i)
       pass[i] += widths.ms[i] * static_cast<double>(tensors[key]);
   }

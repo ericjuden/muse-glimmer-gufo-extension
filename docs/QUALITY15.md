@@ -4,8 +4,8 @@ These checks compare Meta’s [official INT4 target](https://huggingface.co/meta
 with two [Unsloth targets](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/tree/1491ead86f7115fd71108463163dbe4382e749d1).
 All runs used a Radeon 8060S (gfx1151), Gufo cf78175 and the extension’s
 exact prefill path on 2026-12-19, without a drafter. All models received
-the same input IDs. The Unsloth captures used a newer probe that supports
-the Q8_0 file’s four-dimensional tensors with trailing singleton axes.
+the same input IDs. The initial Unsloth captures used a newer probe that
+supports the Q8_0 file’s four-dimensional tensors with trailing singleton axes.
 When we reran Meta INT4 on `python01_0` and `reasoning04_2`, both
 probe builds produced bit-identical next-token logits across all 202,048
 vocabulary entries for each prompt.
@@ -34,20 +34,25 @@ executes generated code.
 | Meta INT4 + W4A8 | 3 | 4 | 7 | 0 | 1 |
 | Unsloth Q8_0 | 3 | 4 | 7 | 0 | 1 |
 | Unsloth UD-Q4_K_XL | 4 | 4 | 8 | 0 | 0 |
+| Unsloth UD-Q4_K_XL + W4A8 | 4 | 4 | 8 | 0 | 0 |
 
 All completed answers were correct. On the Python list rotation question,
 Q8_0 and Meta W4A8 both exhausted the 192-token budget without finishing.
-Meta INT4 and Unsloth UD each finished at token 181. All eight UD
-sequences matched Meta INT4 through the first EOT (1,083 generated IDs).
-W4A8 matched Meta INT4 on one entire sequence and Q8_0 on none.
-These comparisons include all generated tokens through EOT or the cap.
-Different sequences can still produce identical answers. Eight short
-prompts cannot establish a general coding quality ranking.
+With FP32 inputs Meta INT4 and UD each finished at token 181. UD with
+W4A8 finished at token 187. Eight short prompts cannot establish a
+general coding quality ranking.
+
+With FP32 inputs UD and Meta INT4 matched token for token on all eight
+prompts through the first EOT (1,083 generated IDs). Against Meta INT4,
+Meta W4A8 matched one entire sequence and Q8_0 matched none. These
+comparisons include all generated tokens through EOT or the cap. The
+later UD W4A8 run used 1,107 tokens through EOT. We compared its final
+answers and token counts only.
 
 On the two original prompts (Python / reasoning), token counts through
 EOT were 120 / 98 for Meta INT4, 120 / 104 for Meta W4A8, 120 / 98 for
-Meta W4A8 with global Q4 KV, 120 / 98 for Unsloth UD and 132 / 107 for
-Unsloth Q8_0. All five configurations answered both correctly. The
+Meta W4A8 with global Q4 KV, 120 / 98 for Unsloth UD, 127 / 98 for UD
+W4A8 and 132 / 107 for Q8_0. All six answered both correctly. The
 global Q4 KV configuration was only included in this original pair
 and the multiple-choice test.
 
@@ -87,10 +92,13 @@ percentage points. These results do not establish an advantage for Q8_0.
 The default path uses FP32 projection inputs and binary16 KV storage.
 [W4A8](W4A8.md) quantizes projection inputs to INT8. The global Q4 KV
 experiment also packs global KV entries to four bits and keeps binary16
-KV storage for sliding-window attention. We ran the two Unsloth targets
-with FP32 projection inputs. UD ran the generic Q4_K kernels, before
-support for its uniform scales. These [checkpoints differ](QAT.md) in more
-than bit width, so the results compare the particular files and settings.
+KV storage for sliding-window attention. The initial UD run used FP32
+projection inputs and generic Q4_K kernels. In a separate follow-up, we
+ran the eight short answers on UD with W4A8 after adding support for its
+uniform scales and tiling the 416 layer matrices. That run used the same
+input files, checked by SHA-256, and the same 192-token budget. These
+[checkpoints differ](QAT.md) in more than bit width, so the results
+compare the particular files and settings.
 
 The three GGUF headers had identical vocabularies of 202,048 entries,
 token types, 439,802 merges, special token IDs and 17,034-byte chat
@@ -119,8 +127,10 @@ probe=(stdbuf -oL muse_glimmer_q4_probe --context 8192 --taps none)
 capture_answers() {
     local mode=$1 model=$2
     shift 2
-    "${probe[@]}" --gguf "$model" "$@" --greedy 1 \
-        --ids-file "$work/ids.safetensors" --out "$work/$mode.safetensors"
+    if [[ $mode != udw4a8 ]]; then
+        "${probe[@]}" --gguf "$model" "$@" --greedy 1 \
+            --ids-file "$work/ids.safetensors" --out "$work/$mode.safetensors"
+    fi
     "${probe[@]}" --gguf "$model" "$@" --greedy 192 \
         --ids-file "$work/free.safetensors" --out "$work/$mode-free.safetensors"
     if [[ $mode != w4a8kv ]]; then
@@ -133,9 +143,10 @@ capture_answers w4a8 "$GGUF" --w4a8
 capture_answers w4a8kv "$GGUF" --w4a8 --kv q4-global
 capture_answers q8 "$Q8"
 capture_answers ud "$UD"
+capture_answers udw4a8 "$UD" --w4a8
 "${quality[@]}" score --runs q4 w4a8 w4a8kv q8 ud
-"${quality[@]}" score --free --runs q4-free w4a8-free w4a8kv-free q8-free ud-free
-"${quality[@]}" score --extra --runs q4-extra w4a8-extra q8-extra ud-extra
+"${quality[@]}" score --free --runs q4-free w4a8-free w4a8kv-free q8-free ud-free udw4a8-free
+"${quality[@]}" score --extra --runs q4-extra w4a8-extra q8-extra ud-extra udw4a8-extra
 ```
 
 The two original input files were byte-identical across both rounds.

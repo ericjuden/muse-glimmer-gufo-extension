@@ -3,7 +3,8 @@
 //   src/families/qwen/kernels/small_batch_wave64.hip (the Launch<Type, Batch>
 //   lambda: one block of Waves * 32 threads per Waves * Rows output rows,
 //   SmallBatchKQuantExactFp32GEMMKernel with HardwareWaveSize 64).
-// Changes for the Muse-Glimmer extension: widths 4 and 8, plus 5 and 9 for
+// Changes for the Muse-Glimmer extension: the verified uniform Q4_K
+// schedules below, and generic widths 4 and 8, plus 5 and 9 for
 // Q4_K; shapes come from the table in small_batch_rows_wave64.hpp (see its
 // header for where each comes from); no token groups, no masked (ragged)
 // variant, no SwiGLU; Q8_0 instantiated with the same kernel; namespace
@@ -121,6 +122,39 @@ void LaunchKQuantRowsWave64(GgmlType type, const void* w, const float* x,
       assert(false && "LaunchKQuantRowsWave64: unsupported type");
       break;
   }
+}
+
+// Separate choices for the verified 1.5 matrices. The single-tile
+// schedules use complete 512-column tiles. Four rows share two tiles
+// per stage, so the existing tail mask remains necessary there.
+void LaunchUniformRowsWave64(const void* w, const float* x, float* y,
+                             std::size_t m, std::size_t k, hipStream_t stream,
+                             std::size_t width, bool compact) {
+  assert(k % 512 == 0 &&
+         (width == 8 || width == 9 || (compact && (width == 4 || width == 5))));
+  auto launch = [&]<unsigned Batch, bool Compact>() {
+    constexpr unsigned waves = Batch == 9 && Compact ? 16 : 8;
+    constexpr unsigned tiles = Batch == 4 ? 2 : 1;
+    constexpr unsigned step = Batch == 4 ? 1 : Batch;
+    constexpr unsigned rows = waves * 4;
+    SmallBatchKQuantExactFp32GEMMKernel<waves, Batch, 4, GgmlType::kQ4_K, tiles,
+                                        4, 1, true, step, 64, 32, Batch != 4,
+                                        false, false, true, tiles == 1, Compact>
+        <<<(m + rows - 1) / rows, waves * 32, 0, stream>>>(w, x, y, m, k);
+  };
+  if (width == 4)
+    launch.operator()<4, true>();
+  else if (width == 5)
+    launch.operator()<5, true>();
+  else if (width == 8) {
+    if (compact)
+      launch.operator()<8, true>();
+    else
+      launch.operator()<8, false>();
+  } else if (compact)
+    launch.operator()<9, true>();
+  else
+    launch.operator()<9, false>();
 }
 
 }  // namespace muse_glimmer::gufo_kernels

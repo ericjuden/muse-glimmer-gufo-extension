@@ -13,6 +13,7 @@
 //   muse_glimmer.gguf_kquant_cpu runs exactly this decode on the host;
 // - the ENGINE_ENABLE_HIP guard removed; `#pragma unroll` spelled
 //   MUSE_KQ_UNROLL so GCC compiles the header without warnings.
+// - DecodeCompactQ4 reads a verified layer repacked at upload.
 // - UniformQ4 skips redundant scale-field extraction after a complete
 //   scan of the Muse-Glimmer 1.5 target. Generic decoding is unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_QUANT_BLOCKS_HPP_
@@ -229,6 +230,31 @@ struct QuantSub16 {
   float scale;
   float offset;
 };
+
+#if defined(__HIPCC__)
+// Compact Q4_K retains the original row stride. Each row starts with K/2
+// code bytes (8 uint4 packets per group), followed by K/256 float2 factors.
+// The explicit 32-bit vector indices keep all three waves resident on
+// gfx1151. The caller validates 16-byte alignment and 32-bit byte offsets.
+__device__ __forceinline__ void DecodeCompactQ4(const void* weights,
+                                                unsigned row_bytes_offset,
+                                                unsigned k, unsigned sub,
+                                                QuantSub16& out) {
+  const unsigned group = sub / 16;
+  const unsigned packet = (sub / 4 % 4) * 2 + sub % 2;
+  const auto payload = static_cast<const uint4*>(
+      weights)[row_bytes_offset / 16 + group * 8 + packet];
+  const auto factors = static_cast<const float2*>(
+      weights)[row_bytes_offset / 8 + k / 16 + group];
+  const unsigned shift = (sub & 2u) * 2u;
+  out.w[0] = (payload.x >> shift) & 0x0f0f0f0fu;
+  out.w[1] = (payload.y >> shift) & 0x0f0f0f0fu;
+  out.w[2] = (payload.z >> shift) & 0x0f0f0f0fu;
+  out.w[3] = (payload.w >> shift) & 0x0f0f0f0fu;
+  out.scale = factors.x;
+  out.offset = factors.y;
+}
+#endif
 
 /// Loads sixteen consecutive weight bytes as four 32-bit words. Quant blocks
 /// are not word aligned (block_q4_K is 144 bytes, block_q6_K 210), so this must

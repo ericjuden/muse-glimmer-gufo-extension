@@ -18,6 +18,20 @@ static_assert(sizeof(Q4) == 144);
 __device__ __forceinline__ int Dot4(unsigned a, unsigned b, int c) {
   return __builtin_amdgcn_sudot4(false, a, true, b, c, false);
 }
+
+__device__ __forceinline__ int Dot32(uint4 a, uint4 lo, uint4 hi) {
+  constexpr unsigned mask = 0x0f0f0f0fu;
+  int z0 = Dot4(a.x & mask, lo.x, 0);
+  int z1 = Dot4((a.x >> 4) & mask, hi.x, 0);
+  z0 = Dot4(a.y & mask, lo.y, z0);
+  z1 = Dot4((a.y >> 4) & mask, hi.y, z1);
+  z0 = Dot4(a.z & mask, lo.z, z0);
+  z1 = Dot4((a.z >> 4) & mask, hi.z, z1);
+  z0 = Dot4(a.w & mask, lo.w, z0);
+  z1 = Dot4((a.w >> 4) & mask, hi.w, z1);
+  return z0 + z1;
+}
+
 // Match RmsNormKernel's 256 FP64 partial sums of FP32 squares. Each wave
 // repeats the same block reduction: offsets 128, 64 and 32 in registers,
 // then 16 through 1 with lane exchanges. This needs just one LDS barrier.
@@ -162,17 +176,7 @@ __global__ __launch_bounds__(128) void dot(const Q4* __restrict__ w,
       const float sum = sums[tile * 8 + lg];
 #pragma unroll
       for (int r = 0; r < R; r++) {
-        const uint4 a = ww[r];
-        constexpr unsigned mask = 0x0f0f0f0fu;
-        int z0 = Dot4(a.x & mask, lo.x, 0);
-        int z1 = Dot4((a.x >> 4) & mask, hi.x, 0);
-        z0 = Dot4(a.y & mask, lo.y, z0);
-        z1 = Dot4((a.y >> 4) & mask, hi.y, z1);
-        z0 = Dot4(a.z & mask, lo.z, z0);
-        z1 = Dot4((a.z >> 4) & mask, hi.z, z1);
-        z0 = Dot4(a.w & mask, lo.w, z0);
-        z1 = Dot4((a.w >> 4) & mask, hi.w, z1);
-        acc[r][b] += float(z0 + z1) * d[r] - sum * mn[r];
+        acc[r][b] += float(Dot32(ww[r], lo, hi)) * d[r] - sum * mn[r];
       }
     }
   }
