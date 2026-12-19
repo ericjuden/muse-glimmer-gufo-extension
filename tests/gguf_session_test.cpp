@@ -3,7 +3,7 @@
 // files: the GGUF files are tiny headers the test writes, the engine and the
 // drafters are scripted.
 //
-//   1. component discovery and the option errors (components.cpp);
+//   1. flat and Gufo-installed layouts and option errors (components.cpp);
 //   2. the draft-length rules (draft_options.hpp);
 //   3. the speculative step (spec_decoder.cpp) on a scripted engine: output
 //      identical to the undrafted loop for an always-right, an always-wrong, a
@@ -222,7 +222,7 @@ void TestDiscovery() {
   }
   {
     Dir dir("unsloth");
-    WriteSet(dir.path, true, false, true);
+    WriteSet(dir.path, true, false, false);
     auto meta = MainMeta();
     meta.push_back({"muse-glimmer.context_length", "", 1048576, 0});
     meta.push_back({"general.name", "Muse-Glimmer-1.5-30B", {}, 0});
@@ -236,12 +236,30 @@ void TestDiscovery() {
           dir.path / (std::string("mmproj-Muse-Glimmer-1.5-30B-") + suffix),
           {{"general.architecture", "clip", {}, 0},
            {"clip.vision.projector_type", "muse-glimmer-1.5", {}, 0}});
-    auto found = g::Discover({dir.path.string(), {}, {}, {}});
+    // gufo model install puts both tokenizer files under the role name.
+    // --model ID passes the path of the main file, without companion flags.
+    const auto tokenizer = dir.path / "tokenizer";
+    fs::create_directory(tokenizer);
+    Touch(tokenizer / "tokenizer.json");
+    const auto by_id = [&] {
+      return g::Discover({(dir.path / "main.gguf").string(), {}, {}, {}});
+    };
+    RequireThrows(by_id, "--muse-tokenizer", "incomplete installed tokenizer");
+    Touch(tokenizer / "tokenizer_config.json");
+    auto found = by_id();
+    Require(found.tokenizer_dir == tokenizer, "installed tokenizer by ID");
     Require(
         found.model.model_id == g::kModelId15Q8 && found.dflash == nested &&
             found.mmproj &&
             found.mmproj->filename() == "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
         "Q8 selects matching companions in the Unsloth repository layout");
+    Require(
+        g::Discover({dir.path.string(), {}, {}, {}}).tokenizer_dir == tokenizer,
+        "installed tokenizer by model directory");
+    Touch(dir.path / "tokenizer.json");
+    Touch(dir.path / "tokenizer_config.json");
+    Require(by_id().tokenizer_dir == dir.path,
+            "tokenizer beside the GGUF wins");
     auto other = dir.path / "dflash-kquant.gguf";
     found = g::Discover({dir.path.string(), other.string(), {}, {}});
     Require(found.dflash == other, "explicit drafter wins over nested Q8");

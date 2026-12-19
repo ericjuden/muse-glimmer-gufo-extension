@@ -22,10 +22,14 @@ For a local directory with the GGUFs, `tokenizer.json` and
 
 ```sh
 gufo prompt --model /models/muse-glimmer-1.5-30b-int4-q4-k \
-  --muse-draft-max 8 --muse-w4a8 -p "What is the capital of Australia?"
+  --muse-draft-max 8 --muse-w4a8 --think off -t 0 \
+  -p "What is the capital of Australia?"
 ```
 
-Use `--muse-tokenizer /models/tokenizer` if the tokenizer lives elsewhere.
+After `gufo model install muse-glimmer-1.5-30b-int4-q4-k`, the installed
+ID works in place of the path. The runner checks for a complete tokenizer
+pair beside the GGUF, then under `tokenizer/`. An explicit
+`--muse-tokenizer /models/tokenizer` takes precedence.
 Set `--muse-draft-max 0` to disable speculation. The GGUF engine defaults
 to FP32 projection inputs and FP16 KV storage. [Two independent options](docs/W4A8.md)
 change the arithmetic and can change generated tokens.
@@ -502,13 +506,14 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 ## Tests
 
-    tools/dev/check.sh lint
-    W=<work root> sh tools/dev/build.sh          # in-tree build, all targets
-    W=<work root> sh tools/dev/cpu-tests.sh      # all CPU tests, one ctest run
+Run `tools/dev/check.sh lint` from the extension checkout. For 0.5.0,
+follow the [in-tree build and CLI tests](docs/BUILD15.md) and the
+[review guide](docs/REVIEW15.md) for CPU checks without weights.
+On gfx1151, run the [DFlash-2 tests](docs/DFLASH2.md#reproduce-the-measurement)
+and [HTTP serving regressions](docs/STATUS.md#serving-regressions).
 
-Device tests (`muse_glimmer.gpu.*`) and the exact job commands are in
-[docs/RECIPES.md](docs/RECIPES.md). The release procedure is
-[docs/RELEASING.md](docs/RELEASING.md).
+The [compute-host recipes](docs/RECIPES.md) and [release notes for
+maintainers](docs/RELEASING.md) document earlier releases and their test setup.
 
 ## Licence and independence
 

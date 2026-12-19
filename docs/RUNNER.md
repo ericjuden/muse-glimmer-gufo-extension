@@ -123,42 +123,51 @@ stop sequence, a context-limit error, a 1,925-token prompt and (with
 `receipt.json` with Gufo's timings. It is a hardware-step tool. The measured
 receipt is `docs/artifacts/serving-receipt.json`.
 
-## The quantized model (release 0.3.0, provider `muse_glimmer_gguf`)
+## Quantized models (`muse_glimmer_gguf`)
 
-Capability `text_generation`, key `gguf:muse-glimmer`, model id
-`muse-glimmer-30b-ud-q4-k-xl`, HIP only (`serving.hip: true`; no CPU engine is
-reachable from any shipped target). Probe: a GGUF whose
-`general.architecture` is `muse-glimmer`, or a directory holding one. The two
-earlier providers are unchanged (`muse_glimmer`: the BF16 safetensors model;
-`muse_glimmer_jlens`: the Jacobian lens).
+The HIP provider for `text_generation` (key `gguf:muse-glimmer`) serves
+both 1.0 and 1.5. Choose a [model ID](../README.md#install) for your
+release. For example, to install and serve Unsloth INT4 for 1.5, run
 
-    gufo model install muse-glimmer-30b-ud-q4-k-xl
-    gufo serve llm --model <dir or .gguf> --sessions 1 [--muse-ctx 8192] \
-        [--muse-draft-max 4] [--muse-dflash <file>] [--muse-tokenizer <dir>]
+    gufo model install muse-glimmer-1.5-30b-ud-q4-k-xl
+    gufo serve llm --model muse-glimmer-1.5-30b-ud-q4-k-xl --sessions 1
 
 ### Components and options
 
-| Component | Option | Found beside the model by | Needed |
+| Component | Option | Identification | Needed |
 | --- | --- | --- | --- |
-| main GGUF | `--model` (file or directory) | `general.architecture muse-glimmer` | yes |
-| DFlash drafter | `--muse-dflash <file>` | `general.architecture dflash` | no: drafting is off without it |
-| vision projector | `--muse-mmproj <file>` | `clip` with `clip.projector_type muse-glimmer` | no; validated, and used for image input on the first image (the BF16 tower fed from the file); text-only without it |
-| tokenizer | `--muse-tokenizer <dir or tokenizer.json>` | `tokenizer.json` and `tokenizer_config.json` in the model's directory | yes |
+| Main GGUF | `--model` (installed ID, file or directory) | `general.architecture` is `muse-glimmer` | Yes |
+| Drafter | `--muse-dflash <file>` | `general.architecture` is `dflash` for both DFlash (1.0) and DFlash-2 (1.5) | For drafting |
+| Vision projector | `--muse-mmproj <file>` | `clip` with projector type `muse-glimmer` (1.0) or `muse-glimmer-1.5` (1.5) | For images |
+| Tokenizer | `--muse-tokenizer <dir or tokenizer.json>` | `tokenizer.json` and `tokenizer_config.json` in the same directory | Yes |
 
-An explicit path wins and is checked by GGUF header, not by file name; a wrong
-file, a missing file, two candidates in one directory (name one) and a
-directory without the model are errors that name the option or file at fault.
-`--muse-ctx` is as for the BF16 provider (default 8192, maximum 32768; the
-GGUF's own context length 131072 is not offered).
+Gufo resolves an installed ID to the main GGUF. For a local directory
+with multiple targets, pass the target file to `--model`. An explicit
+`--muse-tokenizer` overrides discovery. Otherwise the runner prefers a
+complete pair beside the target, then checks the `tokenizer/` subdirectory
+created by `gufo model install`.
 
-`--muse-draft-max N` (0 to 15; 16 and negative values are refused):
+Explicit companion paths take precedence. For [Unsloth 1.5](UNSLOTH.md#files)
+the runner prefers the published companion names, checking `dflash/` first
+for the Q8_0 drafter. Otherwise it checks GGUF headers beside the target.
+If several files match a role, specify the file. The loader reads
+`clip.vision.projector_type` or, if absent, `clip.projector_type`.
+It checks the projector and loaded drafter against the model version.
+Use the [lock file](../models.lock.json) to select the matching pair
+within a version.
+
+The GGUF training context is 131,072 positions for 1.0 and 1,048,576
+for 1.5. Both default to 8,192 runtime positions and support up to
+32,768. `--muse-ctx` overrides the host's `--context`.
+
+Use `--muse-draft-max N` to set a limit from 0 to 15.
 
 | Request | Draft length |
 | --- | --- |
 | `gufo serve llm --speculative off` | 0, even with a drafter and a positive draft limit |
-| `--muse-draft-max N` | N; 0 turns drafting off and the drafter is not loaded |
+| `--muse-draft-max N` | N (0 skips loading the drafter) |
 | host `--speculative dflash2` (with or without `--dflash-model`) | the host's `max_draft_tokens` (the provider declares 4), clamped to 15 |
-| nothing, drafter present | 4 (the prose setting; 15 suits tool-calling turns) |
+| nothing, drafter present | 4 |
 | nothing, no drafter | drafting off, no error |
 | N above 0 or the host's backend, no drafter | error naming `--muse-dflash` |
 
@@ -172,9 +181,9 @@ explicit choice. With drafting disabled the provider skips locating the
 assistant, including any explicit path. It still validates draft limits,
 the backend and the paths of the other components.
 
-The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
-are refused. The size of one block is 16 rows: the anchor and at most 15
-proposals.
+The runner rejects the host's `mtp` and `dspark` backends. For `dflash2`
+it requires a minimum draft length of one. A block holds the anchor and
+up to 15 proposals.
 
 `--muse-draft-adaptive` is off by default. On 1.5 INT4, when both sets
 of Q4_K groups pass the layout scan and narrow kernels are enabled, the
@@ -183,22 +192,14 @@ how much of each block the target should verify. On other paths, after a
 round that accepted a proposals the next round drafts at most min(N, 2a + 3).
 Both policies leave the target responsible for every published token.
 
-### Host contract (which case holds)
+### Host contract
 
-Gufo 0.41.0 (`src/ext/text.hpp`, `docs/extension-api.md`) has three backend
-names: `mtp`, `dflash2`, `dspark`. **The host accepts a provider-defined
-drafter under `dflash2`**: the manifest declares `"speculative": ["dflash2"]`
-and `serving.draft_options {"dflash2": "--muse-dflash"}` (CMake checks that
-`--muse-dflash` is a path option of this provider for `serve`), the provider
-registers `TextSpeculativeDefaults {backend "dflash2", max 4, min 1}`, and the
-runner's descriptor sets `multi_token_decode`, so the scheduler calls
-`DecodeStep` and publishes `draft_rounds`, `draft_tokens` and
-`draft_accepted_tokens` as `usage.draft_tokens` and
-`usage.draft_tokens_accepted`. No host change is needed and none is planned (the
-"Host change" row of plans/muse-q4.md: the first case). The name is the
-host's, the drafter is plain DFlash; `--draft-policy` is refused by the host
-(the provider declares no policy), as `--draft-tokens`, `--min-draft-tokens`
-are ignored by the host as deprecated.
+Both releases use Gufo's `dflash2` backend name. The [manifest](../extension.json)
+maps it to `--muse-dflash`. The [provider](../src/muse_glimmer/provider.cpp)
+registers a default maximum of four proposals and a minimum of one.
+With drafting enabled, the runner sets `multi_token_decode` so the scheduler
+calls `DecodeStep`. The response reports proposals and acceptances in
+`usage.draft_tokens` and `usage.draft_tokens_accepted`.
 
 ### Speculative step
 
@@ -298,15 +299,13 @@ the reply.
 
 ### Limits of this provider
 
-Image input through the projector (written, compiled, mapping cpu-tested; V-Q
-not yet run on the device, so the catalogue does not claim it); the native `tools` field and tool messages are refused as in 0.1.0
-(tool definitions as system text work); one session; prefix reuse by
-truncation as in 0.1.0 (a pending speculative token never survives a new
-prompt).
+Still images require the matching projector and an image-enabled build.
+See the [serving tests](STATUS.md#serving-regressions) for 1.5. The runner
+serves one session. It keeps matching prompt rows and drops any pending
+speculative token at the start of a new request. Native tools and tool
+messages are refused. The speed tests put schemas in ordinary prompt text.
 
-`tools/serving_check.py` gains `--draft-max`, `--draft-model`,
-`--tokenizer-dir`, a tool-prompt request, a check that the native `tools`
-field is a clear client error, and `--compare-with RECEIPT` (greedy text equal
-across draft maxima). `tools/bench_decode.py` measures tokens per second after
-the first token and the acceptance from the usage counters over loopback for a
-prompts file and a list of draft maxima. Neither has been run against a model (the hardware unit runs both).
+The [loopback benchmark](../tools/bench_decode.py) uses the completion
+count and Gufo’s decode interval, and records the first streamed output
+and first answer separately. The [Strix Halo report](STRIX-HALO.md)
+includes the draft counters and measurement boundaries.

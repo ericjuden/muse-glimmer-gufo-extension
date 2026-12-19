@@ -1,5 +1,21 @@
 # Releasing
 
+The workflows below document releases through 0.4.0. For 0.5.0, use
+the [current build](BUILD15.md), [review guide](REVIEW15.md) and
+[serving regressions](STATUS.md#serving-regressions). The 0.5.0
+[manifest](../extension.json) requires Gufo API `>= 0.3.111, < 0.3.118`.
+
+Keep 0.5.0 in draft until Gufo [#2190](https://github.com/gufo-org/gufo/pull/2190)
+and [#2191](https://github.com/gufo-org/gufo/pull/2191) land or equivalent
+behavior is verified upstream. [#2195](https://github.com/gufo-org/gufo/pull/2195)
+only affects benchmark setup. Before tagging, confirm the supported API
+range on the merged host, install the exact candidate into a clean store,
+and repeat the CLI and serving checks. Update the release target and
+links to the final commit. Verify the registry digest against the tagged
+source before submitting the registry update.
+
+## Historical process
+
 Adapted from the release notes of the author's other extensions
 (`hy-memory-gufo-extension`, `unlimited-svg-gufo-extension`). A release is
 proposed only after the exact source revision, the installed module and the
@@ -140,7 +156,8 @@ verify the author afterwards. A connected app is not a fallback.
 3. Add `extensions/muse_glimmer.json`: name, repository URL, licence expression
    `MIT AND Apache-2.0 AND BSD-3-Clause` (own code MIT; adapted files Apache-2.0;
    PyTorch reduction order BSD-3), maintainer, version equal to `extension.json`,
-   the full commit, the digest, API floor `>= 0.3.76`, platform `linux`, and the
+   the full commit, the digest, the API range from the tagged manifest,
+   platform `linux`, and the
    four catalogue fields above.
 4. `tools/registry.py index`, then `check`, then `verify muse_glimmer`.
 5. Open one pull request from the fork with the registry template filled in:

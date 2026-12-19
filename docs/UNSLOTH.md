@@ -29,7 +29,13 @@ The [target](../src/muse_glimmer/gguf/gguf_plan.cpp) and
 the FP16 KV cache and FP32 scratch. Allow additional memory for vision,
 the runtime and the system.
 
-When several targets share a directory, pass the target
+After `gufo model install`, pass the installed ID to `--model`. The
+[runner](RUNNER.md#components-and-options) looks for `tokenizer.json`
+and `tokenizer_config.json` together beside the target, then in the
+installed `tokenizer/` subdirectory. Use `--muse-tokenizer` for a separate
+directory.
+
+When several local targets share a directory, pass the target
 file to `--model`. Gufo prefers the companion filenames above. For the
 Q8_0 drafter it checks the published `dflash/` path first and accepts
 the same name beside the target. For renamed companions it looks for

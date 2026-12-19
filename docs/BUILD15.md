@@ -75,11 +75,16 @@ cmake -S . -B "$B" ${cmakeFlags:?} \
   -DMUSE_GLIMMER_IMAGE_INPUT=ON -DMUSE_GLIMMER_GGUF_IMAGE_INPUT=ON
 cmake --build "$B" --parallel 5 --target gufo \
   text_cli_dispatch_test bench_cli_test prompt_cli_test \
-  muse_glimmer_gguf_session_test muse_glimmer_gpu_dflash_test \
+  muse_glimmer_gguf_session_test muse_glimmer_dflash_files_test \
+  muse_glimmer_dflash_plan_test muse_glimmer_gpu_dflash_tiny_test \
+  muse_glimmer_gpu_dflash_test muse_glimmer_mmproj_map_test \
   muse_glimmer_gpu_q4_kernels_test muse_glimmer_q4_probe
+export GUFO_EXTENSIONS_DIR="$B/empty-extensions"
+mkdir -p "$GUFO_EXTENSIONS_DIR"
 ctest --test-dir "$B" --output-on-failure \
   -R '^(cli_parity_test|prompt_cli_test|bench_cli_test|text_cli_dispatch_(prompt|chat|bench)|muse_glimmer\.gguf_session)$'
 export PATH="$B:$B/extensions/build/muse_glimmer/build:$PATH"
+cd "$EXT"
 ```
 
 The six CLI checks and the GGUF session test need no weights. Run them

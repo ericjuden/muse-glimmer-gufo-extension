@@ -127,14 +127,18 @@ fs::path ResolveTokenizer(const std::optional<std::string>& option,
           " does not hold tokenizer.json and tokenizer_config.json");
     return path;
   }
-  if (!HasTokenizerFiles(beside))
-    throw std::invalid_argument(
-        "tokenizer.json and tokenizer_config.json are not beside the model "
-        "in " +
-        beside.string() +
-        "; give the directory that holds them with --muse-tokenizer "
-        "(gufo model install places it)");
-  return beside;
+  if (HasTokenizerFiles(beside))
+    return beside;
+  // Gufo installs a directory component under its role name. --model ID
+  // resolves to the main GGUF and leaves companion discovery to the runner.
+  const auto installed = beside / "tokenizer";
+  if (HasTokenizerFiles(installed))
+    return installed;
+  throw std::invalid_argument(
+      "expected tokenizer.json and tokenizer_config.json in " +
+      beside.string() +
+      " or its tokenizer subdirectory; give their directory with "
+      "--muse-tokenizer");
 }
 
 }  // namespace

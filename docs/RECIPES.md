@@ -1,5 +1,9 @@
 # Recipes
 
+These historical recipes cover releases through 0.4.0. Their Gufo 0.41.0
+SDK predates the API required by extension 0.5.0. For Muse Glimmer 1.5,
+use the [current build instructions](BUILD15.md) and [review guide](REVIEW15.md).
+
 Exact commands for the compute host, from staging to a served request, for
 hardware units U1 (text, release 0.1.0) and U2 (lens, release 0.2.0; built
 on the `lens` branch of the development history, merged after 0.1.0). Paths are

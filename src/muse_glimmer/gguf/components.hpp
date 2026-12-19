@@ -88,9 +88,9 @@ FileHeader ReadHeader(const std::filesystem::path& file);
 bool ProbeDirectory(std::string_view directory);
 bool IsMainArchitecture(std::string_view architecture);
 
-// Resolves the main file and the components. Explicit paths win; otherwise a
-// drafter, a projector and tokenizer.json are looked up beside the main file
-// (by GGUF architecture, and by name for tokenizer.json). Throws
+// Resolves the main file and the components. Explicit paths win. Look for
+// tokenizer files beside the main GGUF, then in Gufo's tokenizer/ directory.
+// The Q8 drafter can also live in the published dflash/ subdirectory. Throws
 // std::invalid_argument with a message naming the file or option at fault.
 // A missing drafter or projector is not an error unless it was given
 // explicitly.
