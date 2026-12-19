@@ -2,7 +2,7 @@
 // (gfx1151). Own work (MIT). HIP-free header: the runner seam and the tests
 // include it from plain C++; the implementation is hip_drafter.hip.
 //
-// The graph is llama.cpp b11719's plain DFlash graph as written down in
+// The original graph follows llama.cpp b11719 as documented in
 // docs/MODEL-CONTRACTS.md ("DFlash drafter") and implemented on the CPU by
 // draft/dflash_reference.cpp (test only). Structure read, not copied, from Gufo
 // v0.41.0 src/models/qwen/hip/dflash.hpp and
@@ -10,8 +10,11 @@
 // target features into per-layer K/V, a non-causal block pass over the
 // windowed context, the target's head for the proposals).
 //
-// Numerics: the drafter's matrices stay in their stored Q4_K / Q6_K blocks and
-// every projection runs through the vendored Gufo sixteen-row K-quant kernel
+// Muse Glimmer 1.5 adds DFlash-2 dynamic filters and a low-rank candidate
+// selector. Their BF16 weights stay on the device and use FP32 accumulation.
+// See docs/DFLASH2.md for the graph and verification instructions.
+//
+// The Q4_K / Q6_K projections use the vendored Gufo K-quant kernel
 // (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
 // of sixteen rows, or with narrow_rows (package M4) at the narrow widths 4 and
 // 8, so a row's result does not depend on how many rows a call holds;

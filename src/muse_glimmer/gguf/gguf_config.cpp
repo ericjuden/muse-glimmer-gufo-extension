@@ -11,6 +11,8 @@
 #include <string>
 #include <variant>
 
+#include "muse_glimmer/gguf/components.hpp"
+
 namespace muse_glimmer {
 namespace {
 
@@ -459,7 +461,9 @@ void RequireOfficialConfig(const GgufTextConfig& c) {
   check(c.vocab == 202048, "vocabulary size " + std::to_string(c.vocab));
   check(c.window == 2048,
         "attention.sliding_window " + std::to_string(c.window));
-  check(c.train_context == 131072,
+  if (c.train_context == gguf::kContext15)
+    check(c.pad == 200018, "1.5 padding token id");
+  check(c.train_context == 131072 || c.train_context == gguf::kContext15,
         "context_length " + std::to_string(c.train_context));
   check(c.rms_eps == 1e-5F, "attention.layer_norm_rms_epsilon");
   check(c.rope_theta == 500000.0F && c.rope_theta_swa == 500000.0F,

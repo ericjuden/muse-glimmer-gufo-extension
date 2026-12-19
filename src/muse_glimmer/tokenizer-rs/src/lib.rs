@@ -264,10 +264,25 @@ fn open_root(root: &Path, gguf: Option<GgufSource>) -> Result<MuseGlimmerTokeniz
             Some(g) => g.template.clone(),
             None => std::fs::read_to_string(root.join("chat_template.jinja")).map_err(|e| e.to_string())?,
         };
+        // Transformers marks assistant spans for return_assistant_tokens_mask.
+        // Rendering needs the enclosed text, but no mask. The empty Jinja
+        // comments preserve the exact whitespace trimming of the 1.5 tags.
+        let source = source.replace("{%- generation %}", "{#- generation #}")
+            .replace("{%- endgeneration %}", "{#- endgeneration #}");
         let mut templates = Environment::new();
         templates.set_trim_blocks(true);
         templates.set_lstrip_blocks(true);
-        templates.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+        // minijinja-contrib 2.12 accepts only dict.get(key). Image and
+        // text parts in the 1.5 template use dict.get(key, default).
+        templates.set_unknown_method_callback(|state, value, method, args| {
+            if method == "get" && value.kind() == minijinja::value::ValueKind::Map {
+                if let [key, default] = args {
+                    let item = value.get_item(key)?;
+                    return Ok(if item.is_undefined() { default.clone() } else { item });
+                }
+            }
+            minijinja_contrib::pycompat::unknown_method_callback(state, value, method, args)
+        });
         templates.add_filter("tojson", tojson);
         templates.add_function("raise_exception", |message: String| -> Result<String, TemplateError> { Err(TemplateError::new(ErrorKind::InvalidOperation, message)) });
         templates.add_template_owned("chat", parenthesise_namespace_kwargs(&source)).map_err(|e| e.to_string())?;

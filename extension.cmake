@@ -74,7 +74,7 @@ endif()
 # The provider links it with src/muse_glimmer/tokenizer.cpp (integration, P8).
 gufo_extension_target(
   NAME muse_glimmer_tokenizer_test
-  SOURCES tests/tokenizer_test.cpp src/muse_glimmer/tokenizer.cpp
+  SOURCES tests/tokenizer_test.cpp src/muse_glimmer/tokenizer.cpp src/muse_glimmer/gguf/components.cpp
   LINK_LIBRARIES gufo_ext_runtime gufo_ext_core
 )
 if(TARGET muse_glimmer_tokenizer_test OR TARGET gufo_muse_glimmer_hip)
@@ -852,7 +852,9 @@ if(TARGET muse_glimmer_tokenizer_test)
   add_test(NAME muse_glimmer.chat_template_gguf COMMAND muse_glimmer_tokenizer_test chat-gguf
     "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/chat_goldens.json" ""
     "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/gguf_chat_template.jinja")
-  set_tests_properties(muse_glimmer.chat_template_gguf PROPERTIES
+  add_test(NAME muse_glimmer.chat_template_gguf_15 COMMAND muse_glimmer_tokenizer_test chat-gguf-15
+    "${GUFO_EXTENSION_BUILD_ROOT}/tests/fixtures/chat_goldens_15.json")
+  set_tests_properties(muse_glimmer.chat_template_gguf muse_glimmer.chat_template_gguf_15 PROPERTIES
     LABELS "muse_glimmer;cpu;tokenizer;gguf" SKIP_RETURN_CODE 77)
 endif()
 # ---- end Q5 ----------------------------------------------------------------

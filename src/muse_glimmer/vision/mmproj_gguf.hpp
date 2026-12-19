@@ -1,5 +1,5 @@
-// Muse-Glimmer vision weights from the unsloth `mmproj-kquant.gguf`: header
-// validation, the tensor map onto the tower's roles and a bounded K-quant to
+// Muse-Glimmer vision weights from the 1.0 and 1.5 projector GGUFs: header
+// validation, the tensor map onto the tower's roles and a bounded GGUF to
 // BF16 weight source for the existing device tower (VisionWeightSource).
 // Own work (MIT); the format follows the GGUF specification (ggml-org/ggml
 // docs/gguf.md, v3), the K-quant block layouts follow llama.cpp b11719 /
@@ -12,6 +12,12 @@
 // 809 tensors: Q4_K (attn_q, attn_k, attn_out, ffn_up), Q6_K (attn_v,
 // ffn_down), F32 (biases, norms, patch and position tables), BF16 (mm.0,
 // mm.1, mm.2).
+//
+// Meta's 1.5 projector uses clip.vision.projector_type = muse-glimmer-1.5,
+// Q4_1 and Q8_0 in place of Q4_K and Q6_K. Both temporal slabs are present
+// (v.patch_embd.weight and v.patch_embd.weight.1), giving 810 tensors.
+// The learned position table uses row-major ij coordinates, already the
+// layout used by MakeVisionPlan. Width still comes first for axial RoPE.
 //
 // Mapping (GGUF `ne` is innermost-first, so a matrix `ne = {in, out}` is the
 // tower's row-major [out][in]):
@@ -54,6 +60,8 @@ namespace muse_glimmer::vision {
 
 enum class GgufTensorType : std::uint32_t {
   kF32 = 0,
+  kQ4_1 = 3,
+  kQ8_0 = 8,
   kQ4K = 12,
   kQ6K = 14,
   kBF16 = 30,
@@ -83,9 +91,9 @@ struct MmprojExpectation {
   std::size_t temporal_patch = 2;
   std::size_t pos_side = 32;  // position table is pos_side^2 rows
   double eps = 1e-5;
-  // Tensor count of the file; 0 derives it (16 per block + 9).
-  std::uint64_t tensor_count = 809;
-  std::string projector_type = "muse-glimmer";
+  // Tensor count of the file; 0 derives it (16 per block + 9 or 10).
+  std::uint64_t tensor_count = 0;
+  std::string projector_type;  // empty accepts either supported version
 };
 
 // The tower's per-layer attention kind is not in the file; the official

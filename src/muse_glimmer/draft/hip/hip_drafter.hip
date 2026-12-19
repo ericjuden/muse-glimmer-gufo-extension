@@ -1,12 +1,12 @@
-// The device DFlash drafter. Own work (MIT). The graph is llama.cpp b11719's
-// plain DFlash (docs/MODEL-CONTRACTS.md, "DFlash drafter": items cited below
-// as [n]); its CPU transcription is draft/dflash_reference.cpp (test only).
-// The structure follows this repository's GGUF engine
-// (gguf/hip/gguf_engine_hip.hip: Impl, the memory claim before allocation,
-// whole groups of sixteen rows per projection); Gufo v0.41.0's
-// src/models/qwen/hip/dflash.hpp and families/qwen/kernels/dflash_kernels.hip
-// were read for the split into a context pass and a block pass, nothing was
-// copied from them.
+// The device DFlash drafter. Own work (MIT). The original graph follows
+// llama.cpp b11719 (docs/MODEL-CONTRACTS.md, "DFlash drafter", items cited
+// below as [n]); its CPU transcription is draft/dflash_reference.cpp (test
+// only). The 1.5 additions are described in docs/DFLASH2.md. The structure
+// follows this repository's GGUF engine (gguf/hip/gguf_engine_hip.hip: Impl,
+// the memory claim before allocation, whole groups of sixteen rows per
+// projection); Gufo v0.41.0's src/models/qwen/hip/dflash.hpp and
+// families/qwen/kernels/dflash_kernels.hip were read for the split into a
+// context pass and a block pass, nothing was copied from them.
 #pragma STDC FP_CONTRACT OFF
 #pragma clang fp contract(off)
 
@@ -25,6 +25,7 @@
 #include "muse_glimmer/draft/hip/hip_drafter.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
@@ -53,7 +54,12 @@ struct DeviceTensor {
   const float* f32() const { return static_cast<const float*>(buffer.data()); }
 };
 
+struct Convolution {
+  native::DeviceBuffer base, projection;
+};
+
 struct DeviceBlock {
+  Convolution attn_conv, ffn_conv;
   DeviceTensor attn_norm, attn_q, attn_k, attn_v, attn_output;
   DeviceTensor attn_q_norm, attn_k_norm;
   DeviceTensor ffn_norm, ffn_gate, ffn_up, ffn_down;
@@ -80,6 +86,7 @@ struct HipDrafter::Impl {
   hipStream_t stream = nullptr;
 
   DeviceTensor fc, enc_norm, output_norm;
+  native::DeviceBuffer predecessor, successor, selector_hidden, draft_logits;
   std::vector<DeviceBlock> blocks;
   std::vector<native::DeviceBuffer> keys, values;  // per layer [capacity][kv]
   native::DeviceBuffer cos_table, sin_table;
@@ -169,7 +176,13 @@ struct HipDrafter::Impl {
   // unchanged, F32 norms) through the SDK's WeightUpload from the drafter
   // file's own mapping.
   void Load(const DflashFiles& files) {
-    std::vector<std::pair<DeviceTensor*, const DflashTensor*>> all;
+    std::vector<std::pair<native::DeviceBuffer*, const DflashTensor*>> all;
+    const auto upload_buffer = [&](native::DeviceBuffer& buffer,
+                                   const DflashTensor& source) {
+      buffer.Resize(source.bytes);
+      report.resident_weight_bytes += source.bytes;
+      all.emplace_back(&buffer, &source);
+    };
     const auto add = [&](DeviceTensor& target, const DflashTensor& source) {
       target.type = ToQuant(source.type);
       target.in = static_cast<std::size_t>(source.in);
@@ -178,10 +191,13 @@ struct HipDrafter::Impl {
           RowBytes(target.type, target.in) * target.out != source.bytes)
         throw std::invalid_argument(
             "Muse-Glimmer DFlash drafter: tensor byte size mismatch");
-      target.buffer.Resize(source.bytes);
-      report.resident_weight_bytes += source.bytes;
-      all.emplace_back(&target, &source);
+      upload_buffer(target.buffer, source);
     };
+    if (c.dflash2) {
+      upload_buffer(predecessor, files.predecessor());
+      upload_buffer(successor, files.successor());
+      upload_buffer(selector_hidden, files.selector_hidden());
+    }
     add(fc, files.fc());
     add(enc_norm, files.enc_output_norm());
     add(output_norm, files.output_norm());
@@ -189,6 +205,12 @@ struct HipDrafter::Impl {
     for (std::size_t b = 0; b < blocks.size(); ++b) {
       const auto& s = files.blocks()[b];
       auto& d = blocks[b];
+      if (c.dflash2) {
+        upload_buffer(d.attn_conv.base, s.attn_conv_base);
+        upload_buffer(d.attn_conv.projection, s.attn_conv_proj);
+        upload_buffer(d.ffn_conv.base, s.ffn_conv_base);
+        upload_buffer(d.ffn_conv.projection, s.ffn_conv_proj);
+      }
       add(d.attn_norm, s.attn_norm);
       add(d.attn_q, s.attn_q);
       add(d.attn_k, s.attn_k);
@@ -215,8 +237,8 @@ struct HipDrafter::Impl {
       throw std::runtime_error("Muse-Glimmer DFlash weight upload: " + error);
     try {
       for (const auto& [target, source] : all)
-        if (!upload->CopyMapped(source->data, source->bytes,
-                                target->buffer.data(), &error))
+        if (!upload->CopyMapped(source->data, source->bytes, target->data(),
+                                &error))
           throw std::runtime_error("Muse-Glimmer DFlash weight upload: " +
                                    error);
       if (!upload->Finish(&error))
@@ -240,6 +262,16 @@ struct HipDrafter::Impl {
     const auto chunk = plan::kChunkRows;
     const auto block = plan::kBlockRows;
     features.Resize(chunk * FW() * f);
+    if (c.dflash2) {
+      // The context pass and block pass do not overlap. During a block
+      // features holds the convolution output then both sets of coefficients.
+      // During selection the same space holds tile winners and the result.
+      if (chunk * FW() <
+          block * std::max<std::size_t>(H() + c.dynamic_width(),
+                                        draft_ops::kSelectorScratch + 1))
+        throw std::invalid_argument("insufficient DFlash-2 scratch");
+      draft_logits.Resize(block * c.kVocab * f);
+    }
     fused.Resize(chunk * H() * f);
     normed.Resize(chunk * H() * f);
     k.Resize(chunk * KW() * f);
@@ -363,11 +395,63 @@ struct HipDrafter::Impl {
           "DFlash Propose: EmbedRows returned the wrong size");
     Stage(ProfileStage::kDraftForward, rows,
           [&] { BlockPass(input, position, n); });
+    if (c.dflash2) {
+      auto* engine = dynamic_cast<GgufEngine*>(&host);
+      if (!engine || anchor < 0 || std::size_t(anchor) >= c.kVocab)
+        throw std::invalid_argument(
+            "DFlash-2 needs a GGUF target and a valid anchor");
+      std::vector<TokenId> ids_out(n);
+      Stage(ProfileStage::kDraftHead, n,
+            [&] { Select(engine->DraftHead(), anchor, ids_out); });
+      return ids_out;
+    }
     auto proposals = host.HeadArgmax(last_hidden, n);
     if (proposals.size() != n)
       throw std::runtime_error(
           "DFlash Propose: HeadArgmax returned the wrong size");
     return proposals;
+  }
+
+  // DFlash-2 uses the target's output matrix directly. Its own GGUF
+  // specifies neither logit scaling nor soft-capping. The selector adds a
+  // transition score to each of the top 16 unmodified logits.
+  void Select(const GgufDeviceTensor& head, TokenId anchor,
+              std::span<TokenId> result) {
+    if (head.cols != H() || head.rows != c.kVocab)
+      throw std::invalid_argument("DFlash-2 target head shape mismatch");
+    const auto n = static_cast<unsigned>(result.size());
+    if (options.narrow_rows)
+      gguf_ops::KQuantMatmul(head.type, head.data, F(normed), F(draft_logits),
+                             head.rows, head.cols, n,
+                             gguf_ops::MatmulRoute{true, true, false}, stream);
+    else
+      gguf_ops::KQuantMatmul(head.type, head.data, F(normed), F(draft_logits),
+                             head.rows, head.cols, plan::kBlockRows, false,
+                             stream);
+    draft_ops::Bf16Projection(selector_hidden.data(), F(normed), F(branch), n,
+                              c.hidden, c.kRank, stream);
+    auto* ids = static_cast<int*>(features.data());
+    draft_ops::Select(F(draft_logits), F(branch), predecessor.data(),
+                      successor.data(), anchor, n, ids + n, ids, stream);
+    Check(hipMemcpyAsync(result.data(), ids, result.size_bytes(),
+                         hipMemcpyDeviceToHost, stream),
+          "read DFlash-2 tokens");
+    Check(hipStreamSynchronize(stream), "wait for DFlash-2 selector");
+  }
+
+  // Side 0 acts on the normalized sublayer input. Side 1 acts on its
+  // projected output using coefficients computed once on side 0.
+  float* Convolve(const Convolution& conv, float* input, unsigned side,
+                  unsigned rows) {
+    if (!c.dflash2)
+      return input;
+    float* coeff = F(features, plan::kBlockRows * H());
+    if (side == 0)
+      draft_ops::Bf16Projection(conv.projection.data(), input, coeff, rows,
+                                c.hidden, c.dynamic_width(), stream);
+    draft_ops::DynamicConv(input, static_cast<const float*>(conv.base.data()),
+                           coeff, F(features), rows, c.hidden, side, stream);
+    return F(features);
   }
 
   // The device half of Propose: the block's layers and output_norm; the
@@ -386,9 +470,10 @@ struct HipDrafter::Impl {
       // [6] h = rms(x) * attn_norm; q, k, v; q/k head norms; NEOX RoPE.
       gguf_ops::RmsNorm(F(fused), b.attn_norm.f32(), F(normed), rows, H(),
                         c.rms_eps, stream);
-      Project(b.attn_q, F(normed), F(q), rows);
-      Project(b.attn_k, F(normed), F(k), rows);
-      Project(b.attn_v, F(normed), F(v), rows);
+      const auto* attn_in = Convolve(b.attn_conv, F(normed), 0, rows);
+      Project(b.attn_q, attn_in, F(q), rows);
+      Project(b.attn_k, attn_in, F(k), rows);
+      Project(b.attn_v, attn_in, F(v), rows);
       gguf_ops::HeadRmsNorm(F(q), b.attn_q_norm.f32(), rows, c.heads,
                             c.head_dim, QW(), c.rms_eps, stream);
       draft_ops::RopeNeox(F(q), rows, c.heads, c.head_dim, QW(), position,
@@ -403,15 +488,18 @@ struct HipDrafter::Impl {
                                 options.kv_fp32, stream);
       // x += wo . attention (no post norm, no gate).
       Project(b.attn_output, F(attention), F(branch), rows);
-      gguf_ops::Add(F(fused), F(branch), rows * H(), stream);
+      gguf_ops::Add(F(fused), Convolve(b.attn_conv, F(branch), 1, rows),
+                    rows * H(), stream);
       // x += down(silu(gate h2) * up h2), h2 = rms(x) * ffn_norm.
       gguf_ops::RmsNorm(F(fused), b.ffn_norm.f32(), F(normed), rows, H(),
                         c.rms_eps, stream);
-      Project(b.ffn_gate, F(normed), F(gate), rows);
-      Project(b.ffn_up, F(normed), F(up), rows);
+      const auto* ffn_in = Convolve(b.ffn_conv, F(normed), 0, rows);
+      Project(b.ffn_gate, ffn_in, F(gate), rows);
+      Project(b.ffn_up, ffn_in, F(up), rows);
       gguf_ops::SwiGlu(F(gate), F(up), rows * c.ffn, stream);
       Project(b.ffn_down, F(gate), F(branch), rows);
-      gguf_ops::Add(F(fused), F(branch), rows * H(), stream);
+      gguf_ops::Add(F(fused), Convolve(b.ffn_conv, F(branch), 1, rows),
+                    rows * H(), stream);
     }
     // [7] output_norm over rows 1..n; the anchor row is not read.
     gguf_ops::RmsNorm(F(fused, H()), output_norm.f32(), F(normed), n, H(),

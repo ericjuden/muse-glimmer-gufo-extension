@@ -39,10 +39,13 @@
 
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/dflash_reference.hpp"
+#include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/draft/hip/hip_drafter.hpp"
 #include "muse_glimmer/draft/speculation.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "muse_glimmer/hip/native_ops.hpp"
+#include "muse_glimmer/hip/numerics.hpp"
 #include "tests/support/capture_io.hpp"
 #include "tests/support/tiny_dflash_host.hpp"
 
@@ -354,10 +357,98 @@ bool PartTwo(const DflashFiles& draft_files, const fs::path& tiny_dir) {
   return true;
 }
 
+// DFlash-2's extra operators, independent of the model files. A nontrivial
+// one-hot projection produces the per-group filter coefficients. Check both
+// sides of a branch and the left edge of the proposal block.
+void TestDflash2Ops() {
+  using native::Check;
+  using native::DeviceBuffer;
+  using numerics::Bf16;
+  using numerics::RoundBf16;
+  constexpr unsigned width = 32, rows = 5, outputs = 8;
+  std::vector<float> x(rows * width), base(width * 4);
+  std::vector<Bf16> w(outputs * width);
+  for (unsigned i = 0; i < x.size(); ++i)
+    x[i] = float(i + 1);
+  for (unsigned i = 0; i < base.size(); ++i)
+    base[i] = float(i % 11);
+  for (unsigned j = 0; j < outputs; ++j)
+    w[j * width + j] = RoundBf16(float(j + 1));
+  DeviceBuffer input, weights, bias, coeff(rows * outputs * sizeof(float)),
+      out(x.size() * sizeof(float));
+  input.Upload(std::as_bytes(std::span(x)));
+  weights.Upload(std::as_bytes(std::span(w)));
+  bias.Upload(std::as_bytes(std::span(base)));
+  const auto floats = [](DeviceBuffer& b) {
+    return static_cast<float*>(b.data());
+  };
+  draft_ops::Bf16Projection(weights.data(), floats(input), floats(coeff), rows,
+                            width, outputs, nullptr);
+  for (unsigned side = 0; side < 2; ++side) {
+    draft_ops::DynamicConv(floats(input), floats(bias), floats(coeff),
+                           floats(out), rows, width, side, nullptr);
+    std::vector<float> got(x.size()), expected(x.size());
+    Check(hipMemcpy(got.data(), out.data(), out.size(), hipMemcpyDeviceToHost),
+          "read DFlash-2 convolution");
+    for (unsigned r = 0; r < rows; ++r)
+      for (unsigned i = 0; i < width; ++i)
+        for (unsigned t = 0; t <= std::min(1U, r); ++t) {
+          const unsigned f = side * 2 + t;
+          const unsigned j = f * 2 + i / 16;
+          expected[r * width + i] +=
+              x[(r - t) * width + i] *
+              (base[f * width + i] + float(j + 1) * x[r * width + j]);
+        }
+    Expect(got == expected,
+           "DFlash-2 convolution side " + std::to_string(side));
+  }
+
+  // Force the 16th candidate (in the last, partial tile) to beat the top
+  // logit via the anchor. Candidate 17 has an even larger transition but
+  // must be excluded. A second transition requires the selected predecessor.
+  constexpr unsigned vocab = DflashConfig::kVocab, rank = DflashConfig::kRank;
+  std::vector<float> logits(2 * vocab, -1000.F), gate(2 * rank, 0);
+  for (unsigned i = 0; i < 15; ++i)
+    logits[i] = float(16 - i);
+  logits[vocab - 1] = 1;
+  logits[42] = 0;
+  logits[vocab + 2] = 2;
+  logits[vocab + 2048] = 1;
+  gate[0] = 1;
+  gate[2 * rank - 1] = 2;
+  DeviceBuffer prev(vocab * rank * sizeof(Bf16)), next(prev.size());
+  for (auto* b : {&prev, &next})
+    Check(hipMemset(b->data(), 0, b->size()), "clear DFlash-2 codebook");
+  const auto set = [](DeviceBuffer& b, unsigned id, unsigned j, float v) {
+    const auto value = RoundBf16(v);
+    Check(hipMemcpy(static_cast<Bf16*>(b.data()) + id * rank + j, &value,
+                    sizeof(value), hipMemcpyHostToDevice),
+          "set DFlash-2 code");
+  };
+  set(prev, 7, 0, 4);
+  set(next, vocab - 1, 0, 4);
+  set(next, 42, 0, 8);
+  set(prev, vocab - 1, rank - 1, 1);
+  set(next, 2048, rank - 1, 1);
+  DeviceBuffer scores, projected,
+      scratch(2 * draft_ops::kSelectorScratch * sizeof(int)),
+      result(2 * sizeof(int));
+  scores.Upload(std::as_bytes(std::span(logits)));
+  projected.Upload(std::as_bytes(std::span(gate)));
+  draft_ops::Select(floats(scores), floats(projected), prev.data(), next.data(),
+                    7, 2, static_cast<int*>(scratch.data()),
+                    static_cast<int*>(result.data()), nullptr);
+  int ids[2];
+  Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
+        "read DFlash-2 selection");
+  Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "DFlash-2 selector path");
+}
+
 int Main(int argc, char** argv) {
   if (argc != 3)
     throw std::invalid_argument(
         "usage: gpu_dflash_tiny_test <tiny_dflash dir> <tiny target dir>");
+  TestDflash2Ops();
   const fs::path dir = argv[1];
   std::string error;
   const auto files = DflashFiles::OpenWithExpectation(dir / "tiny_dflash.gguf",

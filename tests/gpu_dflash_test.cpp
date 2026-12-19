@@ -21,7 +21,11 @@
 //                                   <Q4_REFERENCE>/draft_llama.json; its
 //                                   runs.<name>.rendered_prompt strings were
 //                                   rendered by the GGUF's chat template from
-//                                   tools/reference/prompts_draft.json)
+//                                   tools/reference/prompts_draft.json).
+//                                   --bench can instead take the frozen prompt
+//                                   JSON directly and render with this
+//                                   tokenizer. No capture is required in
+//                                   benchmark mode.
 //
 // Modes:
 //   (default) gates
@@ -35,7 +39,7 @@
 //   --bench
 //     prose and tool-calling prompts at maxima 0, 3, 4, 8, 15 (256 tokens,
 //     stop at end of turn): tokens/s, rounds, drafted, accepted, accepted per
-//     round, and whether the ids equal the maximum-0 run. No gate.
+//     round, and whether the ids equal the maximum-0 run. Fail on ID drift.
 //   --embed normed   the block's input rows are the target's normed layer-0
 //                    rows (DraftHost::EmbedRows) instead of the raw
 //                    token_embd rows llama.cpp reads (the D2 hypothesis to try
@@ -46,7 +50,8 @@
 //                    payload uses it for the Q6 file: D2 is a statement
 //                    about the drafter's acceptance, and is not one of the
 //                    per-file gates of the quantization ladder; default gate).
-//   --ref-dir DIR    the capture directory (else GUFO_MUSE_GLIMMER_Q4_REFERENCE).
+//   --ref-dir DIR    the capture directory (else
+//   GUFO_MUSE_GLIMMER_Q4_REFERENCE).
 //
 // Package M4 (verify):
 //   --narrow on|off|both  the narrow launch widths (GgufEngineOptions and
@@ -119,7 +124,8 @@ void Log(std::string_view line) {
 enum class Narrow { kDefault, kOff, kOn, kBoth };
 
 struct Args {
-  std::string ref_dir;  // --ref-dir: the llama.cpp capture of the file under test
+  std::string
+      ref_dir;  // --ref-dir: the llama.cpp capture of the file under test
   bool bench = false;
   bool d2_gate = true;  // --d2 report: print the D2 figure without gating on it
   DraftEmbedding embedding = DraftEmbedding::kRaw;
@@ -326,6 +332,17 @@ gufo::json::Value LoadJson(const fs::path& path) {
 std::vector<std::int32_t> DraftPrompt(const gufo::json::Value& root,
                                       const std::string& name,
                                       const Tokenizer& tokenizer) {
+  if (const auto* prompts = root.find("draft_prompts")) {
+    for (const auto& prompt : prompts->items()) {
+      if (prompt.member_str("name") != name)
+        continue;
+      auto context = prompt;
+      context["current_date"] = root.member_str("current_date");
+      context["add_generation_prompt"] = true;
+      return tokenizer.Encode(tokenizer.RenderChatJson(context.dump()), false);
+    }
+    throw std::runtime_error("missing draft prompt " + name);
+  }
   const auto* runs = root.find("runs");
   const auto* run = runs ? runs->find(name) : nullptr;
   const auto* rendered = run ? run->find("rendered_prompt") : nullptr;
@@ -343,14 +360,15 @@ int Main(int argc, char** argv) {
                             : std::getenv("GUFO_MUSE_GLIMMER_Q4_REFERENCE");
   const char* tok_env = std::getenv("GUFO_MUSE_GLIMMER_TOKENIZER");
   const char* prompts_env = std::getenv("GUFO_MUSE_GLIMMER_DRAFT_PROMPTS");
-  if (!muse_test::AnyMainConfigured() || !ref_env || !*ref_env || !tok_env ||
-      !*tok_env) {
+  const bool needs_reference = !args.bench || !prompts_env || !*prompts_env;
+  if (!muse_test::AnyMainConfigured() ||
+      (needs_reference && (!ref_env || !*ref_env)) || !tok_env || !*tok_env) {
     std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE (or GUFO_MUSE_GLIMMER_GGUF), "
                  "--ref-dir (or GUFO_MUSE_GLIMMER_Q4_REFERENCE) and "
                  "GUFO_MUSE_GLIMMER_TOKENIZER must be set; skipped\n";
     return 77;
   }
-  fs::path reference = ref_env;
+  fs::path reference = ref_env ? ref_env : "";
   if (!fs::is_directory(reference))
     reference = reference.parent_path();
   const fs::path capture_path = reference / "capture.safetensors";
@@ -367,7 +385,10 @@ int Main(int argc, char** argv) {
     return 77;
   }
   const fs::path draft_file = *draft_variable;
-  for (const auto& needed : {capture_path, prompts_path, draft_file})
+  std::vector<fs::path> inputs{prompts_path, draft_file};
+  if (!args.bench)
+    inputs.push_back(capture_path);
+  for (const auto& needed : inputs)
     if (!fs::exists(needed)) {
       std::cout << needed.filename().string() << " is missing; skipped\n";
       return 77;
@@ -451,10 +472,14 @@ int Main(int argc, char** argv) {
           if (max == 0)
             plain = run.ids;
           Print(name, max, run, run.ids == plain, profiled);
+          Expect(!run.ids.empty() && run.ids == plain,
+                 std::string(name) + ": empty or mismatched generated IDs");
+          if (max && plain.size() > 1)
+            Expect(run.counters.drafted > 0, std::string(name) + ": no drafts");
         }
       }
     }
-    return 0;
+    return failures ? 1 : 0;
   }
 
   // D1 on the frozen prompts, per route; every drafted run against the

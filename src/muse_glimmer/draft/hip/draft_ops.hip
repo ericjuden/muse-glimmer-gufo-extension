@@ -12,8 +12,10 @@
 #include <stdexcept>
 #include <string>
 
+#include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/hip/numerics.hpp"
 
 namespace muse_glimmer::draft_ops {
 namespace {
@@ -132,7 +134,198 @@ __global__ void BlockAttentionKernel(const float* q, const void* k_cache,
   out[(r * q_heads + h) * dim + t] = acc / l;
 }
 
+// Meta's DFlash-2 stores the small projections and codebooks in BF16.
+// One wave projects up to four positions through the same weight row.
+using C = DflashConfig;
+using Bf16 = std::uint16_t;
+using numerics::ReadBf16;
+constexpr unsigned kWave = 32;
+
+__device__ float WaveSum(float x) {
+  for (int d = 16; d; d >>= 1)
+    x += __shfl_xor(x, d, kWave);
+  return x;
+}
+
+__global__ void Bf16ProjectionKernel(const Bf16* weights, const float* x,
+                                     float* out, unsigned rows, unsigned width,
+                                     unsigned outputs) {
+  const unsigned lane = threadIdx.x % kWave;
+  const unsigned col = blockIdx.x * 4 + threadIdx.x / kWave;
+  const unsigned first = blockIdx.y * 4;
+  if (col >= outputs)
+    return;
+  float acc[4] = {};
+  for (unsigned j = lane; j < width; j += kWave) {
+    const float w = ReadBf16(weights[col * width + j]);
+#pragma unroll
+    for (unsigned r = 0; r < 4; ++r)
+      if (first + r < rows)
+        acc[r] += w * x[(first + r) * width + j];
+  }
+  for (unsigned r = 0; r < 4 && first + r < rows; ++r) {
+    const float dot = WaveSum(acc[r]);
+    if (lane == 0)
+      out[(first + r) * outputs + col] = dot;
+  }
+}
+
+// Convolutions are local to the proposal block. Both sides of a branch
+// reuse coefficients projected from that branch's pre-normalized input.
+__global__ void ConvKernel(const float* x, const float* base,
+                           const float* coeff, float* out, unsigned width,
+                           unsigned side) {
+  const unsigned row = blockIdx.y;
+  const unsigned ch = blockIdx.x * blockDim.x + threadIdx.x;
+  if (ch >= width)
+    return;
+  const unsigned group = ch / C::kGroup;
+  const unsigned groups = width / C::kGroup;
+  float sum = 0;
+  for (unsigned t = 0; t < C::kTaps && t <= row; ++t) {
+    const unsigned k = side * C::kTaps + t;
+    const float weight =
+        base[k * width + ch] + coeff[(row * 2 * C::kTaps + k) * groups + group];
+    sum += weight * x[(row - t) * width + ch];
+  }
+  out[row * width + ch] = sum;
+}
+
+struct Candidate {
+  float score;
+  int id;
+};
+
+__device__ Candidate Better(Candidate a, Candidate b) {
+  return a.id == 0x7fffffff || b.score > a.score ||
+                 (b.score == a.score && b.id < a.id)
+             ? b
+             : a;
+}
+
+__device__ Candidate WaveBest(Candidate a) {
+  for (int d = 16; d; d >>= 1)
+    a = Better(a, {__shfl_xor(a.score, d, kWave), __shfl_xor(a.id, d, kWave)});
+  return a;
+}
+
+// Reduce the vocabulary in 2048-id tiles, then reduce their 16 winners
+// using the same launch geometry. Each id participates in exactly one tile.
+constexpr unsigned kThreads = 256;
+constexpr unsigned kItems = 8;
+constexpr unsigned kTileIds = kThreads * kItems;
+constexpr unsigned kTiles = (C::kVocab + kTileIds - 1) / kTileIds;
+static_assert(kTiles * C::kTopK <= kTileIds);
+static_assert((kTiles + 1) * C::kTopK == kSelectorScratch);
+
+__global__ void TopKernel(const float* logits, const int* ids, int* result) {
+  const unsigned row = blockIdx.y;
+  const unsigned t = threadIdx.x;
+  const Candidate none{-INFINITY, 0x7fffffff};
+  const unsigned count = ids ? kTiles * C::kTopK : C::kVocab;
+  Candidate local[kItems];
+#pragma unroll
+  for (unsigned i = 0; i < kItems; ++i) {
+    const unsigned j = blockIdx.x * kTileIds + t + i * kThreads;
+    local[i] = none;
+    if (j < count) {
+      const int id = ids ? ids[row * count + j] : static_cast<int>(j);
+      if (id >= 0 && id < static_cast<int>(C::kVocab))
+        local[i] = {logits[row * C::kVocab + id], id};
+    }
+  }
+  __shared__ Candidate shared[kThreads / kWave];
+  for (unsigned k = 0; k < C::kTopK; ++k) {
+    Candidate best = none;
+#pragma unroll
+    for (unsigned i = 0; i < kItems; ++i)
+      best = Better(best, local[i]);
+    best = WaveBest(best);
+    if (t % kWave == 0)
+      shared[t / kWave] = best;
+    __syncthreads();
+    best = WaveBest(t % kWave < kThreads / kWave ? shared[t % kWave] : none);
+    __syncthreads();
+    if (t == 0)
+      result[(row * gridDim.x + blockIdx.x) * C::kTopK + k] = best.id;
+#pragma unroll
+    for (unsigned i = 0; i < kItems; ++i)
+      if (local[i].id == best.id)
+        local[i] = none;
+  }
+}
+
+// Greedy walk: only the selected predecessor contributes to the next row.
+// One wave per candidate computes its rank-256 interaction with the
+// predecessor and the projected hidden state, then adds the raw head score.
+__global__ void SelectKernel(const float* logits, const int* candidates,
+                             const float* gate, const Bf16* prev,
+                             const Bf16* next, int anchor, unsigned rows,
+                             int* result) {
+  __shared__ Candidate scores[C::kTopK];
+  __shared__ int predecessor;
+  const unsigned t = threadIdx.x;
+  const unsigned lane = t % kWave;
+  const unsigned k = t / kWave;
+  if (t == 0)
+    predecessor = anchor;
+  __syncthreads();
+  for (unsigned r = 0; r < rows; ++r) {
+    const int id = candidates[r * C::kTopK + k];
+    float sum = 0;
+    for (unsigned j = lane; j < C::kRank; j += kWave)
+      sum += (ReadBf16(prev[predecessor * C::kRank + j]) *
+              gate[r * C::kRank + j]) *
+             ReadBf16(next[id * C::kRank + j]);
+    const float dot = WaveSum(sum);
+    if (lane == 0)
+      scores[k] = {logits[r * C::kVocab + id] + dot, id};
+    __syncthreads();
+    if (t == 0) {
+      Candidate best = scores[0];
+      for (unsigned j = 1; j < C::kTopK; ++j)
+        best = Better(best, scores[j]);
+      predecessor = best.id;
+      result[r] = best.id;
+    }
+    __syncthreads();
+  }
+}
+
 }  // namespace
+
+void Bf16Projection(const void* weights, const float* x, float* out,
+                    unsigned rows, unsigned width, unsigned outputs,
+                    hipStream_t stream) {
+  const dim3 grid((outputs + 3) / 4, (rows + 3) / 4);
+  Bf16ProjectionKernel<<<grid, 4 * kWave, 0, stream>>>(
+      static_cast<const Bf16*>(weights), x, out, rows, width, outputs);
+  CheckLaunch("DFlash-2 projection");
+}
+
+void DynamicConv(const float* x, const float* base, const float* coeff,
+                 float* out, unsigned rows, unsigned width, unsigned side,
+                 hipStream_t stream) {
+  ConvKernel<<<dim3((width + 255) / 256, rows), 256, 0, stream>>>(
+      x, base, coeff, out, width, side);
+  CheckLaunch("DFlash-2 convolution");
+}
+
+void Select(const float* logits, const float* gate, const void* prev,
+            const void* next, int anchor, unsigned rows, int* scratch,
+            int* result, hipStream_t stream) {
+  int* candidates = scratch + rows * kTiles * C::kTopK;
+  TopKernel<<<dim3(kTiles, rows), kThreads, 0, stream>>>(logits, nullptr,
+                                                         scratch);
+  CheckLaunch("DFlash-2 tile top-k");
+  TopKernel<<<dim3(1, rows), kThreads, 0, stream>>>(logits, scratch,
+                                                    candidates);
+  CheckLaunch("DFlash-2 row top-k");
+  SelectKernel<<<1, kWave * C::kTopK, 0, stream>>>(
+      logits, candidates, gate, static_cast<const Bf16*>(prev),
+      static_cast<const Bf16*>(next), anchor, rows, result);
+  CheckLaunch("DFlash-2 selector");
+}
 
 void RopeNeox(float* values, std::size_t rows, std::size_t heads,
               std::size_t dim, std::size_t row_stride, std::size_t start,

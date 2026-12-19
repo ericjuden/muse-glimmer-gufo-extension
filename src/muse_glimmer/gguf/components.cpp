@@ -44,10 +44,15 @@ FileHeader KindOf(const gufo::core::GgufReader& reader) {
     header.kind = FileKind::kMain;
   else if (header.architecture == kDrafterArchitecture)
     header.kind = FileKind::kDrafter;
-  else if (header.architecture == kProjectorArchitecture &&
-           reader.GetMetadataString("clip.projector_type").value_or("") ==
-               kProjectorType)
-    header.kind = FileKind::kProjector;
+  else if (header.architecture == kProjectorArchitecture) {
+    const auto type =
+        reader.GetMetadataString("clip.vision.projector_type")
+            .value_or(
+                reader.GetMetadataString("clip.projector_type").value_or(""));
+    header.projector15 = type == kProjectorType15;
+    if (header.projector15 || type == kProjectorType)
+      header.kind = FileKind::kProjector;
+  }
   return header;
 }
 
@@ -195,12 +200,20 @@ ModelInfo ReadModelInfo(const fs::path& file) {
         break;
     }
   }
-  info.model_id = ModelIdFor(info.census);
   info.tensor_count = reader->GetTensors().size();
   info.vocabulary =
       reader->GetMetadataStringArray("tokenizer.ggml.tokens").size();
   info.context_length = static_cast<std::size_t>(
       reader->GetMetadataUint64("muse-glimmer.context_length").value_or(0));
+  // 1.5 has the same architecture key as 1.0. Only Meta's uniform
+  // Q4_K layout gets the released id, never a mixed third-party quant.
+  if (info.context_length == kContext15) {
+    info.model_id = info.census.q4_k == 418 && info.tensor_count == 731
+                        ? kModelId15
+                        : kModelIdOther;
+  } else {
+    info.model_id = ModelIdFor(info.census);
+  }
   const auto bos = reader->GetMetadataUint32("tokenizer.ggml.bos_token_id");
   const auto eos = reader->GetMetadataUint32("tokenizer.ggml.eos_token_id");
   const auto eot = reader->GetMetadataUint32("tokenizer.ggml.eot_token_id");
@@ -280,6 +293,10 @@ Components Discover(const ComponentRequest& request) {
         RequireFile(*request.mmproj, FileKind::kProjector, "--muse-mmproj");
   else
     result.mmproj = FindBeside(directory, FileKind::kProjector, main);
+  if (result.mmproj && ReadHeader(*result.mmproj).projector15 !=
+                           (result.model.context_length == kContext15))
+    throw std::invalid_argument(
+        "Muse-Glimmer projector version does not match the model");
   result.tokenizer_dir = ResolveTokenizer(request.tokenizer, directory);
   if (result.dflash) {
     std::error_code size_ec;

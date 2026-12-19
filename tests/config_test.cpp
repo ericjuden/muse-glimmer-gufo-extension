@@ -60,9 +60,10 @@ bool Accepts(const std::string& text) {
   }
 }
 
-bool AcceptsGeneration(const std::string& text) {
+bool AcceptsGeneration(const std::string& text,
+                       const muse_glimmer::TextConfig& model = {}) {
   try {
-    (void)muse_glimmer::ParseGenerationConfig(j::parse(text));
+    (void)muse_glimmer::ParseGenerationConfig(j::parse(text), model);
     return true;
   } catch (const std::invalid_argument&) {
     return false;
@@ -118,6 +119,36 @@ int main(int argc, char** argv) try {
               generation.eos[1] == 200008 && generation.top_k == 64 &&
               generation.top_p == 0.95 && generation.temperature == 1.0,
           "generation defaults");
+
+  // The text length, padding and vision fields change together in 1.5.
+  // Build its exact metadata delta from the original release fixture.
+  const auto long_context = Replace(official, "131072", "1048576");
+  const auto padded = Replace(long_context, "\"pad_token_id\": null",
+                              "\"pad_token_id\": 200018");
+  const auto v15 = Replace(
+      padded, "\"vision_config\": {",
+      R"("vision_config": {"use_ij_pos_encoding": true, "video_compression_ratio": 4,)");
+  const auto newer = muse_glimmer::ParseConfig(j::parse(v15));
+  Require(!config.text.IsV15() && newer.text.IsV15() &&
+              newer.text.max_positions == 1048576,
+          "model generations");
+  Require(!Accepts(long_context) && !Accepts(padded) &&
+              !Accepts(Replace(v15, "1048576", "131072")) &&
+              !Accepts(Replace(v15, "200018", "200017")) &&
+              !Accepts(Replace(v15, "\"use_ij_pos_encoding\": true",
+                               "\"use_ij_pos_encoding\": false")) &&
+              !Accepts(Replace(v15, "\"video_compression_ratio\": 4",
+                               "\"video_compression_ratio\": 2")),
+          "mixed or invalid 1.5 configuration accepted");
+  const auto generation15 =
+      Replace(generation_text, "\"max_length\": 131072,", "");
+  Require(!AcceptsGeneration(generation15) &&
+              !AcceptsGeneration(generation_text, newer.text),
+          "mixed generation metadata accepted");
+  Require(
+      muse_glimmer::ParseGenerationConfig(j::parse(generation15), newer.text)
+              .max_length == newer.text.max_positions,
+      "1.5 generation length from text configuration");
 
   const std::vector<Mutation> mutations = {
       {"text hidden size", "\"hidden_size\": 6656", "\"hidden_size\": 6144",
@@ -207,10 +238,14 @@ int main(int argc, char** argv) try {
       {"bos", "\"bos_token_id\": 200000", "\"bos_token_id\": 2", true},
   };
   Require(AcceptsGeneration(generation_text), "generation config refused");
-  for (const auto& m : generation_mutations)
+  for (const auto& m : generation_mutations) {
+    Require(!AcceptsGeneration(
+                Replace(generation15, m.needle, m.with, m.unique), newer.text),
+            std::string("1.5 generation mutation accepted: ") + m.name);
     Require(!AcceptsGeneration(
                 Replace(generation_text, m.needle, m.with, m.unique)),
             std::string("generation mutation accepted: ") + m.name);
+  }
 
   std::cout << "muse_glimmer.config ok: " << mutations.size() << " config and "
             << generation_mutations.size() << " generation mutations refused\n";

@@ -22,6 +22,10 @@ MemoryPlan PlanMemory(const DflashConfig& c, std::uint64_t weight_bytes,
       f * (kChunkRows * c.feature_width() + 2 * kChunkRows * c.hidden +
            2 * kChunkRows * c.kv_width() + kBlockRows * c.hidden +
            2 * kBlockRows * c.q_width() + 2 * kBlockRows * c.ffn);
+  // DFlash-2 projects to a private 16-row logits buffer and shares the
+  // feature scratch with the convolution and selector kernels.
+  if (c.dflash2)
+    plan.activations += f * kBlockRows * c.kVocab;
   return plan;
 }
 

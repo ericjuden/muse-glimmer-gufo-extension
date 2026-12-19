@@ -44,6 +44,10 @@ std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
     const auto files = DflashFiles::Open(*components.dflash, error);
     if (!files)
       return nullptr;
+    if (files->config().dflash2 !=
+        (components.model.context_length == kContext15))
+      throw std::invalid_argument(
+          "Muse-Glimmer drafter version does not match the model");
     const auto taps = files->config().TapLayers();
     if (!std::equal(taps.begin(), taps.end(), std::begin(kDrafterTapLayers),
                     std::end(kDrafterTapLayers)))

@@ -5,7 +5,6 @@
 // header of the released dflash-kquant.gguf; without the variable the real
 // part exits 77 (skipped).
 #include "muse_glimmer/draft/dflash_files.hpp"
-#include "tests/support/muse_files_env.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +15,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -109,6 +110,9 @@ void TestTiny(const std::filesystem::path& directory) {
   wrong.blocks = 3;
   ExpectRefusal(file, wrong, "dflash.block_count", "block count");
   wrong = TinyConfig();
+  wrong.dflash2 = true;
+  ExpectRefusal(file, wrong, "dflash2", "DFlash-2 expected for legacy drafter");
+  wrong = TinyConfig();
   wrong.mask_token_id = 8;
   ExpectRefusal(file, wrong, "mask_token_id", "mask id");
   wrong = TinyConfig();
@@ -165,7 +169,8 @@ void TestReal() {
   Require(c.blocks == 5 && c.hidden == 6656 && c.ffn == 19968 &&
               c.heads == 32 && c.kv_heads == 8 && c.head_dim == 128 &&
               c.block_size == 16 && c.sliding_window == 2048 &&
-              c.mask_token_id == 201818 && c.tensor_count == 58,
+              c.mask_token_id == 201818 &&
+              c.tensor_count == (c.dflash2 ? 81U : 58U),
           "released drafter values");
   const auto taps = c.TapLayers();
   Require((taps == std::vector<std::uint32_t>{1, 13, 25, 37, 49}),
@@ -178,27 +183,49 @@ void TestReal() {
               files->output_norm().type == GgmlType::kF32 &&
               files->output_norm().in == 6656,
           "norm vectors");
+  if (c.dflash2) {
+    Require(files->predecessor().type == GgmlType::kBF16 &&
+                files->predecessor().in == 256 &&
+                files->predecessor().out == 202048 &&
+                files->successor().type == GgmlType::kBF16 &&
+                files->successor().bytes == files->predecessor().bytes &&
+                files->selector_hidden().type == GgmlType::kBF16 &&
+                files->selector_hidden().in == 6656 &&
+                files->selector_hidden().out == 256,
+            "DFlash-2 rank and codebooks");
+    ExpectRefusal(file, DflashConfig{}, "dflash2",
+                  "legacy expected for DFlash-2");
+  }
   for (std::size_t i = 0; i < files->blocks().size(); ++i) {
     const auto& b = files->blocks()[i];
-    Require(b.attn_q.type == GgmlType::kQ4_K &&
-                b.attn_k.type == GgmlType::kQ4_K &&
-                b.attn_output.type == GgmlType::kQ4_K &&
-                b.attn_v.type == GgmlType::kQ6_K &&
-                b.ffn_gate.type == GgmlType::kQ4_K &&
-                b.ffn_up.type == GgmlType::kQ4_K &&
-                b.ffn_down.type == GgmlType::kQ6_K,
-            "block " + std::to_string(i) + " tensor types");
+    const auto value_type = c.dflash2 ? GgmlType::kQ4_K : GgmlType::kQ6_K;
+    if (c.dflash2) {
+      for (const auto* base : {&b.attn_conv_base, &b.ffn_conv_base})
+        Require(base->type == GgmlType::kF32 && base->bytes == 6656 * 2 * 2 * 4,
+                "DFlash-2 input/output convolution bases");
+      for (const auto* proj : {&b.attn_conv_proj, &b.ffn_conv_proj})
+        Require(proj->type == GgmlType::kBF16 && proj->in == 6656 &&
+                    proj->out == 1664,
+                "DFlash-2 convolution projection");
+    }
+    Require(
+        b.attn_q.type == GgmlType::kQ4_K && b.attn_k.type == GgmlType::kQ4_K &&
+            b.attn_output.type == GgmlType::kQ4_K &&
+            b.attn_v.type == value_type && b.ffn_gate.type == GgmlType::kQ4_K &&
+            b.ffn_up.type == GgmlType::kQ4_K && b.ffn_down.type == value_type,
+        "block " + std::to_string(i) + " tensor types");
     Require(b.attn_q.out == 4096 && b.attn_k.out == 1024 &&
                 b.attn_v.out == 1024 && b.attn_output.in == 4096 &&
                 b.ffn_gate.out == 19968 && b.ffn_down.in == 19968 &&
                 b.attn_q_norm.in == 128,
             "block " + std::to_string(i) + " tensor shapes");
   }
-  // Sum of the 58 tensor sizes read from the header with gguf-py.
-  Require(files->tensor_bytes() == 1618131968ULL,
+  // Sum of the tensor sizes read independently from the released headers.
+  Require(files->tensor_bytes() == (c.dflash2 ? 1870902272ULL : 1618131968ULL),
           "tensor bytes " + std::to_string(files->tensor_bytes()));
-  std::cout << "released drafter: 58 tensors, " << files->tensor_bytes()
-            << " bytes, block size " << c.block_size << "\n";
+  std::cout << "released drafter: " << c.tensor_count << " tensors, "
+            << files->tensor_bytes() << " bytes, block size " << c.block_size
+            << "\n";
 }
 
 }  // namespace

@@ -132,6 +132,27 @@ void Offline(const fs::path& fixtures) {
               index.total_size == 59553253376ULL,
           "index totals");
 
+  // The 1.5 index omits total_parameters. Preserve the 1.0 check and
+  // independently derive the count from the same shapes for 1.5.
+  auto v15 = config;
+  v15.text.max_positions = muse_glimmer::TextConfig::kV15MaxPositions;
+  auto omitted = index_text;
+  const std::string count = R"("total_parameters": 29776626688,)";
+  omitted.erase(omitted.find(count), count.size());
+  Require(Refuses([&] {
+            (void)muse_glimmer::ParseIndex(j::parse(omitted), config);
+          }),
+          "missing 1.0 parameter count accepted");
+  const auto index15 = muse_glimmer::ParseIndex(j::parse(omitted), v15);
+  Require(index15.total_size == index.total_size &&
+              index15.total_parameters == index.total_parameters,
+          "1.5 index totals");
+  auto wrong = index_text;
+  wrong.replace(wrong.find("29776626688"), 11, "29776626689");
+  Require(
+      Refuses([&] { (void)muse_glimmer::ParseIndex(j::parse(wrong), v15); }),
+      "invalid 1.5 parameter count accepted");
+
   // The real headers agree with the inventory, tensor by tensor.
   auto first = LoadHeader(fixtures, 1);
   auto second = LoadHeader(fixtures, 2);

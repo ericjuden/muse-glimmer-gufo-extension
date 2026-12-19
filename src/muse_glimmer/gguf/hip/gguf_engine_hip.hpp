@@ -41,12 +41,13 @@
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
-#include "muse_glimmer/gguf/round_profile.hpp"
-
 #include "muse_glimmer/gguf/gguf_profile.hpp"
 #include "muse_glimmer/gguf/prefill_route.hpp"
+#include "muse_glimmer/gguf/round_profile.hpp"
 
 namespace muse_glimmer {
+
+struct GgufDeviceTensor;
 
 struct GgufEngineOptions {
   // Positions the K/V cache holds: 1..32768, default 8192.
@@ -163,11 +164,15 @@ public:
   // alone on `input` (rows x hidden FP32, positions 0 to rows - 1), the
   // layer's output rows returned. Needs an empty engine (Length() == 0);
   // call Reset() before using the engine for anything else.
-  std::vector<float> ReplayLayer(std::size_t layer, std::span<const float> input,
+  std::vector<float> ReplayLayer(std::size_t layer,
+                                 std::span<const float> input,
                                  std::size_t rows);
 
   // DraftHost (gguf/draft_host.hpp).
   std::vector<float> EmbedRows(std::span<const TokenId> ids) override;
+  // Immutable output matrix shared with DFlash-2 on the same device.
+  // The selector consumes unscaled logits, before the target's soft cap.
+  const GgufDeviceTensor& DraftHead() const;
   std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,
                                   std::size_t n_rows) override;
   // The dequantized token_embd rows without the weightless norm: what

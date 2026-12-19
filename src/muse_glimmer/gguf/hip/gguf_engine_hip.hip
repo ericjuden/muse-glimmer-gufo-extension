@@ -850,6 +850,9 @@ std::vector<float> GgufEngine::EmbedRows(std::span<const TokenId> ids) {
 std::vector<float> GgufEngine::RawEmbedRows(std::span<const TokenId> ids) {
   return impl_->EmbedRows(ids, false);
 }
+const GgufDeviceTensor& GgufEngine::DraftHead() const {
+  return impl_->model->Get(GgufRole::kOutput);
+}
 std::vector<TokenId> GgufEngine::HeadArgmax(std::span<const float> normed_rows,
                                             std::size_t n_rows) {
   return impl_->HeadArgmax(normed_rows, n_rows);

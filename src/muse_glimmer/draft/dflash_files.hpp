@@ -1,8 +1,9 @@
-// Binding and validation of the DFlash drafter file (dflash-kquant.gguf).
+// Binding and validation of the DFlash and DFlash-2 drafter files.
 // Own work (MIT). The metadata and tensor names are those of llama.cpp b11719's
 // "dflash" architecture (src/models/dflash.cpp:7-119 and :121-334, MIT); the
 // values checked by default are those read from the released file
-// (docs/MODEL-CONTRACTS.md, "DFlash drafter file").
+// (docs/MODEL-CONTRACTS.md, "DFlash drafter file"). For the 1.5 graph
+// and additional tensors see docs/DFLASH2.md.
 #pragma once
 
 #include <cstddef>
@@ -17,6 +18,15 @@
 namespace muse_glimmer {
 
 struct DflashConfig {
+  // Muse Glimmer 1.5 uses exactly this DFlash-2 topology.
+  static constexpr std::size_t kVocab = 202048;
+  static constexpr std::size_t kRank = 256;
+  static constexpr std::size_t kTopK = 16;
+  static constexpr std::size_t kGroup = 16;
+  static constexpr std::size_t kTaps = 2;
+  bool dflash2 = false;
+  std::size_t dynamic_width() const { return 2 * kTaps * (hidden / kGroup); }
+
   std::uint32_t blocks = 5;       // dflash.block_count
   std::uint32_t hidden = 6656;    // dflash.embedding_length
   std::uint32_t ffn = 19968;      // dflash.feed_forward_length
@@ -52,6 +62,7 @@ struct DflashTensor {
 };
 
 struct DflashBlock {
+  DflashTensor attn_conv_base, attn_conv_proj, ffn_conv_base, ffn_conv_proj;
   DflashTensor attn_norm, attn_q, attn_k, attn_v, attn_output;
   DflashTensor attn_q_norm, attn_k_norm;
   DflashTensor ffn_norm, ffn_gate, ffn_up, ffn_down;
@@ -63,8 +74,8 @@ public:
   static std::unique_ptr<DflashFiles> Open(const std::filesystem::path& file,
                                            std::string* error);
   // Opens `file` and checks it against `expected` (the tiny test fixture uses
-  // its own values). Everything that changes the graph is refused whatever the
-  // expectation: a causal flag, a convolution or selector, a scale, a soft cap.
+  // its own values). The expectation selects one graph,
+  // either the original DFlash or the 1.5 dynamic-convolution variant.
   static std::unique_ptr<DflashFiles> OpenWithExpectation(
       const std::filesystem::path& file, const DflashConfig& expected,
       std::string* error);
@@ -75,6 +86,9 @@ public:
       const DflashConfig& expected, std::string* error);
 
   const DflashConfig& config() const { return config_; }
+  const DflashTensor& predecessor() const { return predecessor_; }
+  const DflashTensor& successor() const { return successor_; }
+  const DflashTensor& selector_hidden() const { return selector_hidden_; }
   const DflashTensor& fc() const { return fc_; }
   const DflashTensor& enc_output_norm() const { return enc_output_norm_; }
   const DflashTensor& output_norm() const { return output_norm_; }
@@ -92,6 +106,7 @@ private:
   DflashFiles() = default;
   std::unique_ptr<gufo::core::GgufReader> reader_;
   DflashConfig config_;
+  DflashTensor predecessor_, successor_, selector_hidden_;
   DflashTensor fc_, enc_output_norm_, output_norm_;
   std::vector<DflashBlock> blocks_;
   std::size_t tensor_bytes_ = 0;

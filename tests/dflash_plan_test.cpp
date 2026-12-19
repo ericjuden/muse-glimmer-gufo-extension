@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#include "tests/support/muse_files_env.hpp"
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/drafter_plan.hpp"
+#include "tests/support/muse_files_env.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -32,6 +32,7 @@ constexpr std::uint64_t kReleasedTensorBytes = 1'618'131'968ULL;
 
 int main(int argc, char** argv) {
   try {
+    DflashConfig released;
     std::uint64_t weights = kReleasedTensorBytes;
     if (argc > 1 && std::strcmp(argv[1], "--real") == 0) {
       const auto drafter = muse_test::DflashFile();
@@ -43,11 +44,12 @@ int main(int argc, char** argv) {
       std::string error;
       const auto files = DflashFiles::Open(*drafter, &error);
       Require(files != nullptr, "drafter file: " + error);
+      released = files->config();
       weights = files->tensor_bytes();
-      Require(weights == kReleasedTensorBytes,
-              "tensor bytes of the released file");
+      Require(
+          weights == (released.dflash2 ? 1870902272ULL : kReleasedTensorBytes),
+          "tensor bytes of the released file");
     }
-    const DflashConfig released;  // the released drafter's values
     const auto f16 = draft_plan::PlanMemory(released, weights, 8192, false);
     Require(f16.per_position == 20480,
             "binary16 K/V per position is not 20 KiB");
@@ -55,7 +57,14 @@ int main(int argc, char** argv) {
     Require(f16.rope_tables == 2ULL * (8192 + 16) * 64 * 4, "RoPE table bytes");
     // 64 x 33280 + 2 x 64 x 6656 + 2 x 64 x 1024 + 16 x 6656 + 2 x 16 x 4096
     // + 2 x 16 x 19968 floats.
-    Require(f16.activations == 4ULL * 3'989'504, "activation bytes");
+    const auto logits = released.dflash2 ? 16ULL * 202048 * 4 : 0ULL;
+    Require(f16.activations == 4ULL * 3'989'504 + logits, "activation bytes");
+    DflashConfig second;
+    second.dflash2 = true;
+    const auto second_plan =
+        draft_plan::PlanMemory(second, 1870902272ULL, 8192, false);
+    Require(second_plan.activations == 4ULL * (3'989'504 + 16 * 202048),
+            "DFlash-2 head logits are in the memory plan");
     Require(f16.Total() ==
                 weights + f16.kv_cache + f16.rope_tables + f16.activations,
             "total");

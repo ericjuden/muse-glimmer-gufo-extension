@@ -1,7 +1,8 @@
 // Muse-Glimmer-30B configuration contract. Own work (MIT); the accepted values
 // are read from the pinned config.json and generation_config.json of
 // meta-models/Muse-Glimmer-30B at revision
-// 1297fd7dfeac4598948a5d15886968435c81c2b7.
+// 1297fd7dfeac4598948a5d15886968435c81c2b7 and Muse-Glimmer-1.5-30B at
+// 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa.
 #pragma once
 
 #include <array>
@@ -31,7 +32,9 @@ struct TextConfig {
   std::size_t mlp = 19968;
   std::size_t vocab = 202048;
   std::size_t window = 2048;
+  static constexpr std::size_t kV15MaxPositions = 1048576;
   std::size_t max_positions = 131072;
+  bool IsV15() const { return max_positions == kV15MaxPositions; }
   double rms_eps = 1e-5;
   double post_norm_eps = 1e-8;
   double qk_scale_factor = 3.87;
@@ -95,11 +98,13 @@ struct GenerationConfig {
 // or type this extension does not implement. Unknown keys are refused: a new
 // field may mean a new graph.
 Config ParseConfig(const gufo::json::Value& config);
-GenerationConfig ParseGenerationConfig(const gufo::json::Value& generation);
+GenerationConfig ParseGenerationConfig(const gufo::json::Value& generation,
+                                       const TextConfig& text = {});
 
 gufo::json::Value ReadJson(const std::filesystem::path& path);
 Config ReadConfig(const std::filesystem::path& directory);
-GenerationConfig ReadGenerationConfig(const std::filesystem::path& directory);
+GenerationConfig ReadGenerationConfig(const std::filesystem::path& directory,
+                                      const TextConfig& text);
 
 // Cheap discovery probe: true when <directory>/config.json is accepted.
 bool ProbeModel(std::string_view directory);

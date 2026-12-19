@@ -10,6 +10,21 @@
 
 namespace muse_glimmer::draft_ops {
 
+// DFlash-2. Select needs this many scratch ints per row and one result id.
+inline constexpr std::size_t kSelectorScratch = 1600;
+
+void Bf16Projection(const void* weights, const float* x, float* out,
+                    unsigned rows, unsigned width, unsigned outputs,
+                    hipStream_t stream);
+
+void DynamicConv(const float* x, const float* base, const float* coeff,
+                 float* out, unsigned rows, unsigned width, unsigned side,
+                 hipStream_t stream);
+
+void Select(const float* logits, const float* gate, const void* prev,
+            const void* next, int anchor, unsigned rows, int* scratch,
+            int* result, hipStream_t stream);
+
 // NEOX rotary embedding (pairs (i, i + dim/2); llama.cpp
 // LLAMA_ROPE_TYPE_NEOX, which the dflash architecture uses,
 // src/llama-model.cpp:3624-3630), in place on values [rows][heads][dim] with

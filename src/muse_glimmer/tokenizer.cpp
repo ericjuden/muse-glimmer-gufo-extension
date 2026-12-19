@@ -119,8 +119,16 @@ Json Context(const gufo::ext::ChatRequest& request, bool generation,
   Json context = Json::object();
   context["add_generation_prompt"] = generation;
   context["current_date"] = date.empty() ? LocalDate() : std::string(date);
-  if (const char* strength = Strength(request))
+  // The releases read different variables. Leave both unset for each
+  // template's native default (high in 1.0, xhigh in 1.5).
+  if (const char* strength = Strength(request)) {
     context["reasoning_strength"] = std::string(strength);
+    const auto effort = request.reasoning.effort;
+    const bool xhigh = request.reasoning.enabled != false &&
+                       (effort == gufo::ReasoningEffort::kXHigh ||
+                        effort == gufo::ReasoningEffort::kMax);
+    context["reasoning_effort"] = std::string(xhigh ? "xhigh" : strength);
+  }
   Json messages = Json::array();
   for (const auto& message : request.messages) {
     if (message.role == gufo::ext::ChatRole::kTool ||

@@ -647,7 +647,8 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
                                    ? "Muse-Glimmer engine could not be created"
                                    : engine_error);
     RunnerSetup setup;
-    setup.model_id = "muse-glimmer-30b";
+    setup.model_id = files->config().text.IsV15() ? "muse-glimmer-1.5-30b"
+                                                  : "muse-glimmer-30b";
     setup.state_abi = kStateAbi;
     setup.vocabulary = files->config().text.vocab;
     for (const auto id : files->generation().eos)
@@ -655,6 +656,9 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
     setup.sampling = SamplingDefaultsFor(files->generation());
     setup.weight_bytes = Bf16WeightBytes(*files);
     setup.identity_bytes = files->total_tensor_bytes();
+    // Both BF16 releases have exactly the same inventory and byte count.
+    if (files->config().text.IsV15())
+      setup.identity_extra = "\nrelease=1.5";
     auto tokenizer = std::make_unique<Tokenizer>(options.model_path);
     std::string image_error;
     setup.image_hook = CreateImageHook(*files, *engine, &image_error);
@@ -741,7 +745,7 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     // The sampling defaults are those of the model's generation_config.json
     // (temperature 1.0, top_p 0.95, top_k 64), which the GGUF does not carry.
     setup.sampling = SamplingDefaultsFor(GenerationConfig{});
-    // Image input: the released BF16 tower fed from mmproj-kquant.gguf (null,
+    // Image input: the BF16 tower fed from a matching projector GGUF (null,
     // with the reason in image_error, without the file or in a text-only
     // build).
     if (components.mmproj) {
@@ -751,12 +755,14 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     } else {
       setup.image_error =
           "Muse-Glimmer image input needs the vision projector "
-          "(mmproj-kquant.gguf, option --muse-mmproj) beside the model";
+          "beside the model or supplied with --muse-mmproj";
     }
     setup.weight_bytes =
         static_cast<std::size_t>(components.model.tensor_bytes);
     setup.identity_bytes =
         static_cast<std::size_t>(components.model.tensor_bytes);
+    if (components.model.context_length == gguf::kContext15)
+      setup.identity_extra = "\nrelease=1.5";
     if (components.dflash) {
       std::uint64_t drafter_state = 0;
       std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(

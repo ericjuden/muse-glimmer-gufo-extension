@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "muse_glimmer",
-  "version": "0.4.1",
-  "api_version": ">= 0.3.111, < 0.3.112",
+  "version": "0.5.0",
+  "api_version": ">= 0.3.111, < 0.3.117",
   "packages": [
     {"nix": "rocmPackages.clr"},
     {"nix": "rocmPackages.hipblas"},
@@ -24,6 +24,7 @@
         "safetensors:MuseGlimmerForConditionalGeneration"
       ],
       "model_ids": [
+        "muse-glimmer-1.5-30b",
         "muse-glimmer-30b"
       ],
       "target": "gufo_muse_glimmer_hip",
@@ -51,6 +52,7 @@
         "gguf:muse-glimmer"
       ],
       "model_ids": [
+        "muse-glimmer-1.5-30b-int4-q4-k",
         "muse-glimmer-30b-ud-q4-k-xl",
         "muse-glimmer-30b-ud-q6-k-xl",
         "muse-glimmer-30b-gguf"
@@ -69,6 +71,106 @@
     }
   ],
   "models": [
+    {
+      "id": "muse-glimmer-1.5-30b",
+      "provider": "muse_glimmer",
+      "license": "apache-2.0",
+      "description": "Meta Muse Glimmer 1.5 30B BF16 safetensors with text and image input",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B",
+            "revision": "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa"
+          },
+          "include": [
+            "LICENSE",
+            "README.md",
+            "USAGE_POLICY.md",
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model-00001-of-00012.safetensors",
+            "model-00002-of-00012.safetensors",
+            "model-00003-of-00012.safetensors",
+            "model-00004-of-00012.safetensors",
+            "model-00005-of-00012.safetensors",
+            "model-00006-of-00012.safetensors",
+            "model-00007-of-00012.safetensors",
+            "model-00008-of-00012.safetensors",
+            "model-00009-of-00012.safetensors",
+            "model-00010-of-00012.safetensors",
+            "model-00011-of-00012.safetensors",
+            "model-00012-of-00012.safetensors",
+            "model.safetensors.index.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-int4-q4-k",
+      "provider": "muse_glimmer_gguf",
+      "license": "apache-2.0",
+      "description": "Meta Muse Glimmer 1.5 30B INT4 Q4_K with matching DFlash-2 and vision projector",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa"
+          },
+          "include": [
+            "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+          ]
+        },
+        {
+          "role": "dflash",
+          "option": "--muse-dflash",
+          "install": "default",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa"
+          },
+          "include": [
+            "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+          ]
+        },
+        {
+          "role": "mmproj",
+          "option": "--muse-mmproj",
+          "install": "default",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa"
+          },
+          "include": [
+            "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"
+          ]
+        },
+        {
+          "role": "tokenizer",
+          "option": "--muse-tokenizer",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B",
+            "revision": "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa"
+          },
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
     {
       "id": "muse-glimmer-30b",
       "provider": "muse_glimmer",
@@ -839,8 +941,8 @@
     ]
   },
   "docs": {
-    "title": "Muse-Glimmer-30B",
-    "inputs": "Original BF16 safetensors, or the unsloth UD-Q4_K_XL and UD-Q6_K_XL GGUF files; text and image input, generation on the GPU",
+    "title": "Muse Glimmer 1.5 and 1.0 30B",
+    "inputs": "Muse Glimmer 1.5 INT4 Q4_K with DFlash-2, BF16 for both generations, and the original UD-Q4_K_XL and UD-Q6_K_XL files. Text and image input on gfx1151.",
     "guide": "docs/STATUS.md"
   }
 }

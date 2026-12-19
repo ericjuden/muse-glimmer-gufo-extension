@@ -67,8 +67,6 @@ void Expect(const std::string& key, T got, T want) {
 // has none of them; a file that does is a different drafter.
 void RefuseVariants(const core::GgufReader& reader, std::uint32_t head_dim) {
   static const char* const kAbsent[] = {
-      "dflash.conv_kernel_size",        "dflash.conv_group_size",
-      "dflash.selector_rank",           "dflash.selector_top_k",
       "dflash.attention.scale",         "dflash.attention.value_scale",
       "dflash.embedding_scale",         "dflash.logit_scale",
       "dflash.final_logit_softcapping", "dflash.rope.dimension_sections",
@@ -127,6 +125,19 @@ DflashConfig ReadConfig(const core::GgufReader& reader) {
   for (const auto v : pattern)
     if (v == 0)
       Fail("a block without a sliding window is not supported");
+  if (reader.FindMetadata("dflash.conv_kernel_size") ||
+      reader.FindMetadata("dflash.conv_group_size") ||
+      reader.FindMetadata("dflash.selector_rank") ||
+      reader.FindMetadata("dflash.selector_top_k")) {
+    c.dflash2 = true;
+    const auto check = [&](const char* key, std::size_t value) {
+      Expect<std::size_t>(key, RequireU32(reader, key), value);
+    };
+    check("dflash.conv_kernel_size", c.kTaps);
+    check("dflash.conv_group_size", c.kGroup);
+    check("dflash.selector_rank", c.kRank);
+    check("dflash.selector_top_k", c.kTopK);
+  }
   c.tensor_count = static_cast<std::size_t>(reader.GetTensorCount());
   RefuseVariants(reader, c.head_dim);
   return c;
@@ -151,6 +162,7 @@ void CheckConfig(const DflashConfig& got, const DflashConfig& want) {
                         want.mask_token_id);
   if (got.target_layers != want.target_layers)
     Fail("dflash.target_layers differ from the expected layer inputs");
+  Expect<bool>("dflash2", got.dflash2, want.dflash2);
   Expect<std::size_t>("tensor count", got.tensor_count, want.tensor_count);
   // Consistency of the values themselves (they hold for any expectation).
   if (got.heads == 0 || got.kv_heads == 0 || got.heads % got.kv_heads != 0)
@@ -226,7 +238,19 @@ std::vector<std::uint32_t> DflashConfig::TapLayers() const {
 
 std::unique_ptr<DflashFiles> DflashFiles::Open(
     const std::filesystem::path& file, std::string* error) {
-  return OpenWithExpectation(file, DflashConfig{}, error);
+  std::string open_error;
+  auto reader = core::GgufReader::OpenFile(file, &open_error);
+  if (!reader) {
+    if (error)
+      *error = "cannot read the DFlash file: " + open_error;
+    return nullptr;
+  }
+  DflashConfig expected;
+  if (reader->FindMetadata("dflash.selector_rank")) {
+    expected.dflash2 = true;
+    expected.tensor_count = 81;
+  }
+  return Bind(std::move(reader), expected, error);
 }
 
 std::unique_ptr<DflashFiles> DflashFiles::OpenWithExpectation(
@@ -255,6 +279,27 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
 
     std::set<std::string> seen;
     const std::uint64_t h = c.hidden;
+    // The DFlash-2 codebooks and projections are BF16, the convolution
+    // bases are F32 [hidden, taps, 2]. Never reinterpret these as K-quants.
+    const auto extra = [&](const std::string& name, std::size_t in,
+                           std::size_t out, bool base = false) {
+      const auto* t = reader->FindTensor(name);
+      const auto type = base ? GgmlType::kF32 : GgmlType::kBF16;
+      const auto bytes = in * out * (base ? 4 : 2);
+      if (!t || !seen.insert(name).second || t->type != type || !t->sized ||
+          !t->data || t->size_bytes != bytes ||
+          t->dimensions.size() != (base ? 3U : 2U) || t->dimensions[0] != in ||
+          t->dimensions[1] != (base ? c.kTaps : out) ||
+          (base && t->dimensions[2] != 2))
+        Fail("missing or invalid DFlash-2 tensor '" + name + "'");
+      return DflashTensor{type, in, out, t->data, bytes};
+    };
+    if (c.dflash2) {
+      files->predecessor_ =
+          extra("selector_predecessor.weight", c.kRank, c.kVocab);
+      files->successor_ = extra("selector_successor.weight", c.kRank, c.kVocab);
+      files->selector_hidden_ = extra("selector_hidden.weight", h, c.kRank);
+    }
     files->fc_ =
         BindTensor(*reader, "fc.weight", c.feature_width(), h, true, &seen);
     files->enc_output_norm_ =
@@ -264,6 +309,15 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
     for (std::uint32_t b = 0; b < c.blocks; ++b) {
       const std::string p = "blk." + std::to_string(b) + ".";
       DflashBlock block;
+      if (c.dflash2) {
+        block.attn_conv_base =
+            extra(p + "attn_conv_base", h, 2 * c.kTaps, true);
+        block.ffn_conv_base = extra(p + "ffn_conv_base", h, 2 * c.kTaps, true);
+        block.attn_conv_proj =
+            extra(p + "attn_conv_proj.weight", h, c.dynamic_width());
+        block.ffn_conv_proj =
+            extra(p + "ffn_conv_proj.weight", h, c.dynamic_width());
+      }
       block.attn_norm =
           BindTensor(*reader, p + "attn_norm.weight", h, 1, false, &seen);
       block.attn_q =
@@ -289,16 +343,12 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
       files->blocks_.push_back(block);
     }
     // Nothing may be left over: a stray tensor is a different file.
-    for (const auto& tensor : reader->GetTensors())
+    std::size_t total = 0;
+    for (const auto& tensor : reader->GetTensors()) {
       if (!seen.count(std::string(tensor.name)))
         Fail("unexpected tensor '" + std::string(tensor.name) + "'");
-    std::size_t total = files->fc_.bytes + files->enc_output_norm_.bytes +
-                        files->output_norm_.bytes;
-    for (const auto& b : files->blocks_)
-      for (const auto* t : {&b.attn_norm, &b.attn_q, &b.attn_k, &b.attn_v,
-                            &b.attn_output, &b.attn_q_norm, &b.attn_k_norm,
-                            &b.ffn_norm, &b.ffn_gate, &b.ffn_up, &b.ffn_down})
-        total += t->bytes;
+      total += tensor.size_bytes;
+    }
     files->tensor_bytes_ = total;
     files->reader_ = std::move(reader);
     return files;

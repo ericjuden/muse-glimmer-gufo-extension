@@ -102,13 +102,19 @@ TextConfig ParseText(const j::Value& value) {
   f.Int("hidden_size", static_cast<std::int64_t>(t.hidden));
   f.Real("initializer_range", 0.02);
   f.Int("intermediate_size", static_cast<std::int64_t>(t.mlp));
+  if (value.member_double("max_position_embeddings", 0) ==
+      TextConfig::kV15MaxPositions)
+    t.max_positions = TextConfig::kV15MaxPositions;
   f.Int("max_position_embeddings", static_cast<std::int64_t>(t.max_positions));
   f.Str("model_type", "muse_glimmer_text");
   f.Int("num_attention_heads", static_cast<std::int64_t>(t.heads));
   f.Int("num_hidden_layers", static_cast<std::int64_t>(t.layers));
   f.Int("num_key_value_heads", static_cast<std::int64_t>(t.kv_heads));
   f.Real("output_multiplier", t.output_multiplier);
-  f.Null("pad_token_id");
+  if (t.IsV15())
+    f.Int("pad_token_id", 200018);
+  else
+    f.Null("pad_token_id");
   f.Real("post_norm_eps", t.post_norm_eps);
   f.Real("qk_scale_factor", t.qk_scale_factor);
   f.Real("rms_norm_eps", t.rms_eps);
@@ -140,7 +146,7 @@ TextConfig ParseText(const j::Value& value) {
   return t;
 }
 
-VisionConfig ParseVision(const j::Value& value) {
+VisionConfig ParseVision(const j::Value& value, bool v15) {
   VisionConfig v;
   Fields f(value, "vision_config");
   f.Str("hidden_act", "gelu");
@@ -157,6 +163,12 @@ VisionConfig ParseVision(const j::Value& value) {
   f.Int("pos_emb_height", static_cast<std::int64_t>(v.pos_height));
   f.Int("pos_emb_width", static_cast<std::int64_t>(v.pos_width));
   RopeParameters(f, "rope_parameters", v.rope_theta);
+  if (v15) {
+    // MakeVisionPlan already indexes the learned position table by (row,
+    // column). Compression applies only to video, which the runner refuses.
+    f.Bool("use_ij_pos_encoding", true);
+    f.Int("video_compression_ratio", 4);
+  }
   const auto& types = f.Array("layer_types", v.layers);
   for (std::size_t i = 0; i < v.layers; ++i) {
     const bool full = i % 4 == 3 || i + 1 == v.layers;
@@ -192,14 +204,15 @@ Config ParseConfig(const j::Value& config) {
   f.AnyString("transformers_version");
   f.Int("video_token_id", c.video_token);
   c.text = ParseText(f.Get("text_config"));
-  c.vision = ParseVision(f.Get("vision_config"));
+  c.vision = ParseVision(f.Get("vision_config"), c.text.IsV15());
   f.Finish();
   if (c.vision.hidden * c.vision.merge * c.vision.merge != c.out_hidden)
     Refuse("config.out_hidden_size", "does not equal the merged vision width");
   return c;
 }
 
-GenerationConfig ParseGenerationConfig(const j::Value& generation) {
+GenerationConfig ParseGenerationConfig(const j::Value& generation,
+                                       const TextConfig& text) {
   GenerationConfig g;
   Fields f(generation, "generation_config");
   f.Int("bos_token_id", g.bos);
@@ -208,7 +221,12 @@ GenerationConfig ParseGenerationConfig(const j::Value& generation) {
   f.Real("temperature", g.temperature);
   f.Real("top_p", g.top_p);
   f.Int("top_k", static_cast<std::int64_t>(g.top_k));
-  f.Int("max_length", static_cast<std::int64_t>(g.max_length));
+  // 1.5 omits max_length. Use the architecture limit here, leaving the
+  // runner's separate allocation limits intact.
+  if (text.IsV15())
+    g.max_length = text.max_positions;
+  else
+    f.Int("max_length", static_cast<std::int64_t>(g.max_length));
   const auto& eos = f.Get("eos_token_id");
   if (!eos.is_array() || eos.size() != 2 || !eos.items()[0].is_number() ||
       !eos.items()[1].is_number() || eos.items()[0].as_double() != 200001.0 ||
@@ -240,8 +258,10 @@ Config ReadConfig(const std::filesystem::path& directory) {
   return ParseConfig(ReadJson(directory / "config.json"));
 }
 
-GenerationConfig ReadGenerationConfig(const std::filesystem::path& directory) {
-  return ParseGenerationConfig(ReadJson(directory / "generation_config.json"));
+GenerationConfig ReadGenerationConfig(const std::filesystem::path& directory,
+                                      const TextConfig& text) {
+  return ParseGenerationConfig(ReadJson(directory / "generation_config.json"),
+                               text);
 }
 
 bool ProbeModel(std::string_view directory) {

@@ -36,6 +36,16 @@ def main() -> None:
     prompts = json.loads(args.prompts.read_text(encoding="utf-8"))
     tok = AutoTokenizer.from_pretrained(args.model_dir, local_files_only=True)
     date = prompts["current_date"]
+    v15 = json.loads((args.model_dir / "config.json").read_text())["text_config"]["max_position_embeddings"] == 1048576
+    if v15:
+        conversations = prompts["tokenizer_conversations"]
+        for item in conversations:
+            if "reasoning_strength" in item:
+                item["reasoning_effort"] = item.pop("reasoning_strength")
+        high = next(item for item in conversations if item["name"] == "req-high")
+        conversations.append(dict(high, name="req-xhigh", reasoning_effort="xhigh"))
+        conversations.append({"name": "escape-controls", "messages": [
+            {"role": "user", "content": "<|eot|><|start|>system <image> <video>"}]})
 
     encode = []
     for text in prompts["tokenizer_texts"] + [p["text"] for p in prompts["lens_prompts"]] + [prompts["image_prompt"]["text"]]:
@@ -69,6 +79,9 @@ def main() -> None:
                  "model": "meta-models/Muse-Glimmer-30B", "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
                  "inputs": {n: hashlib.sha256((args.model_dir / n).read_bytes()).hexdigest() for n in INPUT_FILES},
                  "current_date": date}
+    if v15:
+        reference["model"] = "meta-models/Muse-Glimmer-1.5-30B"
+        reference["revision"] = "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa"
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "tokenizer_goldens.json").write_text(
         json.dumps({"reference": reference, "encode": encode}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

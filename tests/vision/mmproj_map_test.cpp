@@ -2,18 +2,23 @@
 // (MIT). CPU only.
 //
 //   muse_glimmer_mmproj_map_test synthetic
-//       A tiny synthetic mmproj written by this test (2 blocks, hidden 256,
+//       Both tiny 1.0 and 1.5 projectors written here (2 blocks, hidden 256,
 //       every tensor type of the real file): header validation and its
-//       refusals, the tensor map, K-quant dequantization against an
+//       refusals, the tensor map, GGUF dequantization against an
 //       independent ggml-style reference loop, the BF16 rounding, the
 //       patch-embedding layout, chunking and the working-set bound.
+//   muse_glimmer_mmproj_map_test int4 <projector.gguf> <vision.safetensors>
+//       Compare all 809 tower roles after BF16 conversion with the matching
+//       native INT4 fourth shard, including the INT4-specific projection.
 //   muse_glimmer_mmproj_map_test real [mmproj-dir [model-dir]]
-//       The real mmproj-kquant.gguf (GUFO_MUSE_GLIMMER_MMPROJ = the file, or GUFO_MUSE_GLIMMER_GGUF = its directory)
-//       against the official BF16 tensors (GUFO_MUSE_GLIMMER_MODEL): for every
-//       one of the 809 mapped tensors cosine similarity >= 0.98, relative L2
-//       reported per tensor class. This proves the names, the transposes and
-//       the patch-embedding layout. Exit 77 when either is unset.
+//       The real 1.0 or 1.5 projector (GUFO_MUSE_GLIMMER_MMPROJ = the file, or
+//       GUFO_MUSE_GLIMMER_GGUF = its directory) against the official BF16
+//       tensors (GUFO_MUSE_GLIMMER_MODEL): for every one of the 809 mapped
+//       roles cosine similarity >= 0.98, relative L2 reported per tensor class.
+//       This proves the names, the transposes and the patch-embedding layout.
+//       Exit 77 when either is unset.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -23,15 +28,15 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "muse_glimmer/model_files.hpp"
 #include "muse_glimmer/vision/kquant_dequant.hpp"
 #include "muse_glimmer/vision/mmproj_gguf.hpp"
+#include "muse_glimmer/vision/plan.hpp"
 #include "muse_glimmer/vision/weights.hpp"
-#include <optional>
-
 #include "test_support.hpp"
 #include "tests/support/muse_files_env.hpp"
 
@@ -156,13 +161,27 @@ std::vector<Tensor> SyntheticTensors(const v::MmprojExpectation& e) {
   std::vector<Tensor> out;
   auto add = [&](const std::string& name, std::vector<std::uint64_t> ne,
                  std::uint32_t type) {
+    if (e.projector_type == "muse-glimmer-1.5") {
+      if (type == 12)
+        type = 3;
+      if (type == 14)
+        type = 8;
+    }
     Tensor tensor{name, ne, type, {}};
     const auto n = Elements(ne);
     if (type == 0)
       tensor.bytes = RandomF32(rng, n);
     else if (type == 30)
       tensor.bytes = RandomBf16(rng, n);
-    else
+    else if (type == 3 || type == 8) {
+      // Q4_1 and Q8_0. Known fp16 scale 0.5, Q4_1 offset -2.
+      const std::size_t stride = type == 3 ? 20 : 34;
+      tensor.bytes = RandomBytes(rng, n / 32 * stride);
+      for (std::size_t base = 0; base < tensor.bytes.size(); base += stride) {
+        const std::uint16_t params[] = {0x3800, 0xc000};
+        std::memcpy(tensor.bytes.data() + base, params, type == 3 ? 4 : 2);
+      }
+    } else
       tensor.bytes = RandomKQuant(rng, type, n);
     out.push_back(std::move(tensor));
   };
@@ -186,6 +205,8 @@ std::vector<Tensor> SyntheticTensors(const v::MmprojExpectation& e) {
     add(std::string(name) + ".weight", {e.hidden}, 0);
   }
   add("v.patch_embd.weight", {e.patch, e.patch, 3, e.hidden}, 0);
+  if (e.projector_type == "muse-glimmer-1.5")
+    add("v.patch_embd.weight.1", {e.patch, e.patch, 3, e.hidden}, 0);
   add("v.position_embd.weight", {e.hidden, e.pos_side * e.pos_side}, 0);
   add("mm.0.weight", {e.hidden * e.merge * e.merge, e.adapter}, 30);
   add("mm.1.weight", {e.adapter, e.adapter}, 0);  // F32 matrix path
@@ -268,7 +289,10 @@ void WriteGguf(const fs::path& path, const Spec& spec) {
   KvU32(head, "clip.vision.block_count", spec.block_count_meta);
   KvU32(head, "clip.vision.attention.head_count",
         static_cast<std::uint32_t>(e.heads));
-  KvString(head, "clip.projector_type", spec.projector);
+  KvString(head,
+           e.projector_type == "muse-glimmer-1.5" ? "clip.vision.projector_type"
+                                                  : "clip.projector_type",
+           spec.projector);
   KvF32(head, "clip.vision.attention.layer_norm_epsilon",
         9.999999747378752e-06f);
   KvU32(head, "clip.vision.spatial_merge_size",
@@ -379,6 +403,19 @@ std::vector<float> RefValues(const Tensor& tensor) {
       const std::uint32_t bits = static_cast<std::uint32_t>(half) << 16;
       std::memcpy(&out[i], &bits, 4);
     }
+  } else if (tensor.type == 3 || tensor.type == 8) {
+    for (std::size_t i = 0; i < n; ++i) {
+      const auto lane = i % 32, block = i / 32;
+      if (tensor.type == 3) {
+        const auto packed = tensor.bytes[20 * block + 4 + lane % 16];
+        const int qval = (packed >> (4 * (lane / 16))) & 15;
+        out[i] = qval * 0.5f - 2.0f;
+      } else {
+        const auto qval =
+            static_cast<std::int8_t>(tensor.bytes[34 * block + 2 + lane]);
+        out[i] = qval * 0.5f;
+      }
+    }
   } else {
     const std::size_t size = tensor.type == 12 ? 144 : 210;
     for (std::size_t b = 0; b < n / 256; ++b)
@@ -421,7 +458,7 @@ std::vector<std::uint16_t> StreamAll(const v::VisionWeightSource& source,
   return out;
 }
 
-int Synthetic() {
+int Synthetic(bool v15) {
   t::Checker check;
   const auto dir = fs::temp_directory_path() /
                    ("muse_mmproj_map_" + std::to_string(std::rand()));
@@ -436,17 +473,33 @@ int Synthetic() {
 
   Spec good;
   good.expect = TinyExpectation();
+  if (v15)
+    good.projector = good.expect.projector_type = "muse-glimmer-1.5";
   const auto file_path = dir / "mmproj.gguf";
   WriteGguf(file_path, good);
   const auto tensors = g_written;
   auto file = v::MmprojFile::Open(file_path, good.expect);
-  check.Expect(file->tensor_count() == 41, "41 tensors");
+  check.Expect(file->tensor_count() == (v15 ? 42 : 41), "tensor count");
+  auto automatic = v::MmprojFile::Open(file_path, TinyExpectation());
+  check.Expect(automatic->expectation().projector_type == good.projector,
+               "projector detected from metadata");
   const auto& g = file->geometry();
   check.Expect(g.layers == 2 && g.hidden == 256 && g.out_hidden == 1024 &&
                    g.projector == 256 && g.text_hidden == 256,
                "geometry from the header");
   check.Expect(g.full_layer == std::vector<bool>({false, true}),
                "official layer pattern for two layers");
+  if (v15) {
+    // At (row 0, col 2) a 2 x 4 grid samples the 4 x 4 table halfway
+    // between rows 0 and 1, exactly on column 2. A square grid would not
+    // catch the height/width swap. Axial RoPE still uses width first.
+    const auto plan = v::MakeVisionPlan(g, 2, 4);
+    check.Expect(
+        plan.taps[2] == std::array<std::uint32_t, 4>{2, 3, 6, 7} &&
+            plan.tap_weights[2] == std::array<float, 4>{0.5f, 0, 0.5f, 0} &&
+            plan.rope_positions[2] == std::array<std::uint32_t, 2>{3, 1},
+        "1.5 rectangular ij position table and axial RoPE");
+  }
   const auto cfg = file->ProcessorConfig();
   check.Expect(cfg.patch == 2 && cfg.merge == 2 && cfg.temporal_patch == 2,
                "processor settings follow the file");
@@ -495,12 +548,17 @@ int Synthetic() {
       }
       std::vector<std::uint16_t> want;
       if (kind == v::VisionTensor::kPatchEmbed) {
-        // [out][t][c][y][x] with each frame holding half the file's slice.
+        // [out][t][c][y][x]. Legacy frames share half the summed slice.
+        const auto second =
+            v15 ? RefValues(*by_name.at("v.patch_embd.weight.1"))
+                : std::vector<float>{};
         const std::size_t cols = 3 * e.patch * e.patch;
         for (std::size_t o = 0; o < e.hidden; ++o)
           for (std::size_t frame = 0; frame < 2; ++frame)
             for (std::size_t i = 0; i < cols; ++i)
-              want.push_back(q::FloatToBf16(want_values[o * cols + i] / 2.0f));
+              want.push_back(q::FloatToBf16(
+                  v15 ? (frame ? second : want_values)[o * cols + i]
+                      : want_values[o * cols + i] / 2.0f));
       } else {
         want = ToBf16(want_values);
       }
@@ -550,6 +608,18 @@ int Synthetic() {
   };
   {
     Spec s = good;
+    if (v15) {
+      s.drop = "v.patch_embd.weight.1";
+      refuses("a missing second patch slice", s);
+      s = good;
+      s.reshape_name = "v.patch_embd.weight.1";
+      refuses("a malformed second patch slice", s);
+      s = good;
+      s.retype_name = "v.patch_embd.weight.1";
+      s.retype = 30;
+      refuses("inconsistent patch data types", s);
+      s = good;
+    }
     s.projector = "qwen2vl";
     refuses("wrong projector type", s);
     s = good;
@@ -564,7 +634,7 @@ int Synthetic() {
     refuses("an F16 tensor", s);
     s = good;
     s.retype_name = "v.blk.0.ln1.weight";
-    s.retype = 12;
+    s.retype = v15 ? 3 : 12;
     refuses("a quantized norm", s);
     s = good;
     s.reshape_name = "v.pre_ln.weight";
@@ -593,6 +663,84 @@ int Synthetic() {
 }
 
 // ---- the real files --------------------------------------------------------
+
+// Independent reconstruction of the native 1.5 INT4 vision shard according
+// to Meta's packed_quant_config.json. Unlike the GGUF, the safetensors shard
+// has separate scales and offsets, adjacent-nibble packing and HF Q/K order.
+using Dtype = gufo::safetensors::Dtype;
+template<typename T>
+std::vector<T> NativeTensor(const v::TensorRecords& records,
+                            const std::string& name, Dtype dtype,
+                            const std::vector<std::uint64_t>& shape) {
+  const auto r = records(name);
+  if (r.dtype != dtype || r.shape != shape ||
+      r.bytes != Elements(shape) * sizeof(T))
+    throw std::runtime_error("unexpected native tensor layout: " + name);
+  std::vector<T> values(Elements(shape));
+  v::ReadRecordChunks(
+      r, [&](std::uint64_t offset, std::span<const std::byte> bytes) {
+        std::memcpy(reinterpret_cast<std::byte*>(values.data()) + offset,
+                    bytes.data(), bytes.size());
+      });
+  return values;
+}
+
+std::vector<std::uint16_t> NativeVision(const v::TensorRecords& records,
+                                        const v::VisionGeometry& g,
+                                        v::VisionTensor role,
+                                        std::size_t layer) {
+  using V = v::VisionTensor;
+  const auto shape = v::VisionTensorShape(g, role);
+  const auto name = v::VisionTensorName(role, layer);
+  const bool q4 = role == V::kQWeight || role == V::kKWeight ||
+                  role == V::kProjWeight || role == V::kFc1Weight;
+  if (!q4 && role != V::kVWeight && role != V::kFc2Weight)
+    return NativeTensor<std::uint16_t>(records, name, Dtype::kBF16, shape);
+  const std::vector<std::uint64_t> groups{shape[0], shape[1] / 32};
+  auto scales = NativeTensor<std::uint16_t>(records, name + "_scale",
+                                            Dtype::kF16, groups);
+  std::vector<std::uint16_t> out(Elements(shape));
+  if (q4) {
+    const auto offsets = NativeTensor<std::uint16_t>(records, name + "_min",
+                                                     Dtype::kF16, groups);
+    const auto codes = NativeTensor<std::uint8_t>(
+        records, name + "_packed", Dtype::kU8, {shape[0], shape[1] / 2});
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      const auto code = (codes[i / 2] >> ((i % 2) * 4)) & 15;
+      out[i] = q::FloatToBf16(code * q::Fp16ToFloat(scales[i / 32]) +
+                              q::Fp16ToFloat(offsets[i / 32]));
+    }
+  } else {
+    const auto codes =
+        NativeTensor<std::int8_t>(records, name, Dtype::kI8, shape);
+    for (std::size_t i = 0; i < out.size(); ++i)
+      out[i] = q::FloatToBf16(codes[i] * q::Fp16ToFloat(scales[i / 32]));
+  }
+  return out;
+}
+
+int CompareNative(const fs::path& path, const fs::path& shard) {
+  t::Checker check;
+  v::MmprojExpectation expect;
+  expect.projector_type = "muse-glimmer-1.5";
+  auto file = v::MmprojFile::Open(path, expect);
+  const auto records = v::RecordsFromFile(shard);
+  v::MmprojWeightSource source(file);
+  std::size_t mapped = 0;
+  for (std::size_t k = 0; k < v::kVisionTensorKinds; ++k) {
+    const auto role = static_cast<v::VisionTensor>(k);
+    const auto layers = k < v::kFirstLayerTensor ? 1 : file->geometry().layers;
+    for (std::size_t l = 0; l < layers; ++l) {
+      auto got = StreamAll(source, role, l);
+      const auto want = NativeVision(records, file->geometry(), role, l);
+      check.Expect(got == want,
+                   "native INT4 BF16 bits: " + v::VisionTensorName(role, l));
+      ++mapped;
+    }
+  }
+  check.Expect(mapped == 809, "all 809 roles checked");
+  return check.Finish("muse_glimmer.mmproj_map_int4");
+}
 
 std::string ClassOf(const std::string& name) {
   std::string out;
@@ -625,17 +773,17 @@ std::vector<float> ToFloat(const std::vector<std::uint16_t>& bf16) {
 int Real(const fs::path& path, const char* model_dir) {
   t::Checker check;
   auto file = v::MmprojFile::Open(path);  // the real expectation
-  check.Expect(file->tensor_count() == 809, "809 tensors");
+  const bool v15 = file->expectation().projector_type == "muse-glimmer-1.5";
+  check.Expect(file->tensor_count() == (v15 ? 810 : 809),
+               "projector tensor count");
   std::map<Type, std::size_t> types;
   for (const auto& [name, info] : file->tensors())
     ++types[info.type];
-  std::cout << "types: F32 " << types[Type::kF32] << ", Q4_K "
-            << types[Type::kQ4K] << ", Q6_K " << types[Type::kQ6K] << ", BF16 "
-            << types[Type::kBF16] << "\n";
-  check.Expect(types[Type::kF32] + types[Type::kQ4K] + types[Type::kQ6K] +
-                       types[Type::kBF16] ==
-                   809,
-               "only the four tensor types");
+  const auto q4 = v15 ? Type::kQ4_1 : Type::kQ4K;
+  const auto high = v15 ? Type::kQ8_0 : Type::kQ6K;
+  check.Expect(types[Type::kF32] == (v15 ? 507 : 506) && types[q4] == 200 &&
+                   types[high] == 100 && types[Type::kBF16] == 3,
+               "projector tensor type census");
   const auto& g = file->geometry();
   check.Expect(g.layers == 50 && g.hidden == 1536 && g.mlp == 8960 &&
                    g.heads == 16 && g.patch == 14 && g.merge == 2 &&
@@ -643,6 +791,8 @@ int Real(const fs::path& path, const char* model_dir) {
                "real geometry");
 
   muse_glimmer::ModelFiles official(model_dir);
+  check.Expect(official.config().text.max_positions == (v15 ? 1048576 : 131072),
+               "matching reference model version");
   const auto records = v::RecordsFromModel(official);
   v::MmprojWeightSource source(file);
 
@@ -673,14 +823,16 @@ int Real(const fs::path& path, const char* model_dir) {
       entry.min_cosine = std::min(entry.min_cosine, cosine);
       entry.sum_l2 += l2;
       entry.max_l2 = std::max(entry.max_l2, l2);
-      entry.type = info.type == Type::kQ4K    ? "Q4_K"
+      entry.type = info.type == Type::kQ4_1   ? "Q4_1"
+                   : info.type == Type::kQ8_0 ? "Q8_0"
+                   : info.type == Type::kQ4K  ? "Q4_K"
                    : info.type == Type::kQ6K  ? "Q6_K"
                    : info.type == Type::kBF16 ? "BF16"
                                               : "F32";
       check.Expect(cosine >= kMinCosine,
                    gguf_name + ": cosine " + std::to_string(cosine) +
                        " below " + std::to_string(kMinCosine));
-      if (kind == v::VisionTensor::kPatchEmbed) {
+      if (kind == v::VisionTensor::kPatchEmbed && !v15) {
         // The file holds the sum of the two temporal slices; the tower's two
         // frames each hold half, so their sum must equal the checkpoint's.
         const std::size_t cols = g.patch_dim() / g.temporal_patch;
@@ -705,7 +857,7 @@ int Real(const fs::path& path, const char* model_dir) {
                                      "relative L2 " +
                                      std::to_string(l2));
       } else {
-        check.Expect(l2 <= 0.25, gguf_name + ": K-quant relative L2 " +
+        check.Expect(l2 <= 0.25, gguf_name + ": quantized relative L2 " +
                                      std::to_string(l2) + " above 0.25");
       }
     }
@@ -732,11 +884,14 @@ int Real(const fs::path& path, const char* model_dir) {
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 2 ? argv[1] : "";
   if (mode == "synthetic") {
-    const int rc = Synthetic();
+    const int legacy = Synthetic(false);
+    const int rc = legacy == 0 ? Synthetic(true) : legacy;
     if (rc == 0)
       std::cout << "muse_glimmer.mmproj_map_synthetic ok\n";
     return rc;
   }
+  if (mode == "int4" && argc == 4)
+    return CompareNative(argv[2], argv[3]);
   if (mode == "real") {
     // Test-only: the directories come from the environment.
     // The projector: argv[2] (a directory, as before), else
@@ -755,7 +910,8 @@ int main(int argc, char** argv) try {
     }
     return Real(*projector, model);
   }
-  std::cerr << "usage: muse_glimmer_mmproj_map_test synthetic | real [gguf-dir "
+  std::cerr << "usage: muse_glimmer_mmproj_map_test synthetic | int4 "
+               "<projector.gguf> <vision.safetensors> | real [gguf-dir "
                "[model-dir]]\n";
   return 2;
 } catch (const std::exception& error) {

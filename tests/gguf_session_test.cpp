@@ -181,6 +181,26 @@ void TestModelIds() {
 void TestDiscovery() {
   namespace g = gguf;
   TestModelIds();
+  {
+    Dir dir("version");
+    WriteSet(dir.path, false, true, true);
+    auto meta = MainMeta();
+    meta.push_back({"muse-glimmer.context_length", "", 1048576, 0});
+    WriteGguf(dir.path / "main.gguf", meta);
+    const auto discover = [&] {
+      return g::Discover({dir.path.string(), {}, {}, {}});
+    };
+    RequireThrows(discover, "projector version", "1.0 projector with 1.5");
+    WriteGguf(dir.path / "mmproj-kquant.gguf",
+              {{"general.architecture", "clip", {}, 0},
+               {"clip.vision.projector_type", "muse-glimmer-1.5", {}, 0}});
+    const auto found = discover();
+    Require(found.mmproj && found.model.context_length == g::kContext15 &&
+                found.model.model_id == g::kModelIdOther,
+            "1.5 projector and neutral id for unrecognized weights");
+    WriteGguf(dir.path / "main.gguf", MainMeta());
+    RequireThrows(discover, "projector version", "1.5 projector with 1.0");
+  }
   {  // A directory with everything beside the model.
     Dir dir("all");
     WriteSet(dir.path, true, true, true);

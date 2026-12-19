@@ -1,4 +1,4 @@
-// Muse-Glimmer vision weights from mmproj-kquant.gguf. Own work (MIT); see
+// Muse-Glimmer vision weights from projector GGUFs. Own work (MIT); see
 // mmproj_gguf.hpp for the mapping and the format references.
 #include "mmproj_gguf.hpp"
 
@@ -137,6 +137,10 @@ std::uint64_t TypeBytes(Type type, std::uint64_t elements) {
       return elements * 4;
     case Type::kBF16:
       return elements * 2;
+    case Type::kQ4_1:
+      return elements / 32 * 20;
+    case Type::kQ8_0:
+      return elements / 32 * sizeof(gufo_quant::block_q8_0);
     case Type::kQ4K:
       return elements / 256 * kquant::kQ4KBlockBytes;
     case Type::kQ6K:
@@ -155,6 +159,10 @@ const char* TypeName(std::uint32_t type) {
       return "F32";
     case 1:
       return "F16";
+    case 3:
+      return "Q4_1";
+    case 8:
+      return "Q8_0";
     case 12:
       return "Q4_K";
     case 14:
@@ -374,6 +382,15 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
       Refuse("a metadata key appears twice");
   }
 
+  const bool split_patch = meta.contains("clip.vision.projector_type");
+  if (split_patch && meta.contains("clip.projector_type"))
+    Refuse("ambiguous projector type");
+  const auto projector = Text(
+      meta, split_patch ? "clip.vision.projector_type" : "clip.projector_type");
+  if (projector != (split_patch ? "muse-glimmer-1.5" : "muse-glimmer") ||
+      (!expect.projector_type.empty() && projector != expect.projector_type))
+    Refuse("unexpected projector type " + projector);
+
   struct Pending {
     MmprojTensorInfo info;
     std::uint64_t relative = 0;
@@ -390,9 +407,11 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
     for (std::uint32_t d = 0; d < dims; ++d)
       p.info.ne.push_back(r.Pod<std::uint64_t>());
     const auto type = r.Pod<std::uint32_t>();
-    if (type != 0 && type != 12 && type != 14 && type != 30)
+    const bool packed =
+        split_patch ? (type == 3 || type == 8) : (type == 12 || type == 14);
+    if (type != 0 && type != 30 && !packed)
       Refuse("tensor " + p.info.name + " is " + TypeName(type) + " (" +
-             std::to_string(type) + "); only Q4_K, Q6_K, F32 and BF16 occur");
+             std::to_string(type) + "), unsupported for " + projector);
     p.info.type = static_cast<Type>(type);
     p.relative = r.Pod<std::uint64_t>();
     pending.push_back(std::move(p));
@@ -410,9 +429,6 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
   if (Text(meta, "general.architecture") != "clip")
     Refuse("general.architecture is " + Text(meta, "general.architecture") +
            ", expected clip");
-  if (Text(meta, "clip.projector_type") != expect.projector_type)
-    Refuse("clip.projector_type is " + Text(meta, "clip.projector_type") +
-           ", expected " + expect.projector_type);
   ExpectNumber(meta, "clip.has_vision_encoder", 1);
   ExpectNumber(meta, "clip.vision.block_count",
                static_cast<double>(expect.layers));
@@ -452,6 +468,7 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
   auto out = std::shared_ptr<MmprojFile>(new MmprojFile());
   out->path_ = file;
   out->expect_ = expect;
+  out->expect_.projector_type = projector;
   auto& g = out->geometry_;
   g.layers = expect.layers;
   g.hidden = expect.hidden;
@@ -473,8 +490,10 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
   ValidateGeometry(g);
 
   // ---- tensors ----
-  const std::uint64_t want_count =
-      expect.tensor_count ? expect.tensor_count : 16 * expect.layers + 9;
+  const std::uint64_t want_count = 16 * expect.layers + (split_patch ? 10 : 9);
+  if (expect.tensor_count && expect.tensor_count != want_count)
+    Refuse("tensor count incompatible with projector type");
+  out->expect_.tensor_count = want_count;
   if (tensor_count != want_count)
     Refuse(std::to_string(tensor_count) + " tensors, expected " +
            std::to_string(want_count));
@@ -483,11 +502,15 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
     for (const auto d : info.ne)
       if (d == 0)
         Refuse("tensor " + info.name + " has an empty dimension");
-    if (IsKQuant(info.type) && info.ne[0] % kquant::kBlockElements != 0)
+    const auto block =
+        IsKQuant(info.type)
+            ? kquant::kBlockElements
+            : (info.type == Type::kQ4_1 || info.type == Type::kQ8_0 ? 32 : 1);
+    if (info.ne[0] % block != 0)
       Refuse("tensor " + info.name + " is " +
              TypeName(static_cast<std::uint32_t>(info.type)) +
              " with row length " + std::to_string(info.ne[0]) +
-             ", not a multiple of 256");
+             ", not a multiple of " + std::to_string(block));
     info.bytes = TypeBytes(info.type, info.elements());
     if (p.relative % alignment != 0)
       Refuse("tensor " + info.name + " is not aligned");
@@ -512,7 +535,8 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
     if (vector_role && at->second.type != Type::kF32 &&
         at->second.type != Type::kBF16)
       Refuse("tensor " + name + " is quantized but is a bias or norm");
-    if (tensor == VisionTensor::kPatchEmbed && IsKQuant(at->second.type))
+    if (tensor == VisionTensor::kPatchEmbed && at->second.type != Type::kF32 &&
+        at->second.type != Type::kBF16)
       Refuse("the patch embedding must be F32 or BF16");
   };
   for (std::size_t k = 0; k < kFirstLayerTensor; ++k)
@@ -520,7 +544,13 @@ std::shared_ptr<const MmprojFile> MmprojFile::Open(
   for (std::size_t l = 0; l < g.layers; ++l)
     for (std::size_t k = kFirstLayerTensor; k < kVisionTensorKinds; ++k)
       check(static_cast<VisionTensor>(k), l);
-  // 16 per block + 9 = every tensor of the file is accounted for above.
+  if (split_patch) {
+    const auto& first = out->Find(VisionTensor::kPatchEmbed, 0);
+    const auto& second = out->Find("v.patch_embd.weight.1");
+    if (first.ne != second.ne || first.type != Type::kF32 ||
+        second.type != Type::kF32)
+      Refuse("expected two matching F32 patch embedding slices");
+  }
   return out;
 }
 
@@ -540,7 +570,7 @@ std::uint64_t MmprojWeightSource::Bytes(VisionTensor tensor,
   std::uint64_t elements = 1;
   for (const auto d : VisionTensorShape(file_->geometry(), tensor))
     elements *= d;
-  // The file's patch embedding holds one temporal slice (see the header).
+  // Each patch tensor holds one temporal slice (see the header).
   const std::uint64_t file_elements =
       info.elements() * (tensor == VisionTensor::kPatchEmbed
                              ? file_->geometry().temporal_patch
@@ -589,16 +619,21 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
   if (permute_elements && cols % head_dim != 0)
     Refuse("tensor " + info.name + " is not a whole number of heads");
   const std::uint64_t out_cols = patch ? cols * g.temporal_patch : cols;
+  const auto* second =
+      patch && file_->expectation().projector_type == "muse-glimmer-1.5"
+          ? &file_->Find("v.patch_embd.weight.1")
+          : nullptr;
   const std::uint64_t packed_row = TypeBytes(info.type, cols);
+  const std::uint64_t read_row = second ? 2 * packed_row : packed_row;
   const std::uint64_t out_row = out_cols * 2;
   std::uint64_t per_chunk = std::max<std::uint64_t>(
-      1, std::min({rows, chunk_bytes_ / packed_row, chunk_bytes_ / out_row}));
+      1, std::min({rows, chunk_bytes_ / read_row, chunk_bytes_ / out_row}));
   if (permute_rows)  // whole heads per chunk
     per_chunk = std::min(
         rows, std::max<std::uint64_t>(1, per_chunk / head_dim) * head_dim);
   // reserve() first: resize() alone may grow the capacity geometrically.
-  packed_.reserve(static_cast<std::size_t>(per_chunk * packed_row));
-  packed_.resize(static_cast<std::size_t>(per_chunk * packed_row));
+  packed_.reserve(static_cast<std::size_t>(per_chunk * read_row));
+  packed_.resize(static_cast<std::size_t>(per_chunk * read_row));
   out_.reserve(static_cast<std::size_t>(per_chunk * out_row));
   out_.resize(static_cast<std::size_t>(per_chunk * out_row));
   row_.reserve(static_cast<std::size_t>(cols));
@@ -616,6 +651,9 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
     const auto n = std::min(per_chunk, rows - first);
     PreadExact(fd.fd, packed_.data(), n * packed_row,
                info.offset + first * packed_row, info.name);
+    if (second)
+      PreadExact(fd.fd, packed_.data() + n * packed_row, n * packed_row,
+                 second->offset + first * packed_row, second->name);
     auto* out = reinterpret_cast<std::uint16_t*>(out_.data());
     for (std::uint64_t r = 0; r < n; ++r) {
       const std::uint64_t source_row = permute_rows ? qk_source(r) : r;
@@ -638,6 +676,12 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
             std::memcpy(&row[i], &bits, 4);
           }
           break;
+        case Type::kQ4_1:
+          kquant::DequantizeQ4_1(src, row, static_cast<std::size_t>(cols));
+          break;
+        case Type::kQ8_0:
+          gufo_quant::DequantizeQ8_0(src, row, static_cast<std::size_t>(cols));
+          break;
         case Type::kQ4K:
           kquant::DequantizeQ4K(src, row, static_cast<std::size_t>(cols));
           break;
@@ -645,7 +689,13 @@ void MmprojWeightSource::Stream(VisionTensor tensor, std::size_t layer,
           kquant::DequantizeQ6K(src, row, static_cast<std::size_t>(cols));
           break;
       }
-      if (patch) {
+      if (second) {
+        for (std::uint64_t i = 0; i < cols; ++i)
+          dst[i] = kquant::FloatToBf16(row[i]);
+        std::memcpy(row, src + n * packed_row, packed_row);
+        for (std::uint64_t i = 0; i < cols; ++i)
+          dst[cols + i] = kquant::FloatToBf16(row[i]);
+      } else if (patch) {
         // The file's single temporal slice is the sum of the tower's frames.
         const float share = 1.0f / static_cast<float>(g.temporal_patch);
         for (std::uint64_t t = 0; t < g.temporal_patch; ++t)

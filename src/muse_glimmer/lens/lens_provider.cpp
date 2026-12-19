@@ -66,9 +66,9 @@ bool ResolveArtifact(std::string_view model_root, std::string* error) {
     if (!std::filesystem::is_directory(std::filesystem::path(model_root), ec))
       return fail("not a Muse-Glimmer model directory: " +
                   std::string(model_root));
-    if (!ProbeModel(model_root))
-      return fail(std::string(model_root) +
-                  ": config.json is not a Muse-Glimmer-30B configuration");
+    if (ReadConfig(std::filesystem::path(model_root)).text.IsV15())
+      return fail(
+          "the original Muse-Glimmer Jacobian lens is incompatible with 1.5");
     return true;
   } catch (const std::exception& e) {
     return fail(e.what());
@@ -86,6 +86,9 @@ std::unique_ptr<gufo::ext::DecisionRunner> CreateRunner(
     const ModelFiles files(
         dir);  // validates the config, index and shard headers
     const TextConfig& text = files.config().text;
+    if (text.IsV15())
+      throw std::invalid_argument(
+          "the original Muse-Glimmer Jacobian lens is incompatible with 1.5");
 
     // Cheap checks first: the lens file and the tokenizer, before 57 GB moves.
     const auto* given = gufo::ext::FindOption<std::string>(

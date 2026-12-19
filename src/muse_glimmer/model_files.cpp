@@ -239,8 +239,12 @@ IndexMap ParseIndex(const gufo::json::Value& index, const Config& config) {
   if (metadata) {
     if (!metadata->is_object())
       Bad("index metadata is not an object");
-    if (metadata->member_double("total_parameters", -1.0) !=
-            static_cast<double>(parameters) ||
+    // The 12-shard 1.5 index publishes total_size only. Validate any
+    // advertised count against the inventory, as for the original index.
+    const bool require_count =
+        !config.text.IsV15() || metadata->find("total_parameters");
+    if ((require_count && metadata->member_double("total_parameters", -1.0) !=
+                              static_cast<double>(parameters)) ||
         metadata->member_double("total_size", -1.0) !=
             static_cast<double>(result.total_size))
       Bad("index metadata totals differ from the expected tensor sizes");
@@ -283,7 +287,7 @@ void CheckShardHeader(const Config& config, const IndexMap& index,
 ModelFiles::ModelFiles(std::filesystem::path directory)
     : directory_(std::move(directory)),
       config_(ReadConfig(directory_)),
-      generation_(ReadGenerationConfig(directory_)) {
+      generation_(ReadGenerationConfig(directory_, config_.text)) {
   const auto index_path = directory_ / "model.safetensors.index.json";
   if (!std::filesystem::exists(index_path))
     Bad("model.safetensors.index.json is missing");

@@ -16,6 +16,9 @@ inline constexpr const char* kMainArchitecture = "muse-glimmer";
 inline constexpr const char* kDrafterArchitecture = "dflash";
 inline constexpr const char* kProjectorArchitecture = "clip";
 inline constexpr const char* kProjectorType = "muse-glimmer";
+inline constexpr const char* kProjectorType15 = "muse-glimmer-1.5";
+inline constexpr const char* kModelId15 = "muse-glimmer-1.5-30b-int4-q4-k";
+inline constexpr std::size_t kContext15 = 1048576;
 // Model ids of the two released unsloth files (extension.json); the id a file
 // is served under follows from its tensor types (ModelIdFor), not from its
 // name or from a fixed choice. UD-Q5_K_XL is not released: a file of that
@@ -40,7 +43,7 @@ struct ModelInfo {
   std::uint64_t tensor_bytes = 0;  // sum of the tensors' stored sizes
   std::size_t tensor_count = 0;
   QuantCensus census;
-  std::string model_id;  // ModelIdFor(census)
+  std::string model_id;
   std::size_t vocabulary = 0;          // tokenizer.ggml.tokens
   std::size_t context_length = 0;      // muse-glimmer.context_length
   std::string chat_template;           // tokenizer.chat_template
@@ -69,6 +72,7 @@ struct ComponentRequest {
 enum class FileKind : std::uint8_t { kOther, kMain, kDrafter, kProjector };
 struct FileHeader {
   FileKind kind = FileKind::kOther;
+  bool projector15 = false;
   std::string architecture;  // general.architecture, empty if unreadable
 };
 FileHeader ReadHeader(const std::filesystem::path& file);

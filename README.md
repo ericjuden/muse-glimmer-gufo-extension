@@ -1,13 +1,43 @@
 # muse_glimmer
 
-Gufo extension for Meta's Muse-Glimmer-30B on the GPU (HIP, gfx1151). It serves
-two of unsloth's GGUF files, **UD-Q4_K_XL** (15.9 GB) and **UD-Q6_K_XL** (26.3 GB),
-with the **DFlash drafter** (1.6 GB) for speculative decoding and the K-quant
-vision projector. It also serves the original BF16 safetensors model (0.1.0)
-and the Jacobian lens (0.2.0). There is no CPU provider: the CPU code in this
-repository is for tests and references only.
+Gufo extension for Meta Muse Glimmer 1.5 and 1.0 on Strix Halo (HIP, gfx1151).
+Version 0.5.0 targets extension APIs 0.3.111 through 0.3.116. Build the module
+with the SDK that matches your Gufo binary.
 
-**Version 0.4.1 targets Gufo API 0.3.111.** The measurements below are from 0.4.0.
+## Muse Glimmer 1.5
+
+Start with `muse-glimmer-1.5-30b-int4-q4-k`. Gufo installs the [official INT4
+GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa),
+its DFlash-2 drafter, the image projector and the 1.5 tokenizer. Together they
+take 19.26 GB on disk. Set `--muse-draft-max 0` for a target-only run. See
+[the DFlash-2 measurements](docs/DFLASH2.md) for other draft lengths.
+
+For a local directory containing Meta's three GGUF files, give the path to the
+separate tokenizer files from the BF16 or INT4 repository.
+
+```sh
+gufo prompt --model /models/gguf --muse-tokenizer /models/tokenizer \
+  --muse-draft-max 3 -p "What is the capital of Australia?"
+```
+
+If you already have the packed INT4 safetensors, [repack them](docs/INT4.md)
+to the same GGUF files. The converter verifies each result against Meta's
+SHA-256. Both routes use the same HIP engine with FP32 activations and FP16
+KV storage. Dynamic INT8 activations and 4-bit global KV storage are outside
+this implementation.
+
+The separate `muse-glimmer-1.5-30b` model loads all 12 BF16 shards for text
+and still images. Both providers use the 1.5 chat template and support low,
+medium, high and xhigh reasoning effort. The default comes from the template
+(xhigh). The model's training context is 1,048,576 positions. The extension
+allocates 8,192 by default and supports up to 32,768. Video and native API
+tool calls remain unsupported. The Jacobian lens is specific to 1.0.
+
+## Muse Glimmer 1.0
+
+The original providers serve Unsloth UD-Q4_K_XL and UD-Q6_K_XL with their
+own drafter and projector, the original BF16 model and its Jacobian lens.
+The historical results below apply to these files.
 
 **Status of 0.4.0: measured on the device (gfx1151, Gufo 0.41.0).**
 
@@ -45,6 +75,9 @@ repository is for tests and references only.
 Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
+
+- **0.5.0** adds Muse Glimmer 1.5 with separate BF16 and INT4 Q4_K model ids,
+  DFlash-2, still images and the 1.5 chat template.
 
 - **0.4.1** declares the neutral GGUF id for compatible local files outside
   the two released quantization profiles. The runner now calls only the
@@ -266,7 +299,11 @@ not idle-host figures.
 
 ## Install
 
-    gufo extension install https://github.com/mecattaf/muse-glimmer-gufo-extension@v0.4.1
+From this checkout, install the extension and choose the models you need.
+
+    gufo extension install .
+    gufo model install muse-glimmer-1.5-30b-int4-q4-k
+    gufo model install muse-glimmer-1.5-30b         # BF16, 59.6 GB
     gufo model install muse-glimmer-30b-ud-q4-k-xl   # 18.9 GB: main GGUF, drafter, projector and tokenizer files
     gufo model install muse-glimmer-30b-ud-q6-k-xl   # 29.3 GB: the UD-Q6_K_XL file with the same drafter, projector, tokenizer
     gufo model install muse-glimmer-30b              # BF16, 59.6 GB, pinned revision 1297fd7d
@@ -277,7 +314,7 @@ build itself then needs no network.
 
 ## Build requirements
 
-- A Linux Gufo SDK for API 0.3.111 (commit `1669d55c`). Use 0.4.0 for Gufo 0.41.0.
+- A Linux Gufo SDK for APIs 0.3.111 through 0.3.116. Use 0.4.0 for Gufo 0.41.0.
 - ROCm with HIP, **hipBLAS and hipBLASLt** CMake packages (`hip`, `roc::hipblas`,
   `roc::hipblaslt`); configure stops with a message naming a missing one.
 - **Rust 1.88 or newer** (`cargo`, `rustc`): the tokenizer (Hugging Face
@@ -295,7 +332,8 @@ build itself then needs no network.
 
 ## Use
 
-The model id follows the tensor types in the main GGUF. Files containing
+The GGUF loader identifies 1.5 by the training context and selects the INT4
+id for the uniform Q4_K layout. For 1.0, files containing
 Q4_K use the Q4 id. Files containing Q6_K and neither Q4_K nor Q5_K use the
 Q6 id. Other compatible local files use `muse-glimmer-30b-gguf`. This is a
 served id only. It has no downloadable weights or separate quality claim.
@@ -307,15 +345,15 @@ the tokenizer files come from the model's own install or `--muse-tokenizer`):
         [--muse-ctx 8192] [--muse-draft-max 4] [--muse-dflash <file>] [--muse-mmproj <file>]
     gufo prompt --model <gguf dir> --muse-tokenizer <tokenizer dir> -p "Hello"
 
-`--muse-draft-max N` (0 to 15) sets the draft length: **15 for tool-calling
+`--muse-draft-max N` (0 to 15) sets the draft length: on 1.0, **15 for tool-calling
 turns, 3 to 4 for prose**; 0 turns drafting off and the drafter is not loaded.
 Unset, it is 4 when the drafter is present. `--muse-draft-adaptive` (off)
 drafts at most min(N, 2a + 3) after a round that accepted a. The drafter never
 changes the output: every published token is one draw of the host sampler on the same
 logits an undrafted run would use. The tokenizer component is
 `tokenizer.json` and `tokenizer_config.json` of the official model repository
-(`--muse-tokenizer`); the chat template is the one embedded in the GGUF (an
-older revision than the official one: [docs/RUNNER.md](docs/RUNNER.md)).
+(`--muse-tokenizer`); the chat template is the one embedded in the GGUF (the
+1.0 Unsloth template differs from the original in two cases, see [docs/RUNNER.md](docs/RUNNER.md)).
 Details, host contract and limits: [docs/RUNNER.md](docs/RUNNER.md).
 
 The BF16 model:
@@ -395,8 +433,8 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
 - **Slow dense decode (BF16).** All 30 billion parameters are read for every
   token: 3.4 to 3.5 tokens/s measured.
-- **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`); 131072 is not
-  offered. The cache costs 52 KiB per token.
+- **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`) for either
+  release. The cache costs 52 KiB per token.
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
 - **No tools.** Requests with tools, tool messages or tool calls are refused.
 - **Reasoning text is not split.** The model's channel markup is returned
@@ -419,7 +457,7 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Gufo compatibility
 
-The 0.4.1 manifest accepts `>= 0.3.111, < 0.3.112`. Gufo is
+The 0.5.0 manifest accepts `>= 0.3.111, < 0.3.117`. Gufo is
 included only through `<gufo/ext/...>`. One header is outside the promised API,
 listed in [docs/HEADERS.md](docs/HEADERS.md).
 

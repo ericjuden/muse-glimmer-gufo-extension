@@ -17,6 +17,7 @@
 #include "muse_glimmer/tokenizer.hpp"
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <gufo/ext/json.hpp>
 #include <gufo/ext/text.hpp>
@@ -26,6 +27,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "muse_glimmer/gguf/components.hpp"
 
 using Json = gufo::json::Value;
 namespace {
@@ -103,6 +106,8 @@ gufo::ext::ChatRequest TextRequest(
 int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
             const std::set<std::string>& differs = {}) {
   std::size_t cases = 0;
+  const bool v15 = Get(Get(root, "reference"), "model").str() ==
+                   "meta-models/Muse-Glimmer-1.5-30B";
   std::size_t differing = 0;
   for (const auto& test : Get(root, "chat").items()) {
     const auto name = Get(test, "name").str();
@@ -164,15 +169,15 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
     same("req-medium", request);
     request.reasoning.effort = gufo::ReasoningEffort::kXHigh;
     request.reasoning.enabled = true;
-    same("req-high", request);
+    same(v15 ? "req-xhigh" : "req-high", request);
     // The mapping of every effort level: minimal and low -> low, medium ->
-    // medium, high, xhigh and max -> high; thinking switched off -> low.
+    // medium, high -> high, xhigh and max -> highest available.
     request.reasoning.effort = gufo::ReasoningEffort::kMinimal;
     same("req-low", request);
     request.reasoning.effort = gufo::ReasoningEffort::kHigh;
     same("req-high", request);
     request.reasoning.effort = gufo::ReasoningEffort::kMax;
-    same("req-high", request);
+    same(v15 ? "req-xhigh" : "req-high", request);
     request.reasoning.effort.reset();
     request.reasoning.enabled = false;
     same("req-low", request);
@@ -230,7 +235,29 @@ int main(int argc, char** argv) {
              "to a directory with the model's tokenizer files\n";
       return 77;
     }
-    const auto root = Load(argv[2]);
+    std::filesystem::path fixture(argv[2]);
+    if (mode == "chat") {
+      const auto config =
+          Load((std::filesystem::path(dir) / "tokenizer_config.json").c_str());
+      if (config.member_double("model_max_length", 0) ==
+          muse_glimmer::gguf::kContext15)
+        fixture = fixture.parent_path() / "chat_goldens_15.json";
+    }
+    const auto root = Load(fixture.c_str());
+    if (mode == "chat-gguf-15") {
+      namespace g = muse_glimmer::gguf;
+      const char* file = std::getenv("GUFO_MUSE_GLIMMER_GGUF_FILE");
+      if (!file || !*file)
+        return 77;
+      const auto info = g::ReadModelInfo(file);
+      if (info.context_length != g::kContext15)
+        return 77;
+      Require(info.model_id == g::kModelId15, "official INT4 model id");
+      const muse_glimmer::Tokenizer tokenizer(
+          dir, muse_glimmer::GgufTokenizerSource{info.chat_template,
+                                                 info.bos_id, info.stop_ids});
+      return RunChat(tokenizer, root);
+    }
     if (mode == "chat-gguf") {
       if (argc < 5)
         throw std::runtime_error("chat-gguf needs the template file");
