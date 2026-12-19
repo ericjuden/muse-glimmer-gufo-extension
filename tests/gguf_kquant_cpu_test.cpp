@@ -24,8 +24,8 @@
 // lanes and tiles, rows per wave, token steps, the per-phase partials, the
 // wave or the column-distributed reduction) over a launch of several blocks.
 // For the sixteen-row shape the engine launches and for every narrow shape of
-// small_batch_rows_wave64.hpp (widths 4 and 8), every output must have the
-// bits of the one-output batch mirror above: the narrow widths keep the
+// small_batch_rows_wave64.hpp (widths 4, 5, 8 and 9), every output must have
+// the bits of the one-output batch mirror above: the narrow widths keep the
 // sixteen-row accumulation order. The launch-width rule
 // (gguf_plan::LaunchWidth) and the shape choice (SelectRowsShape) are
 // checked too.
@@ -618,6 +618,9 @@ struct NarrowCase {
 constexpr NarrowCase kNarrowCases[] = {
     {kq::RowsShapeId::kQ4Width4, "Q4_K width 4", QuantType::kQ4_K, 4},
     {kq::RowsShapeId::kQ4Width4Down, "Q4_K width 4 down", QuantType::kQ4_K, 4},
+    {kq::RowsShapeId::kQ4Width5, "Q4_K width 5", QuantType::kQ4_K, 5},
+    {kq::RowsShapeId::kQ4Width5Down, "Q4_K width 5 down", QuantType::kQ4_K, 5},
+    {kq::RowsShapeId::kQ4Width9, "Q4_K width 9", QuantType::kQ4_K, 9},
     {kq::RowsShapeId::kQ4Width8, "Q4_K width 8", QuantType::kQ4_K, 8},
     {kq::RowsShapeId::kQ5Width4, "Q5_K width 4", QuantType::kQ5_K, 4},
     {kq::RowsShapeId::kQ5Width8, "Q5_K width 8", QuantType::kQ5_K, 8},
@@ -635,13 +638,20 @@ void NarrowOrder() {
   for (std::size_t rows = 1; rows <= 40; ++rows)
     for (const bool gemv : {false, true})
       for (const bool narrow : {false, true}) {
-        const auto width = plan::LaunchWidth(rows, gemv, narrow);
+        const auto width =
+            plan::LaunchWidth(rows, gemv, narrow, QuantType::kQ5_K);
         const auto want = gemv && rows == 1     ? 1
                           : narrow && rows <= 4 ? 4
                           : narrow && rows <= 8 ? 8
                                                 : plan::kGroupRows;
         Expect(width == static_cast<std::size_t>(want),
                "LaunchWidth(" + std::to_string(rows) + ")");
+        for (auto type : {QuantType::kQ6_K, QuantType::kQ8_0})
+          Expect(plan::LaunchWidth(rows, gemv, narrow, type) == width,
+                 "non-Q4_K projection changed its launch width");
+        const auto q4 = plan::LaunchWidth(rows, gemv, narrow, QuantType::kQ4_K);
+        Expect(q4 == (narrow && (rows == 5 || rows == 9) ? rows : width),
+               "Q4_K launch width for " + std::to_string(rows) + " rows");
         Expect(width == 1 || width >= rows || width == plan::kGroupRows,
                "a launch holds its rows");
       }
@@ -669,6 +679,8 @@ void NarrowOrder() {
                  kq::RowsShapeId::kQ6Width8Head &&
              kq::SelectRowsShape(kq::GgmlType::kQ4_K, 4, 6656, 19968) ==
                  kq::RowsShapeId::kQ4Width4Down &&
+             kq::SelectRowsShape(kq::GgmlType::kQ4_K, 5, 6656, 19968) ==
+                 kq::RowsShapeId::kQ4Width5Down &&
              kq::SelectRowsShape(kq::GgmlType::kQ5_K, 8, 6656, 19968) ==
                  kq::RowsShapeId::kQ5Width8Down &&
              kq::SelectRowsShape(kq::GgmlType::kQ4_K, 4, 19968, 6656) ==

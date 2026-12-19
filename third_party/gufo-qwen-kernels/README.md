@@ -12,7 +12,7 @@ its source path, the revision and what changed.
 | `quant_ops.hpp` | the same file (`QuantWarpSub16Dot`, `QuantWarpBlockDot`) | the four formats; device only |
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
 | `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | one schedule (`DistributedOutput` false), one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
-| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4 and batch-8 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the shape table is plain C++ for the CPU mirror |
+| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4, batch-5, batch-8 and batch-9 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8 for all types, 5 and 9 for Q4_K, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the shape table is plain C++ for the CPU mirror |
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
 | `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
@@ -58,6 +58,11 @@ engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
 engine is.
 
 ## The narrow widths (package M4)
+
+A DFlash round with four or eight proposals also verifies the anchor.
+Q4_K uses the donor's five- and nine-row schedules for these calls.
+A mixed-quant model can still pad its other formats to eight or sixteen.
+The profile counts verify forward projections by actual launch width.
 
 Every block shape of `SmallBatchKQuantExactFp32GEMMKernel` gives an output
 the same accumulation order: a lane walks its sub-blocks l, l + 32, ...

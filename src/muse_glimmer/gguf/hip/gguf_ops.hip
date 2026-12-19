@@ -136,6 +136,7 @@ __global__ void DequantizeRowsKernel(QuantType type, const char* matrix,
   }
 }
 
+template<bool AddResidual>
 __global__ void RmsNormKernel(const float* in, const float* weight, float* out,
                               std::size_t width, float eps) {
   __shared__ double scratch[kRowThreads];
@@ -150,7 +151,13 @@ __global__ void RmsNormKernel(const float* in, const float* weight, float* out,
   const float scale = 1.0F / sqrtf(mean + eps);
   for (std::size_t i = threadIdx.x; i < width; i += blockDim.x) {
     const float normed = x[i] * scale;
-    y[i] = weight ? normed * weight[i] : normed;
+    if constexpr (AddResidual) {
+      // Round where the unfused kernel stored the weighted branch. An FMA
+      // with the residual would change the target's verification logits.
+      y[i] += __fmul_rn(normed, weight[i]);
+    } else {
+      y[i] = weight ? normed * weight[i] : normed;
+    }
   }
 }
 
@@ -296,6 +303,89 @@ __global__ void AttentionKernel(const float* q, const void* k_cache,
     __syncthreads();
   }
   out[(r * q_heads + h) * dim + t] = acc / l;
+}
+
+// The target uses two KV heads and the drafter uses eight. One lane
+// owns one score and two output channels. Keep paired keys in binary16 in
+// LDS (65 pairs per row to avoid bank conflicts), widening only for the dot.
+// The arithmetic must match AttentionKernel even on a partial final tile.
+static_assert(kTile == 64);
+constexpr unsigned kKeyStride = 65;
+
+// The generic tree first combines lanes i and i+32, then halves its stride.
+// Each wave repeats that tree and broadcasts lane 0 in the same order.
+template<bool Max>
+__device__ float ReduceTile(const float* values, unsigned lane) {
+  float x = Max ? fmaxf(values[lane], values[lane + 32])
+                : values[lane] + values[lane + 32];
+#pragma unroll
+  for (int step = 16; step > 0; step >>= 1) {
+    const float y = __shfl_down(x, step, 32);
+    x = Max ? fmaxf(x, y) : x + y;
+  }
+  return __shfl(x, 0, 32);
+}
+
+template<bool Draft>
+__global__ void Attention128Kernel(const float* q, const __half2* k,
+                                   const __half2* v, float* out,
+                                   std::size_t start, std::size_t window,
+                                   float scale, std::size_t block_end) {
+  extern __shared__ float storage[];
+  auto* keys = reinterpret_cast<__half2*>(storage);
+  __shared__ float query[128], scores[kTile], probabilities[kTile];
+  const unsigned t = threadIdx.x;
+  const std::size_t offset = (std::size_t(blockIdx.x) * 32 + blockIdx.y) * 128;
+  const std::size_t position = start + blockIdx.x;
+  const std::size_t first = gguf_plan::FirstKey(position, window);
+  // Draft queries see the full block. Its left edge still moves per query.
+  const std::size_t last = Draft ? block_end : position;
+  constexpr unsigned kv_heads = Draft ? 8 : 2;
+  constexpr unsigned stride = kv_heads * 64;
+  const unsigned head = blockIdx.y / (32 / kv_heads);
+  query[t] = q[offset + t];
+  query[t + 64] = q[offset + t + 64];
+  float m = -INFINITY, sum = 0, acc0 = 0, acc1 = 0;
+  for (std::size_t tile = first; tile <= last; tile += kTile) {
+    const unsigned count = last + 1 - tile < kTile ? last + 1 - tile : kTile;
+    const auto base = tile * stride + head * 64 + t;
+#pragma unroll 8
+    for (unsigned i = 0; i < count; ++i)
+      keys[i * kKeyStride + t] = k[base + i * stride];
+    __syncthreads();
+    float s = -INFINITY;
+    if (t < count) {
+      float dot = 0;
+#pragma unroll 8
+      for (unsigned d = 0; d < 64; ++d) {
+        const float2 pair = __half22float2(keys[t * kKeyStride + d]);
+        dot += query[2 * d] * pair.x;
+        dot += query[2 * d + 1] * pair.y;
+      }
+      s = dot * scale;
+    }
+    scores[t] = s;
+    __syncthreads();
+    const float next = fmaxf(m, ReduceTile<true>(scores, t % 32));
+    probabilities[t] = t < count ? expf(s - next) : 0.F;
+    __syncthreads();
+    const float alpha = expf(m - next);
+    sum = sum * alpha + ReduceTile<false>(probabilities, t % 32);
+    float weighted0 = 0, weighted1 = 0;
+#pragma unroll 8
+    for (unsigned i = 0; i < count; ++i) {
+      const float2 pair = __half22float2(v[base + i * stride]);
+      weighted0 += probabilities[i] * pair.x;
+      weighted1 += probabilities[i] * pair.y;
+    }
+    acc0 = acc0 * alpha + weighted0;
+    acc1 = acc1 * alpha + weighted1;
+    m = next;
+    // The next tile writes only keys before its first barrier. Both waves
+    // have finished reading those keys by the scores barrier above.
+  }
+  out[offset + 2 * t] = acc0 / sum;
+  out[offset + 2 * t + 1] = acc1 / sum;
 }
 
 // Diagnostic only (gguf_ops.hpp, AttentionLlamaCpuF16): llama.cpp's CPU
@@ -536,8 +626,19 @@ void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
              std::size_t width, float eps, hipStream_t stream) {
   if (!rows)
     return;
-  RmsNormKernel<<<rows, kRowThreads, 0, stream>>>(in, weight, out, width, eps);
+  RmsNormKernel<false>
+      <<<rows, kRowThreads, 0, stream>>>(in, weight, out, width, eps);
   CheckLaunch("rms norm");
+}
+
+void PostNormAdd(const float* branch, const float* weight, float* residual,
+                 std::size_t rows, std::size_t width, float eps,
+                 hipStream_t stream) {
+  if (!rows)
+    return;
+  RmsNormKernel<true>
+      <<<rows, kRowThreads, 0, stream>>>(branch, weight, residual, width, eps);
+  CheckLaunch("post norm and residual");
 }
 
 void HeadRmsNorm(float* values, const float* weight, std::size_t rows,
@@ -573,10 +674,46 @@ void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
   CheckLaunch("write kv");
 }
 
+bool TryAttention128(const float* q, const void* k_cache, const void* v_cache,
+                     float* out, std::size_t rows, std::size_t start,
+                     std::size_t window, float scale, hipStream_t stream,
+                     std::optional<std::size_t> block_end) {
+  if (reinterpret_cast<std::uintptr_t>(k_cache) % alignof(__half2) ||
+      reinterpret_cast<std::uintptr_t>(v_cache) % alignof(__half2))
+    return false;
+  if (!rows)
+    return true;
+  const dim3 grid(static_cast<unsigned>(rows), 32);
+  constexpr auto bytes = kTile * kKeyStride * sizeof(__half2);
+  const auto* k = static_cast<const __half2*>(k_cache);
+  const auto* v = static_cast<const __half2*>(v_cache);
+  if (block_end)
+    Attention128Kernel<true><<<grid, kTile, bytes, stream>>>(
+        q, k, v, out, start, window, scale, *block_end);
+  else
+    Attention128Kernel<false>
+        <<<grid, kTile, bytes, stream>>>(q, k, v, out, start, window, scale, 0);
+  CheckLaunch("attention128");
+  return true;
+}
+
 void Attention(const float* q, const void* k_cache, const void* v_cache,
                float* out, std::size_t rows, std::size_t start,
                std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
                std::size_t window, float scale, bool fp32, hipStream_t stream) {
+  if (!fp32 && dim == 128 && q_heads == 32 && kv_heads == 2 &&
+      TryAttention128(q, k_cache, v_cache, out, rows, start, window, scale,
+                      stream))
+    return;
+  AttentionGeneric(q, k_cache, v_cache, out, rows, start, q_heads, kv_heads,
+                   dim, window, scale, fp32, stream);
+}
+
+void AttentionGeneric(const float* q, const void* k_cache, const void* v_cache,
+                      float* out, std::size_t rows, std::size_t start,
+                      std::size_t q_heads, std::size_t kv_heads,
+                      std::size_t dim, std::size_t window, float scale,
+                      bool fp32, hipStream_t stream) {
   if (!rows)
     return;
   if (dim < kTile || dim > 256 || dim % 32 || q_heads % kv_heads)
@@ -705,9 +842,10 @@ void KQuantRows(QuantType type, const void* w, const float* x, float* y,
                 std::size_t m, std::size_t k, std::size_t width,
                 hipStream_t stream) {
   CheckKQuantShape(type, m, k);
-  if (width != 4 && width != 8)
+  if (width != 4 && width != 8 &&
+      !(type == QuantType::kQ4_K && (width == 5 || width == 9)))
     throw std::invalid_argument(
-        "Muse-Glimmer GGUF: the narrow K-quant product takes 4 or 8 rows");
+        "Muse-Glimmer GGUF: unsupported narrow K-quant width for this type");
   kq::LaunchKQuantRowsWave64(ToKernelType(type), w, x, y, m, k, stream, width);
   CheckLaunch("narrow k-quant product");
 }
@@ -721,7 +859,7 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   // same" on the device; Q8_0 since 0.4.0). One Q8_0 row still takes the
   // narrow or the sixteen-row launch in this route (unchanged from M4).
   const bool gemv = route.gemv && type != QuantType::kQ8_0;
-  const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow);
+  const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow, type);
   if (width == 1)
     return Gemv(type, w, x, y, m, k, stream);
   if (width < gguf_plan::kGroupRows)

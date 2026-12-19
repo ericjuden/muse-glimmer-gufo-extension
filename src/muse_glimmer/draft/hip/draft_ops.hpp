@@ -43,10 +43,12 @@ void RopeNeox(float* values, std::size_t rows, std::size_t heads,
 // first visible key; out [rows][q_heads][dim]. Query head h reads KV head
 // h / (q_heads / kv_heads). Every block key is visible to every block row when
 // window > last_key - start (checked by the caller).
+// force_generic selects the reference for the device parity test.
 void BlockAttention(const float* q, const void* k_cache, const void* v_cache,
                     float* out, std::size_t rows, std::size_t start,
                     std::size_t last_key, std::size_t q_heads,
                     std::size_t kv_heads, std::size_t dim, std::size_t window,
-                    float scale, bool fp32, hipStream_t stream);
+                    float scale, bool fp32, hipStream_t stream,
+                    bool force_generic = false);
 
 }  // namespace muse_glimmer::draft_ops

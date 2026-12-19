@@ -70,10 +70,10 @@ struct RoundProfile {
   std::uint64_t rounds = 0;
   double round_seconds = 0.0;
   std::uint64_t published = 0;  // tokens the rounds published
-  // Target passes per verify width (rows of the block, 1..16), and the launch
-  // width the engine chose for them (1 GEMV, 4, 8 or 16).
+  // Target passes per row count and forward projection calls per kernel
+  // width (1 GEMV, 4, 5, 8, 9 or 16). Mixed formats can use multiple widths.
   std::array<std::uint64_t, kMaxRows + 1> pass_rows{};
-  std::array<std::uint64_t, kMaxRows + 1> pass_width{};
+  std::array<std::uint64_t, kMaxRows + 1> projection_width{};
 
   bool active() const { return open_; }
   void BeginRound() {
@@ -103,7 +103,7 @@ struct RoundProfile {
   }
   void AddWidth(std::size_t width) {
     if (open_ && width <= kMaxRows)
-      ++pass_width[width];
+      ++projection_width[width];
   }
   void Reset() { *this = RoundProfile{}; }
 
@@ -158,11 +158,11 @@ struct RoundProfile {
                       static_cast<unsigned long long>(pass_rows[r]));
         out += line;
       }
-    out += "\n  launch width of those passes:";
+    out += "\n  verify forward projections by launch width:";
     for (std::size_t w = 1; w <= kMaxRows; ++w)
-      if (pass_width[w]) {
+      if (projection_width[w]) {
         std::snprintf(line, sizeof line, " %zu x%llu", w,
-                      static_cast<unsigned long long>(pass_width[w]));
+                      static_cast<unsigned long long>(projection_width[w]));
         out += line;
       }
     out += "\n";

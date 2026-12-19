@@ -15,8 +15,7 @@ namespace muse_glimmer::gguf_plan {
 // Rows of one forward chunk: four groups of sixteen, the most the vendored
 // small-batch kernel takes in one launch.
 inline constexpr std::size_t kChunkRows = 64;
-// Rows of one kernel group. Every projection runs on a multiple of this; a
-// shorter chunk is padded (the padding rows are computed and ignored).
+// Rows of one full kernel group. Shorter launches use the same buffers.
 inline constexpr std::size_t kGroupRows = 16;
 // Rows of one head batch (logits, read-outs, HeadArgmax).
 inline constexpr std::size_t kHeadRows = 16;
@@ -60,12 +59,16 @@ inline constexpr bool kNarrowRowsDefault = true;
 // muse-quant-2, section 1.2, steps 2 to 4): 1 for a single row through the
 // GEMV (`gemv`); with `narrow`, 4 for 2 to 4 rows and 8 for 5 to 8 rows (and
 // for a single row when `gemv` is off); otherwise whole groups of sixteen.
+// Q4_K also has exact launches for the anchor plus four or eight proposals.
 // With `narrow` off this is the 0.3.0 route exactly.
-constexpr std::size_t LaunchWidth(std::size_t rows, bool gemv, bool narrow) {
+constexpr std::size_t LaunchWidth(std::size_t rows, bool gemv, bool narrow,
+                                  QuantType type) {
   if (gemv && rows == 1)
     return 1;
   if (narrow && rows <= 4)
     return 4;
+  if (narrow && type == QuantType::kQ4_K && (rows == 5 || rows == 9))
+    return rows;
   if (narrow && rows <= 8)
     return 8;
   return kGroupRows;

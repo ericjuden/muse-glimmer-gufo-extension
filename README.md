@@ -26,7 +26,7 @@ SHA-256. Both routes use the same HIP engine with FP32 activations and FP16
 KV storage. Dynamic INT8 activations and 4-bit global KV storage are outside
 this implementation.
 
-The separate `muse-glimmer-1.5-30b` model loads all 12 BF16 shards for text
+The separate [`muse-glimmer-1.5-30b`](docs/BF16.md) model loads all 12 BF16 shards for text
 and still images. Both providers use the 1.5 chat template and support low,
 medium, high and xhigh reasoning effort. The default comes from the template
 (xhigh). The model's training context is 1,048,576 positions. The extension
@@ -385,15 +385,16 @@ become, and the model's own top-k (`model_top`). Request and response:
 
 ## How it works
 
-The quantized engine (`GgufEngine`, `src/muse_glimmer/gguf/`) uploads the GGUF's
-Q4_K, Q5_K, Q6_K and Q8_0 blocks as stored and multiplies them with Gufo's exact
-sixteen-row K-quant kernels (vendored, MIT: `third_party/gufo-qwen-kernels/`),
-so a row's result does not depend on how many rows share the launch; attention
-and norms are written per row in a fixed order. The drafter (`draft/hip/`) is
-plain DFlash: five blocks reading the target's layer outputs 1, 13, 25, 37 and
-49, one pass over the anchor and up to 15 mask rows, the target's own head for
-the argmax. The graph of both is written down, with llama.cpp b11719 file and
-line, in [docs/MODEL-CONTRACTS.md](docs/MODEL-CONTRACTS.md).
+The quantized engine (`GgufEngine`, `src/muse_glimmer/gguf/`) uploads Q4_K,
+Q5_K, Q6_K and Q8_0 blocks as stored. Its [vendored Gufo kernels](third_party/gufo-qwen-kernels/README.md)
+use the same accumulation order for each row across launch widths. Q4_K
+projections can verify an anchor plus four or eight proposals at exactly five
+or nine rows. Other formats still pad these calls to eight or sixteen rows.
+
+Both drafters read the target’s layer outputs 1, 13, 25, 37 and 49 in one
+pass over an anchor and up to 15 mask rows. The [original DFlash](docs/MODEL-CONTRACTS.md)
+uses the target’s head for the argmax. [DFlash-2](docs/DFLASH2.md) adds
+dynamic filters and a low-rank candidate selector.
 
 The BF16 path: a native HIP engine runs the BF16 weights unchanged: 52 decoder layers (three
 sliding-window layers of 2048, then one full-attention layer without position

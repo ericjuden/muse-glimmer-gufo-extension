@@ -15,6 +15,7 @@
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/numerics.hpp"
 
 namespace muse_glimmer::draft_ops {
@@ -345,7 +346,8 @@ void BlockAttention(const float* q, const void* k_cache, const void* v_cache,
                     float* out, std::size_t rows, std::size_t start,
                     std::size_t last_key, std::size_t q_heads,
                     std::size_t kv_heads, std::size_t dim, std::size_t window,
-                    float scale, bool fp32, hipStream_t stream) {
+                    float scale, bool fp32, hipStream_t stream,
+                    bool force_generic) {
   if (!rows)
     return;
   if (dim < kTile || dim > 256 || dim % 32 || !kv_heads || q_heads % kv_heads)
@@ -358,6 +360,10 @@ void BlockAttention(const float* q, const void* k_cache, const void* v_cache,
   if (window && last_key - start >= window)
     throw std::invalid_argument(
         "Muse-Glimmer DFlash attention: block longer than the window");
+  if (!force_generic && !fp32 && dim == 128 && q_heads == 32 && kv_heads == 8 &&
+      gguf_ops::TryAttention128(q, k_cache, v_cache, out, rows, start, window,
+                                scale, stream, last_key))
+    return;
   const std::size_t shared =
       (dim + kTile * (dim + 1) + 2 * kTile) * sizeof(float);
   const dim3 grid(static_cast<unsigned>(rows), static_cast<unsigned>(q_heads));

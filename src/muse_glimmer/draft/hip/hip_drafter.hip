@@ -96,6 +96,7 @@ struct HipDrafter::Impl {
       gate, up;
   std::size_t length = 0;
   std::vector<float> last_hidden;
+  std::size_t hidden_rows = 0;
 
   std::size_t H() const { return c.hidden; }
   std::size_t QW() const { return c.q_width(); }
@@ -290,7 +291,7 @@ struct HipDrafter::Impl {
 
   void Project(const DeviceTensor& w, const float* in, float* out,
                std::size_t rows) {
-    if (options.narrow_rows)  // M4: GEMV, width 4 or 8 when rows <= 8
+    if (options.narrow_rows)  // M4: GEMV or gguf_plan::LaunchWidth
       gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
                              rows, gguf_ops::MatmulRoute{true, true, false},
                              stream);
@@ -393,18 +394,27 @@ struct HipDrafter::Impl {
     if (input.size() != rows * H())
       throw std::runtime_error(
           "DFlash Propose: EmbedRows returned the wrong size");
-    Stage(ProfileStage::kDraftForward, rows,
-          [&] { BlockPass(input, position, n); });
+    const auto forward = [&] {
+      Stage(ProfileStage::kDraftForward, rows,
+            [&] { BlockPass(input, position, n); });
+    };
     if (c.dflash2) {
       auto* engine = dynamic_cast<GgufEngine*>(&host);
       if (!engine || anchor < 0 || std::size_t(anchor) >= c.kVocab)
         throw std::invalid_argument(
             "DFlash-2 needs a GGUF target and a valid anchor");
+      const auto& head = engine->DraftHead();
+      if (head.cols != H() || head.rows != c.kVocab)
+        throw std::invalid_argument("DFlash-2 target head shape mismatch");
       std::vector<TokenId> ids_out(n);
+      hidden_rows = 0;
+      forward();
       Stage(ProfileStage::kDraftHead, n,
-            [&] { Select(engine->DraftHead(), anchor, ids_out); });
+            [&] { Select(head, anchor, ids_out); });
+      hidden_rows = n;
       return ids_out;
     }
+    forward();
     auto proposals = host.HeadArgmax(last_hidden, n);
     if (proposals.size() != n)
       throw std::runtime_error(
@@ -417,21 +427,19 @@ struct HipDrafter::Impl {
   // transition score to each of the top 16 unmodified logits.
   void Select(const GgufDeviceTensor& head, TokenId anchor,
               std::span<TokenId> result) {
-    if (head.cols != H() || head.rows != c.kVocab)
-      throw std::invalid_argument("DFlash-2 target head shape mismatch");
     const auto n = static_cast<unsigned>(result.size());
     if (options.narrow_rows)
-      gguf_ops::KQuantMatmul(head.type, head.data, F(normed), F(draft_logits),
+      gguf_ops::KQuantMatmul(head.type, head.data, F(branch), F(draft_logits),
                              head.rows, head.cols, n,
                              gguf_ops::MatmulRoute{true, true, false}, stream);
     else
-      gguf_ops::KQuantMatmul(head.type, head.data, F(normed), F(draft_logits),
+      gguf_ops::KQuantMatmul(head.type, head.data, F(branch), F(draft_logits),
                              head.rows, head.cols, plan::kBlockRows, false,
                              stream);
-    draft_ops::Bf16Projection(selector_hidden.data(), F(normed), F(branch), n,
+    draft_ops::Bf16Projection(selector_hidden.data(), F(branch), F(normed), n,
                               c.hidden, c.kRank, stream);
     auto* ids = static_cast<int*>(features.data());
-    draft_ops::Select(F(draft_logits), F(branch), predecessor.data(),
+    draft_ops::Select(F(draft_logits), F(normed), predecessor.data(),
                       successor.data(), anchor, n, ids + n, ids, stream);
     Check(hipMemcpyAsync(result.data(), ids, result.size_bytes(),
                          hipMemcpyDeviceToHost, stream),
@@ -455,7 +463,8 @@ struct HipDrafter::Impl {
   }
 
   // The device half of Propose: the block's layers and output_norm; the
-  // normed rows 1..n end in last_hidden.
+  // original DFlash needs host rows for HeadArgmax. DFlash-2's selector
+  // reads its rows on the same stream and waits only for the selected IDs.
   void BlockPass(const std::vector<float>& input, std::uint32_t position,
                  std::uint32_t n) {
     const std::size_t rows = std::size_t{n} + 1;
@@ -502,10 +511,18 @@ struct HipDrafter::Impl {
                     rows * H(), stream);
     }
     // [7] output_norm over rows 1..n; the anchor row is not read.
-    gguf_ops::RmsNorm(F(fused, H()), output_norm.f32(), F(normed), n, H(),
+    // The final residual branch has been added. Reuse its buffer for
+    // output rows so AppendContext cannot overwrite the diagnostic capture.
+    gguf_ops::RmsNorm(F(fused, H()), output_norm.f32(), F(branch), n, H(),
                       c.rms_eps, stream);
-    last_hidden.resize(std::size_t{n} * H());
-    Check(hipMemcpyAsync(last_hidden.data(), normed.data(),
+    last_hidden.clear();
+    if (!c.dflash2)
+      ReadHidden(n);
+  }
+
+  void ReadHidden(std::size_t n) {
+    last_hidden.resize(n * H());
+    Check(hipMemcpyAsync(last_hidden.data(), branch.data(),
                          last_hidden.size() * sizeof(float),
                          hipMemcpyDeviceToHost, stream),
           "read Muse-Glimmer DFlash block rows");
@@ -543,6 +560,8 @@ std::size_t HipDrafter::ContextLimit() const {
   return impl_->context;
 }
 const std::vector<float>& HipDrafter::LastHidden() const {
+  if (impl_->last_hidden.empty() && impl_->hidden_rows)
+    impl_->ReadHidden(impl_->hidden_rows);
   return impl_->last_hidden;
 }
 const DflashConfig& HipDrafter::config() const {

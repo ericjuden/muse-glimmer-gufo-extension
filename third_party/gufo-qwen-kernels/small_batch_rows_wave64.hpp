@@ -1,7 +1,7 @@
 // Vendored from Gufo v0.41.0 (commit 06aea4c2a05a199eb053e10a14ec6ee4b858673f,
 // MIT, third_party/gufo-qwen-kernels/LICENSE): the block shapes of
 //   src/families/qwen/kernels/small_batch_wave64.hip (Launch<Type, Batch> for
-//   batches 4 and 8: the wave64 route of LaunchBatchedQuantGEMMFp32) and
+//   batches 4, 5, 8 and 9: the wave64 route of LaunchBatchedQuantGEMMFp32) and
 //   src/families/qwen/kernels/verify_gemm_27b.hip (the Q6_K batch-four shape
 //   of its Linux table, which small_batch_wave64.hip does not have).
 // Both files state that every block shape of
@@ -9,8 +9,8 @@
 // a lane walks its sub-blocks in the same order and the lanes reduce in the
 // same butterfly whatever the block shape, so a shape only changes how output
 // rows are spread over waves and how much activation staging a block shares.
-// Changes for the Muse-Glimmer extension: only the widths 4 and 8 (the rows of
-// a drafted round at draft maxima 3 and 7, padded); the donor's shape
+// Changes for the Muse-Glimmer extension: widths 4 and 8, plus Q4_K widths
+// 5 and 9 (anchor plus four or eight proposals); the donor's shape
 // predicates, written for Qwen3.8-27B's dimensions, restated for this model's
 // classes (a long contraction k >= 2m takes the donor's FFN-down shape, an
 // output of 65536 rows or more its vocabulary-head shape); Q8_0 takes this
@@ -54,6 +54,9 @@ struct RowsShape {
 enum class RowsShapeId : std::uint8_t {
   kQ4Width4,      // donor Q4_K batch 4: <16, 4, 2, 4> (step = width)
   kQ4Width4Down,  // donor Q4_K batch 4, FFN down: <8, 4, 2, 4, 1>
+  kQ4Width5,      // donor Q4_K batch 5
+  kQ4Width5Down,  // donor Q4_K batch 5, FFN down
+  kQ4Width9,      // donor Q4_K batch 9
   kQ4Width8,      // donor Q4_K batch 8: <16, 4, 2, 4> (step = width)
   kQ5Width4,      // donor Q5_K batch 4: <16, 4, 1, 4, 2>
   kQ5Width8,      // donor Q5_K batch 8: <8, 4, 1, 4, 1>
@@ -66,24 +69,27 @@ enum class RowsShapeId : std::uint8_t {
 };
 
 inline constexpr RowsShape kRowsShapes[] = {
-    {16, 4, 2, 4, 4, 32},  // kQ4Width4
-    {8, 4, 2, 4, 1, 32},   // kQ4Width4Down
-    {16, 4, 2, 4, 8, 32},  // kQ4Width8
-    {16, 4, 1, 4, 2, 32},  // kQ5Width4
-    {8, 4, 1, 4, 1, 32},   // kQ5Width8
-    {16, 4, 1, 4, 1, 32},  // kQ5Width8Down
-    {8, 4, 1, 4, 1, 32},   // kQ6Width4
-    {16, 3, 2, 1, 8, 32},  // kQ6Width8
-    {8, 6, 1, 4, 1, 32},   // kQ6Width8Head
-    {8, 6, 1, 4, 1, 32},   // kQ8Width4
-    {8, 6, 1, 4, 1, 32},   // kQ8Width8
+    {16, 4, 2, 4, 4, 32},   // kQ4Width4
+    {8, 4, 2, 4, 1, 32},    // kQ4Width4Down
+    {16, 3, 2, 12, 5, 32},  // kQ4Width5
+    {16, 4, 1, 4, 5, 32},   // kQ4Width5Down
+    {8, 4, 1, 4, 1, 32},    // kQ4Width9
+    {16, 4, 2, 4, 8, 32},   // kQ4Width8
+    {16, 4, 1, 4, 2, 32},   // kQ5Width4
+    {8, 4, 1, 4, 1, 32},    // kQ5Width8
+    {16, 4, 1, 4, 1, 32},   // kQ5Width8Down
+    {8, 4, 1, 4, 1, 32},    // kQ6Width4
+    {16, 3, 2, 1, 8, 32},   // kQ6Width8
+    {8, 6, 1, 4, 1, 32},    // kQ6Width8Head
+    {8, 6, 1, 4, 1, 32},    // kQ8Width4
+    {8, 6, 1, 4, 1, 32},    // kQ8Width8
 };
 
 constexpr const RowsShape& Shape(RowsShapeId id) {
   return kRowsShapes[static_cast<std::size_t>(id)];
 }
 
-// The shape a launch of `width` (4 or 8) rows of a `type` matrix w [m][k]
+// The shape a launch of `width` rows of a `type` matrix w [m][k]
 // takes. Only the speed depends on the choice.
 constexpr RowsShapeId SelectRowsShape(GgmlType type, std::size_t width,
                                       std::size_t m, std::size_t k) {
@@ -92,6 +98,10 @@ constexpr RowsShapeId SelectRowsShape(GgmlType type, std::size_t width,
   const bool four = width == 4;
   switch (type) {
     case GgmlType::kQ4_K:
+      if (width == 5)
+        return down ? RowsShapeId::kQ4Width5Down : RowsShapeId::kQ4Width5;
+      if (width == 9)
+        return RowsShapeId::kQ4Width9;
       return four ? (down ? RowsShapeId::kQ4Width4Down : RowsShapeId::kQ4Width4)
                   : RowsShapeId::kQ4Width8;
     case GgmlType::kQ5_K:
@@ -116,9 +126,9 @@ constexpr bool RowsDistributedOutput(GgmlType type, std::size_t width) {
 
 #if defined(__HIPCC__)
 // y [width][m] = x [width][k] x w^T for a block-quantized w [m][k] stored as
-// in the GGUF, width 4 or 8, compiled with the donor's option for these
-// shapes (-mwavefrontsize64). x must hold `width` rows (padding rows are
-// computed and written like real ones). Every row is computed on its own:
+// in the GGUF, width 4, 8 or (Q4_K only) 5, 9, compiled with the donor's option
+// for these shapes (-mwavefrontsize64). x must hold `width` rows (padding rows
+// are computed and written like real ones). Every row is computed on its own:
 // its bits are those of the same row in a sixteen-row launch
 // (LaunchKQuantSixteenWave64; checked on the device by
 // muse_glimmer.gpu.q4_kernels, "narrow bits same"). The caller validates the

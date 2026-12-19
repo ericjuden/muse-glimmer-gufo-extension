@@ -16,9 +16,9 @@
 //
 // The Q4_K / Q6_K projections use the vendored Gufo K-quant kernel
 // (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
-// of sixteen rows, or with narrow_rows (package M4) at the narrow widths 4 and
-// 8, so a row's result does not depend on how many rows a call holds;
-// activations, norms and attention are FP32 with a fixed reduction order per
+// of sixteen rows, or with narrow_rows at widths 4 and 8, plus 5 and 9
+// for Q4_K. A row's result is independent of the number of rows in a call.
+// Activations, norms and attention are FP32 with a fixed reduction order per
 // row; the context K/V (and the block's own K/V during a Propose) are stored as
 // binary16, llama.cpp's default cache type, or FP32 as a test option. No
 // hipBLASLt.
@@ -63,8 +63,8 @@ struct HipDrafterOptions {
   DraftEmbedding embedding = DraftEmbedding::kRaw;
   // ---- M4 (verify) ----
   // Projections of the block pass (n + 1 rows) and of short context appends
-  // at the vendored narrow widths (one row through the GEMV, 2..4 rows at
-  // width 4, 5..8 at width 8) instead of a padded group of sixteen. The same
+  // at the vendored narrow widths (one row through the GEMV, widths 4 and
+  // 8 for all formats, widths 5 and 9 for Q4_K). The same
   // switch as GgufEngineOptions::narrow_rows (gguf_plan::kNarrowRowsDefault);
   // with it off the drafter launches exactly what 0.3.0 launched.
   bool narrow_rows = gguf_plan::kNarrowRowsDefault;
@@ -106,7 +106,8 @@ public:
   std::size_t ContextLength() const;
   std::size_t ContextLimit() const;
   // Rows 1..n of the last Propose after output_norm, [n][hidden] FP32: what
-  // the target's head read (the "hidden" of the tiny capture).
+  // the target's head read (the "hidden" of the tiny capture). DFlash-2
+  // copies these rows to the host only when this diagnostic is requested.
   const std::vector<float>& LastHidden() const;
   const DflashConfig& config() const;
   const HipDrafterOptions& options() const;

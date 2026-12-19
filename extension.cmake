@@ -714,6 +714,10 @@ if(TARGET muse_glimmer_gpu_q4_kernels_test)
   target_include_directories(muse_glimmer_gpu_q4_kernels_test PRIVATE
     "${GUFO_EXTENSION_BUILD_ROOT}/src" "${GUFO_EXTENSION_BUILD_ROOT}")
   # Reads GUFO_MUSE_GLIMMER_GGUF; exit 77 (skipped) when it is unset.
+  add_test(NAME muse_glimmer.gpu.attention COMMAND muse_glimmer_gpu_q4_kernels_test --attention)
+  set_tests_properties(muse_glimmer.gpu.attention PROPERTIES
+    LABELS "muse_glimmer;gpu;q4;kernels;gfx1151" RESOURCE_LOCK muse_glimmer_gpu
+    SKIP_RETURN_CODE 77)
   add_test(NAME muse_glimmer.gpu.q4_kernels COMMAND muse_glimmer_gpu_q4_kernels_test)
   set_tests_properties(muse_glimmer.gpu.q4_kernels PROPERTIES
     LABELS "muse_glimmer;gpu;q4;kernels;real;gfx1151" RESOURCE_LOCK muse_glimmer_gpu

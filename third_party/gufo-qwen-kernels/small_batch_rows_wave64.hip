@@ -3,10 +3,10 @@
 //   src/families/qwen/kernels/small_batch_wave64.hip (the Launch<Type, Batch>
 //   lambda: one block of Waves * 32 threads per Waves * Rows output rows,
 //   SmallBatchKQuantExactFp32GEMMKernel with HardwareWaveSize 64).
-// Changes for the Muse-Glimmer extension: widths 4 and 8 only; the shapes
-// come from the table in small_batch_rows_wave64.hpp (see its header for
-// where each comes from); no token groups, no masked (ragged) variant, no
-// SwiGLU; Q8_0 instantiated with the same kernel; namespace
+// Changes for the Muse-Glimmer extension: widths 4 and 8, plus 5 and 9 for
+// Q4_K; shapes come from the table in small_batch_rows_wave64.hpp (see its
+// header for where each comes from); no token groups, no masked (ragged)
+// variant, no SwiGLU; Q8_0 instantiated with the same kernel; namespace
 // muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard removed. Compiled
 // with the donor's option for this file: -mwavefrontsize64
 // (extension.cmake, block "M4 (verify)"). Not the iterative-ILP scheduler of
@@ -46,6 +46,13 @@ void LaunchShape(RowsShapeId id, const void* w, const float* x, float* y,
         Launch<Type, Batch, kQ4Width4Down>(w, x, y, m, k, stream);
       else
         Launch<Type, Batch, kQ4Width4>(w, x, y, m, k, stream);
+    } else if constexpr (Batch == 5) {
+      if (id == kQ4Width5Down)
+        Launch<Type, Batch, kQ4Width5Down>(w, x, y, m, k, stream);
+      else
+        Launch<Type, Batch, kQ4Width5>(w, x, y, m, k, stream);
+    } else if constexpr (Batch == 9) {
+      Launch<Type, Batch, kQ4Width9>(w, x, y, m, k, stream);
     } else {
       Launch<Type, Batch, kQ4Width8>(w, x, y, m, k, stream);
     }
@@ -78,6 +85,12 @@ template<GgmlType Type>
 void LaunchWidth(const void* w, const float* x, float* y, std::size_t m,
                  std::size_t k, hipStream_t stream, std::size_t width) {
   const auto id = SelectRowsShape(Type, width, m, k);
+  if constexpr (Type == GgmlType::kQ4_K) {
+    if (width == 5)
+      return LaunchShape<Type, 5>(id, w, x, y, m, k, stream);
+    if (width == 9)
+      return LaunchShape<Type, 9>(id, w, x, y, m, k, stream);
+  }
   if (width == 4)
     LaunchShape<Type, 4>(id, w, x, y, m, k, stream);
   else
@@ -89,7 +102,8 @@ void LaunchWidth(const void* w, const float* x, float* y, std::size_t m,
 void LaunchKQuantRowsWave64(GgmlType type, const void* w, const float* x,
                             float* y, std::size_t m, std::size_t k,
                             hipStream_t stream, std::size_t width) {
-  assert(width == 4 || width == 8);
+  assert(width == 4 || width == 8 ||
+         (type == GgmlType::kQ4_K && (width == 5 || width == 9)));
   switch (type) {
     case GgmlType::kQ4_K:
       LaunchWidth<GgmlType::kQ4_K>(w, x, y, m, k, stream, width);

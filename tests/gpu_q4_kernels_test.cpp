@@ -25,14 +25,14 @@
 // (dequantization + weightless norm) is within 1e-6 of a double norm.
 //
 // Package M4 (verify), per class and narrow width:
-//   narrow  the route of 2 to 8 rows (gguf_ops::KQuantMatmul with
-//           MatmulRoute{gemv, narrow}: widths 4 and 8, the vendored
+//   narrow  the route of 2 to 9 rows (gguf_ops::KQuantMatmul with
+//           MatmulRoute{gemv, narrow}: widths 4, 8 and Q4_K 5, 9;
 //           small_batch_rows_wave64 kernels) gives the bits of the same rows
 //           of the sixteen-row launch; prints "narrow bits same" per class
 //           and width (the condition for gguf_plan::kNarrowRowsDefault).
 //           output.weight is checked on a 64-row slice (the general shape)
 //           and on its first 65536 rows (the head shape, m >= 65536);
-//   timing  device time of one launch at 1 (GEMV), 4, 8 and 16 rows per
+//   timing  device time per launch at 1, 4, 5, 8, 9 and 16 rows per
 //           class, and the sum over the model's projections: the expected
 //           time of one target pass per launch width (informational).
 #include <hip/hip_runtime.h>
@@ -51,11 +51,12 @@
 #include <utility>
 #include <vector>
 
+#include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
-#include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 #include "tests/support/muse_files_env.hpp"
+#include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -185,19 +186,21 @@ double Milliseconds(const F& launch) {
   return times[2];
 }
 
-// Launch time per width: 1 (GEMV), 4, 8, 16 rows.
+// Device time per requested row count. Non-Q4_K pads 5/9 to 8/16.
 struct Widths {
-  double ms[4] = {0, 0, 0, 0};
+  double ms[6] = {};
 };
-constexpr std::size_t kWidths[4] = {1, 4, 8, 16};
+constexpr std::size_t kWidths[6] = {1, 4, 8, 16, 5, 9};
 
-// Every row count 2..8 of the narrow route against the sixteen-row launch
+// Every row count 2..9 of the narrow route against the sixteen-row launch
 // (`group`: its 16 x m outputs for the input in `dx`), then the timings.
 Widths Narrow(const std::string& label, QuantType type, void* w, Device& dx,
               const std::vector<float>& group, std::size_t m, std::size_t k) {
   Device y(16 * m * 4);
   bool same[2] = {true, true};  // widths 4 and 8
   for (std::size_t rows = 2; rows <= 8; ++rows) {
+    if (type == QuantType::kQ4_K && rows == 5)
+      continue;  // checked separately below, including the first unused row
     gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, rows,
                            gguf_ops::MatmulRoute{true, true, false}, nullptr);
     const auto out = y.Get<float>(rows * m);
@@ -222,6 +225,39 @@ Widths Narrow(const std::string& label, QuantType type, void* w, Device& dx,
   t.ms[3] = Milliseconds([&] {
     gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, 16, false, nullptr);
   });
+  for (std::size_t i = 4; i < 6; ++i) {
+    const auto rows = kWidths[i];
+    const auto padded = rows == 5 ? 2 : 3;
+    const auto launch = [&] {
+      gguf_ops::KQuantMatmul(type, w, dx.f(), y.f(), m, k, rows,
+                             gguf_ops::MatmulRoute{true, true, false}, nullptr);
+    };
+    Hip(hipMemset(y.data(), 0, 16 * m * sizeof(float)), "clear output");
+    launch();
+    if (type != QuantType::kQ4_K) {
+      const auto count = kWidths[padded] * m;
+      const auto out = y.Get<float>(count);
+      Expect(std::memcmp(out.data(), group.data(), count * sizeof(float)) == 0,
+             label + ": non-Q4_K padded launch differs at " +
+                 std::to_string(rows) + " rows");
+      t.ms[i] = t.ms[padded];
+      continue;
+    }
+    const auto out = y.Get<float>((rows + 1) * m);
+    const bool equal =
+        std::memcmp(out.data(), group.data(), rows * m * sizeof(float)) == 0;
+    Expect(equal, label + ": Q4_K width " + std::to_string(rows) +
+                      " differs from the sixteen-row launch");
+    Expect(
+        std::all_of(out.end() - m, out.end(), [](float v) { return v == 0; }),
+        label + ": Q4_K wrote a padding row");
+    t.ms[i] = Milliseconds(launch);
+    std::printf(
+        "%-40s %6zu x %5zu Q4_K width %zu: narrow bits %s, "
+        "%.3f ms vs padded %.3f ms\n",
+        label.c_str(), m, k, rows, equal ? "same" : "DIFFER", t.ms[i],
+        t.ms[padded]);
+  }
   std::printf(
       "%-40s timing: 1 row %.3f ms, 4 rows %.3f ms, 8 rows %.3f ms, "
       "16 rows %.3f ms\n",
@@ -366,6 +402,124 @@ void Embedding(const GgufTextConfig& c, const GgufTensor& t,
       norm_error);
 }
 
+// Use the same FP16 cache and the same FP32 queries in both launches.
+// Cover a partial first tile, the 64-key boundary, a sliding window with
+// a moving left edge, and every width used by speculative verification.
+void AttentionShape(bool draft) {
+  std::puts(draft ? "DFlash block attention (8 KV heads)"
+                  : "Target causal attention (2 KV heads)");
+  constexpr std::size_t positions = 4096, dim = 128, heads = 32;
+  const std::size_t kv = draft ? 8 : 2;
+  const std::size_t hidden = heads * dim, width = kv * dim;
+  const auto queries = Input(64, hidden, 153);
+  const auto keys = Input(positions, width, 976);
+  const auto values = Input(positions, width, 355);
+  Device q(queries.size() * sizeof(float)), k(keys.size() * sizeof(float)),
+      v(values.size() * sizeof(float)), out(64 * hidden * sizeof(float));
+  Device kc(keys.size() * 2), vc(values.size() * 2);
+  q.Put(queries.data(), queries.size() * sizeof(float));
+  k.Put(keys.data(), keys.size() * sizeof(float));
+  v.Put(values.data(), values.size() * sizeof(float));
+  gguf_ops::WriteKv(k.f(), v.f(), kc.data(), vc.data(), positions, width, 0,
+                    false, nullptr);
+  const auto run = [&](std::size_t rows, std::size_t first, std::size_t window,
+                       bool time) {
+    const auto launch = [&](bool reference) {
+      if (draft) {
+        draft_ops::BlockAttention(q.f(), kc.data(), vc.data(), out.f(), rows,
+                                  first, first + rows - 1, heads, kv, dim,
+                                  window, 1.F / std::sqrt(float(dim)), false,
+                                  nullptr, reference);
+        return;
+      }
+      auto attention =
+          reference ? gguf_ops::AttentionGeneric : gguf_ops::Attention;
+      attention(q.f(), kc.data(), vc.data(), out.f(), rows, first, heads, kv,
+                dim, window, 1.F / std::sqrt(float(dim)), false, nullptr);
+    };
+    launch(true);
+    const auto expected = out.Get<float>(rows * hidden);
+    Hip(hipMemset(out.data(), 0, rows * hidden * sizeof(float)),
+        "clear output");
+    launch(false);
+    const auto got = out.Get<float>(rows * hidden);
+    Expect(SameBits(expected, got), "attention differs at position " +
+                                        std::to_string(first) + ", rows " +
+                                        std::to_string(rows) + ", window " +
+                                        std::to_string(window));
+    if (time) {
+      const auto baseline = Milliseconds([&] { launch(true); });
+      const auto current = Milliseconds([&] { launch(false); });
+      std::printf(
+          "attention rows %2zu start %4zu window %4zu: generic %.4f ms, "
+          "paired %.4f ms, %.2fx\n",
+          rows, first, window, baseline, current,
+          baseline / std::max(current, 1e-9));
+    }
+  };
+  run(1, 0, 0, false);
+  run(4, 62, 0, false);
+  for (std::size_t rows = 1; rows <= 16; ++rows)
+    run(rows, 511, 0, rows == 1 || rows == 4 || rows == 9 || rows == 16);
+  run(16, 2040, 2048, false);
+  run(1, 4095, 0, true);
+  run(4, 4092, 2048, true);
+  run(16, 4080, 2048, true);
+  if (!draft)
+    run(64, 4032, 0, true);
+}
+
+// The target adds a weighted, normalized branch to the residual twice per
+// layer. The multiply must round before the add, including during verify.
+void PostNormTest(std::size_t rows) {
+  constexpr std::size_t width = 6656;
+  constexpr float eps = 1e-8F;
+  const auto count = rows * width;
+  const auto bytes = count * sizeof(float);
+  const auto x = Input(rows, width, 143);
+  const auto b = Input(rows, width, 46);
+  const auto w = Input(1, width, 507);
+  Device branch(bytes), weights(width * sizeof(float)), residual(bytes),
+      normed(bytes);
+  branch.Put(b.data(), bytes);
+  weights.Put(w.data(), width * sizeof(float));
+  const auto separate = [&] {
+    gguf_ops::RmsNorm(branch.f(), weights.f(), normed.f(), rows, width, eps,
+                      nullptr);
+    gguf_ops::Add(residual.f(), normed.f(), count, nullptr);
+  };
+  const auto fused = [&] {
+    gguf_ops::PostNormAdd(branch.f(), weights.f(), residual.f(), rows, width,
+                          eps, nullptr);
+  };
+  residual.Put(x.data(), bytes);
+  separate();
+  const auto expected = residual.Get<float>(count);
+  residual.Put(x.data(), bytes);
+  fused();
+  Expect(SameBits(expected, residual.Get<float>(count)),
+         "post norm and residual differ at rows " + std::to_string(rows));
+  const auto baseline = Milliseconds(separate);
+  const auto current = Milliseconds(fused);
+  std::printf("post norm rows %2zu: separate %.4f ms, fused %.4f ms\n", rows,
+              baseline, current);
+}
+
+int AttentionTest() {
+  int devices = 0;
+  if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
+    std::cout << "SKIP  no HIP device\n";
+    return 77;
+  }
+  AttentionShape(false);
+  AttentionShape(true);
+  for (const auto rows : {1, 5, 9, 64})
+    PostNormTest(rows);
+  if (!failures)
+    std::puts("attention and post norm: all outputs bit-identical");
+  return failures ? 1 : 0;
+}
+
 int Main() {
   if (!muse_test::AnyMainConfigured()) {
     std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE is not set; skipped\n";
@@ -395,11 +549,11 @@ int Main() {
     classes.emplace(key, &t);
     ++tensors[key];
   }
-  double pass[4] = {0, 0, 0, 0};
+  double pass[6] = {};
   for (const auto& [key, t] : classes) {
     const auto widths =
         Matrix(t->name, *t, Read(input, *t, 0, t->rows()), t->rows());
-    for (std::size_t i = 0; i < 4; ++i)
+    for (std::size_t i = 0; i < 6; ++i)
       pass[i] += widths.ms[i] * static_cast<double>(tensors[key]);
   }
   std::cout << "classes: " << classes.size() + 2
@@ -409,7 +563,7 @@ int Main() {
          64);
   // M4 (verify): the head shape, and the expected time of one target pass.
   const auto head_ms = HeadSlice(head, input);
-  for (std::size_t i = 0; i < 4; ++i)
+  for (std::size_t i = 0; i < 6; ++i)
     std::printf(
         "expected target pass at %2zu rows: projections %.1f ms + "
         "head %.1f ms (sum of single launches; attention, norms and "
@@ -428,8 +582,12 @@ int Main() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    if (argc == 2 && std::strcmp(argv[1], "--attention") == 0)
+      return AttentionTest();
+    if (argc != 1)
+      throw std::invalid_argument("usage: gpu_q4_kernels_test [--attention]");
     return Main();
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gpu.q4_kernels: " << error.what() << "\n";

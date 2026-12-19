@@ -83,10 +83,17 @@ Adapted files, all by the same author:
   `src/families/qwen/hip_common/quant_ops.hpp`,
   `src/families/qwen/kernels/{small_batch_gemm.hpp, small_batch_quant16_wave64.hpp,
   small_batch_quant16_wave64.hip, gemv_quant.hip, gemv.hip}`, the
-  declarations of `kernels/ops/gemm.hpp` they need, and (test only)
-  `src/runtime/quant/ggml_dequant.{hpp,cpp}`. Cut to F32, Q4_K, Q5_K, Q6_K
-  and Q8_0; namespace `muse_glimmer::gufo_kernels`; arithmetic unchanged.
-  Per-file changes are in each header and in that directory's `README.md`.
+  declarations of `kernels/ops/gemm.hpp` they need and
+  `src/runtime/quant/ggml_dequant.{hpp,cpp}`. The extension keeps F32, Q4_K,
+  Q5_K, Q6_K and Q8_0 in the namespace `muse_glimmer::gufo_kernels`.
+  The Q8_0 GEMV follows the batch kernel's reduction order.
+- `third_party/gufo-qwen-kernels/small_batch_rows_wave64.{hpp,hip}` uses
+  the same Gufo revision's `src/families/qwen/kernels/small_batch_wave64.hip`
+  and the Q6_K four-row shape from `verify_gemm_27b.hip`. The Q4_K
+  five- and nine-row schedules come from its `Launch<Type, Batch>`
+  specializations. The extension selects the down-projection shape for
+  contractions with at least twice as many input as output channels.
+  See [kernel provenance and adaptations](third_party/gufo-qwen-kernels/README.md).
 - `src/muse_glimmer/gguf/` and `gguf/hip/` (release 0.3.0): own work. The
   graph follows llama.cpp tag `b11719` (`5aeac37a3`, MIT),
   `src/models/muse-glimmer.cpp` and the hparams code it uses, as a

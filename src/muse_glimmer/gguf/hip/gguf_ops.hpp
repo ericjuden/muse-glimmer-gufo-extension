@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "muse_glimmer/gguf/gguf_config.hpp"
 
@@ -39,6 +40,12 @@ void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
 // (weightless); out may alias in.
 void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
              std::size_t width, float eps, hipStream_t stream);
+
+// residual += RMSNorm(branch) * weight. Retain the intermediate FP32
+// rounding of the separate norm and add launches.
+void PostNormAdd(const float* branch, const float* weight, float* residual,
+                 std::size_t rows, std::size_t width, float eps,
+                 hipStream_t stream);
 
 // The same per head of `dim` values, in place: values[row][head][dim] with
 // `row_stride` floats between rows; weight [dim].
@@ -67,6 +74,22 @@ void Attention(const float* q, const void* k_cache, const void* v_cache,
                float* out, std::size_t rows, std::size_t start,
                std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
                std::size_t window, float scale, bool fp32, hipStream_t stream);
+
+// Shared paired FP16 path for 32 query heads of width 128. A block end
+// selects the eight-KV-head DFlash graph, otherwise use the two-KV-head
+// causal target. Return false for unaligned caches.
+bool TryAttention128(const float* q, const void* k_cache, const void* v_cache,
+                     float* out, std::size_t rows, std::size_t start,
+                     std::size_t window, float scale, hipStream_t stream,
+                     std::optional<std::size_t> block_end = std::nullopt);
+
+// General geometry and FP32 cache fallback. The kernel test also runs
+// this implementation on the 128-channel shape as a bitwise reference.
+void AttentionGeneric(const float* q, const void* k_cache, const void* v_cache,
+                      float* out, std::size_t rows, std::size_t start,
+                      std::size_t q_heads, std::size_t kv_heads,
+                      std::size_t dim, std::size_t window, float scale,
+                      bool fp32, hipStream_t stream);
 
 // Diagnostic only, never on a served path: the same attention with the
 // arithmetic of llama.cpp's CPU flash attention on a binary16 cache (q
@@ -114,7 +137,7 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
 // section 1.2, below the fast prefill route): gguf_plan::LaunchWidth.
 struct MatmulRoute {
   bool gemv = false;     // one row through the single-row GEMV (not Q8_0)
-  bool narrow = false;   // 2..4 rows at width 4, 5..8 at width 8
+  bool narrow = false;   // widths 4 and 8, plus 5 and 9 for Q4_K
   bool grouped = false;  // full 64-row spans as one four-group launch
 };
 
@@ -126,7 +149,7 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows,
                   const MatmulRoute& route, hipStream_t stream);
 
-// One launch of the vendored narrow kernel: `width` (4 or 8) rows of x into
+// One launch of the vendored narrow kernel: `width` rows of x into
 // `width` rows of y. Each row's bits are meant to equal the sixteen-row
 // launch's (muse_glimmer.gpu.q4_kernels prints "narrow bits same").
 void KQuantRows(QuantType type, const void* w, const float* x, float* y,

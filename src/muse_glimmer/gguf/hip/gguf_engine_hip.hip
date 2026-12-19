@@ -251,8 +251,6 @@ struct GgufEngine::Impl {
           std::chrono::duration<double>(RoundProfile::Clock::now() - start)
               .count(),
           rows);
-    p.AddWidth(
-        plan::LaunchWidth(rows, options.gemv_decode, options.narrow_rows));
     for (const auto& span : spans) {
       float ms = 0.F;
       Check(
@@ -321,6 +319,10 @@ struct GgufEngine::Impl {
       fast->Project(w, in, out, rows, stream, profiler);
       return;
     }
+    // Mixed-quant models can use several widths in a single verify pass.
+    if (spans_on)
+      options.profile->AddWidth(plan::LaunchWidth(rows, options.gemv_decode,
+                                                  options.narrow_rows, w.type));
     if (options.emulate_q8k_activations) {
       gguf_ops::Q8KRoundTrip(in, F(q8k_input), rows, w.cols, stream);
       in = F(q8k_input);
@@ -329,7 +331,7 @@ struct GgufEngine::Impl {
       gguf_ops::Gemv(w.type, w.data, in, out, w.rows, w.cols, stream);
       return;
     }
-    // M4: with narrow_rows, 2 to 8 rows at the narrow widths (plan
+    // M4: with narrow_rows, up to 9 rows at the narrow widths (plan
     // muse-quant-2, section 1.2, step 3); otherwise the 0.3.0 launch.
     Timed(false, [&] {
       if (options.narrow_rows)
@@ -413,12 +415,8 @@ struct GgufEngine::Impl {
     // :141-150 post-attention norm (eps 1e-8), residual add.
     {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
-                        F(branch), rows, H(), post, stream);
-    }
-    {
-      auto timed = profiler.Time(S::kElementwise);
-      gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+      gguf_ops::PostNormAdd(F(branch), m.Get(GgufRole::kPostAttnNorm, L).f32(),
+                            F(x), rows, H(), post, stream);
     }
     // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
     {
@@ -438,12 +436,8 @@ struct GgufEngine::Impl {
               F(branch), rows, padded);
     {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::RmsNorm(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
-                        F(branch), rows, H(), post, stream);
-    }
-    {
-      auto timed = profiler.Time(S::kElementwise);
-      gguf_ops::Add(F(x), F(branch), rows * H(), stream);
+      gguf_ops::PostNormAdd(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
+                            F(x), rows, H(), post, stream);
     }
   }
 
@@ -645,7 +639,7 @@ struct GgufEngine::Impl {
     if (options.gemv_decode && rows == 1)
       gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
                      out.cols, stream);
-    else if (options.narrow_rows)  // M4: the verify head at 4 or 8 rows
+    else if (options.narrow_rows)  // M4: narrow verify head
       gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                              out.rows, out.cols, rows,
                              gguf_ops::MatmulRoute{false, true, false}, stream);
@@ -779,7 +773,7 @@ struct GgufEngine::Impl {
         Check(hipMemcpy(head_norm.data(), rows.data() + first * H(),
                         n * H() * sizeof(float), hipMemcpyHostToDevice),
               "upload Muse-Glimmer HeadArgmax rows");
-        if (options.narrow_rows)  // M4: GEMV for one row, else 4 or 8 rows
+        if (options.narrow_rows)  // M4: GEMV or narrow head
           gguf_ops::KQuantMatmul(
               out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
               n, gguf_ops::MatmulRoute{true, true, false}, stream);
