@@ -128,6 +128,8 @@ GenerationResult Speculator::Generate(
     const std::function<bool(std::int32_t)>& on_token) {
   GenerationResult result;
   const bool drafting = DraftingEnabled();
+  const bool by_score = drafting && drafter_->SetConfidenceVerification(
+                                        options_.adaptive, *host_);
   const auto is_stop = [&](std::int32_t id) { return IsStop(id); };
   // A token already selected, output and accepted by the sampler, that the
   // engine has not seen yet (the anchor of the next round).
@@ -189,7 +191,7 @@ GenerationResult Speculator::Generate(
     if (drafting)
       n = std::min({options_.draft_max, drafter_->BlockSize() - 1,
                     limit - position - 1, remaining - 1});
-    if (options_.adaptive && last_accepted)
+    if (options_.adaptive && !by_score && last_accepted)
       n = std::min(
           n, gguf::AdaptiveDraftLimit(options_.draft_max, *last_accepted));
     // One round: a Propose and one target pass (the verify append, whose

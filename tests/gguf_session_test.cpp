@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -34,6 +35,7 @@
 #include <vector>
 
 #include "muse_glimmer/draft/drafter.hpp"
+#include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
 #include "muse_glimmer/gguf/components.hpp"
@@ -381,6 +383,45 @@ void TestDiscovery() {
 // ---------------------------------------------------------------------------
 // The draft-length rules.
 // ---------------------------------------------------------------------------
+void TestVerificationWidth() {
+  using namespace draft_verify;
+  constexpr auto last = DflashConfig::kVocab - 1;
+  static_assert(gguf::kMaxDraftTokens == kCosts.back().proposals);
+  Require(Pack(last, 1.F) >= 0 && Pack(0, 0.F) == 0,
+          "confidence leaves the sign bit free");
+  Require(Pack(last + 1, 1.F) == -1 && Pack(0, -1.F) == -1 &&
+              Pack(0, 1.1F) == -1 &&
+              Pack(0, std::numeric_limits<float>::quiet_NaN()) == -1,
+          "confidence rejects invalid tokens and probabilities");
+  const auto choose = [&](std::size_t n, float probability, bool int8) {
+    std::vector<std::int32_t> words(n, Pack(last, probability));
+    const auto count = UnpackAndChoose(words, int8);
+    for (const auto id : words)
+      Require(id == static_cast<int>(last), "all proposal IDs were unpacked");
+    Require(count > 0 && count <= n, "verification stays within the budget");
+    return count;
+  };
+  for (const bool int8 : {false, true}) {
+    for (std::size_t n = 1; n <= gguf::kMaxDraftTokens; ++n) {
+      Require(choose(n, 1.F / 16.F, int8) == std::min<std::size_t>(n, 3),
+              "ambiguous proposals use the shortest launch");
+      (void)choose(n, 1.F, int8);
+    }
+    Require(choose(15, 1.F, int8) == 15,
+            "certain proposals use the full launch");
+  }
+  Require(choose(15, 0.8F, false) == 7 && choose(15, 0.8F, true) == 15,
+          "the same confidence uses the target's projection prices");
+  RequireThrows([&] { (void)choose(0, 1.F, false); }, "block size",
+                "empty verification");
+  RequireThrows([&] { (void)choose(16, 1.F, false); }, "block size",
+                "oversized verification");
+  std::vector<std::int32_t> rejected(15, Pack(1, 1.F / 16.F));
+  rejected.back() = -1;
+  RequireThrows([&] { (void)UnpackAndChoose(rejected, false); },
+                "invalid packed", "a bad tail is never masked by an early cut");
+}
+
 void TestDraftOptions() {
   using Backend = gufo::ext::TextSpeculativeBackend;
   namespace g = gguf;
@@ -654,6 +695,10 @@ class RecordingDrafter final : public Drafter {
 public:
   RecordingDrafter(Mode mode, const ScriptEngine& engine)
       : mode_(mode), engine_(engine), rng_(1234) {}
+  bool SetConfidenceVerification(bool on, DraftHost&) override {
+    trim_ = on && can_trim;
+    return trim_;
+  }
   DeviceTapBuffer BorrowTaps(Engine&, std::size_t rows) override {
     if (!device_taps)
       return {};
@@ -687,6 +732,8 @@ public:
                                std::uint32_t n, DraftHost&) override {
     Require(position == length,
             "the drafter's context ends where the anchor sits");
+    if (trim_)
+      n = std::min(n, 7U);
     const auto ids =
         Proposals(mode_, rng_, engine_.script, anchor, position, n);
     return std::vector<TokenId>(ids.begin(), ids.end());
@@ -695,10 +742,12 @@ public:
 
   std::size_t length = 0, computed = 0, dropped = 0, appends = 0;
   bool device_taps = false;
+  bool can_trim = false;
   std::size_t device_rows = 0;
 
 private:
   std::vector<float> scratch_;
+  bool trim_ = false;
   Mode mode_;
   const ScriptEngine& engine_;
   std::mt19937 rng_;
@@ -745,6 +794,7 @@ struct DraftExtras {
   bool through_source = false;  // gguf::DrafterSource over RecordingDrafter
   bool adaptive = false;
   RoundProfile* profile = nullptr;
+  bool can_trim = false;
 };
 
 // The undrafted loop of 0.1.0.
@@ -779,6 +829,7 @@ Run Drafted(const std::map<std::size_t, std::int32_t>& script,
   Session session(engine, {kStopA, kStopB});
   ScriptDrafter scripted(mode, engine, 16);
   RecordingDrafter recording(mode, engine);
+  recording.can_trim = extras.can_trim;
   NullHost host;
   gguf::DrafterSource source(recording, host);
   gguf::DraftSource* drafter = &scripted;
@@ -1071,6 +1122,24 @@ void TestVerifyRound() {
     for (const auto& [proposals, accepted] : right.per_round)
       Require(accepted == proposals, "adaptive: an always-right drafter");
   }
+  {  // Confidence replaces the previous-acceptance cap. A failed round
+     // still lets this drafter choose seven proposals on its next call.
+    DraftExtras extras;
+    extras.through_source = extras.can_trim = true;
+    for (const bool sample : {false, true}) {
+      const auto plain = Undrafted(none, 256, prompt, kTokens, sample);
+      for (const bool enabled : {false, true}) {
+        extras.adaptive = enabled;
+        const auto run = Drafted(none, 256, prompt, kTokens, sample,
+                                 Mode::kWrong, 15, 64, true, extras);
+        SameRun(run, plain, "confidence verification");
+        const std::size_t wanted = enabled ? 7 : 15;
+        Require(run.per_round.size() >= 2 && run.per_round[0].first == wanted &&
+                    run.per_round[1].first == wanted,
+                "confidence alone chooses the verification width");
+      }
+    }
+  }
   {  // The round profile: one target pass per drafted round.
     RoundProfile profile;
     DraftExtras extras;
@@ -1284,6 +1353,7 @@ int main() {
   try {
     TestDiscovery();
     TestDraftOptions();
+    TestVerificationWidth();
     TestSpeculation();
     TestVerifyRound();  // M4 (verify)
     TestRequestEosPolicy();

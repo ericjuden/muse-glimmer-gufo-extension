@@ -34,8 +34,8 @@ struct SpeculationOptions {
   // on it); cancellation is checked between chunks.
   std::size_t prefill_chunk = Session::kDefaultPrefillChunk;
   // ---- M4 (verify) ----
-  // After a round that accepted a drafts, the next drafts at most
-  // min(draft_max, 2a + 3) (gguf/draft_options.hpp AdaptiveDraftLimit).
+  // Let the drafter choose a verification prefix when supported. Otherwise
+  // apply gguf::AdaptiveDraftLimit to the previous round.
   bool adaptive = false;
   // Opened and closed around every drafted round when set (benches).
   RoundProfile* profile = nullptr;

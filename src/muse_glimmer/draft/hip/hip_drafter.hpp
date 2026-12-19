@@ -104,6 +104,7 @@ public:
   DeviceTapBuffer BorrowTaps(Engine& engine, std::size_t rows) override;
   void AppendDeviceContext(std::size_t rows, std::uint32_t first) override;
   void Truncate(std::uint32_t n) override;
+  bool SetConfidenceVerification(bool on, DraftHost& host) override;
   std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
                                std::uint32_t n, DraftHost& host) override;
   std::size_t BlockSize() const override;

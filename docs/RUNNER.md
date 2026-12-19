@@ -175,12 +175,12 @@ The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
 are refused. The size of one block is 16 rows: the anchor and at most 15
 proposals.
 
-`--muse-draft-adaptive` (boolean, off; package M4): after a round that accepted
-a of its proposals, the next round drafts at most min(N, 2a + 3), so a
-rejected round costs a block of three and full acceptance grows back to N
-within two rounds. The output is the same with it on or off; only the rows a
-round computes change. Whether it is faster depends on the prompt: the device
-round decides whether it becomes the default.
+`--muse-draft-adaptive` is off by default. On 1.5 INT4, when both sets
+of Q4_K groups pass the layout scan and narrow kernels are enabled, the
+drafter uses [its confidence](DFLASH2.md#adaptive-verification) to choose
+how much of each block the target should verify. On other paths, after a
+round that accepted a proposals the next round drafts at most min(N, 2a + 3).
+Both policies leave the target responsible for every published token.
 
 ### Host contract (which case holds)
 

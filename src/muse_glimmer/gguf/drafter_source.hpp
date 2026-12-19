@@ -44,6 +44,9 @@ public:
   DeviceTapBuffer BorrowPrefillTaps(Engine& engine, std::size_t& rows) override;
   void OnRows(std::size_t first_position, const TapOutput& taps) override;
   void OnTruncate(std::size_t n) override;
+  bool SetConfidenceVerification(bool on) override {
+    return drafter_->SetConfidenceVerification(on, *host_);
+  }
   std::uint32_t MaxProposals() const override;
   std::vector<std::int32_t> Propose(std::int32_t anchor, std::size_t position,
                                     std::size_t n) override;

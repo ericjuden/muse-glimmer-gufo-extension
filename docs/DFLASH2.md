@@ -97,6 +97,59 @@ packed Q4 global layers retain their own paths. The online softmax still
 reduces 64 scores at a time, starting at each query's left window edge.
 Target queries are causal. Draft queries see their whole proposal block.
 
+## Adaptive verification
+
+`--muse-draft-adaptive` is off by default. On 1.5 INT4 it lets the target
+verify a shorter prefix of a block. This requires narrow launches and
+successful checks of the Q4_K groups in both models. It works with FP32
+or INT8 target activations. On other paths the [previous rule](RUNNER.md)
+limits the next block to twice the previous accepted count plus three.
+
+The drafter always sees the full requested block within the available
+budget. Shortening it before drafting would change the noncausal attention.
+After the greedy selector chooses a token it computes the token's softmax
+probability over the 16 transition scores for the selected predecessor.
+The GPU sends an 18-bit token ID and 13-bit probability in the existing
+32-bit result word. The sign bit still signals invalid scores. No extra
+device transfer is needed. The fixed path skips the probability calculation.
+
+The [width policy](../src/muse_glimmer/draft/verification.hpp) multiplies
+these conditional probabilities along the path to estimate each prefix's
+chance of surviving. Its expected output is one token from the anchor
+plus the sum of those survival estimates. It chooses the prefix with the
+highest expected output per estimated millisecond. These probabilities
+are approximations. The target still checks every proposal in the chosen
+prefix over the full vocabulary. The host samples only the target.
+
+The cost table reflects physical launch sizes. A verification pass needs
+one row for the anchor plus one for each proposal. Up to three proposals
+therefore share the smallest launch. For each width we consider the
+longest prefix that fits the request budget.
+
+| Target rows | Max proposals | FP32 projection estimate (ms) | INT8 projection estimate (ms) |
+| ---: | ---: | ---: | ---: |
+| 4 | 3 | 68.18 | 65.86 |
+| 5 | 4 | 70.63 | 67.97 |
+| 8 | 7 | 81.51 | 73.23 |
+| 9 | 8 | 95.67 | 75.27 |
+| 16 | 15 | 115.59 | 80.90 |
+
+These are gfx1151 projection timings from the earlier layouts, weighted
+by the number of matrices of each shape, including the output head. FP32
+used Unsloth UD-Q4_K_XL. INT8 used Meta INT4. To account for drafting and
+other work, the policy adds 35 ms to every entry and rounds to 0.1 ms.
+In an instrumented run of the UD model drafting 15 tokens, the median
+time per round was 102.7 ms at four verification rows and 152.0 ms at
+16 rows. Subtracting the FP32 projections leaves 34.5 and 36.4 ms.
+Using a common allowance for both precision modes is a heuristic.
+The table stays fixed across requests, clock changes and prompt types.
+It is a scheduling estimate for this hardware. Measure end-to-end speed
+again when layouts or kernels change.
+
+Related implementations include [Gufo Qwen's deterministic width selection](https://github.com/gufo-org/gufo/blob/cf7817596813de7c2e56d99425ed2d23a176a3ed/src/families/qwen/qwen4exp_engine/dflash2_policy.hpp#L142-L173),
+[Nemotron's conditional probabilities](https://github.com/gufo-extensions/nemotron/blob/e7ab2dac7bd06a6b330485f40220ec712af6f2d8/speculative.cpp#L15-L48)
+and [Flint's measured costs](https://github.com/brunobarbosaux-ai/flint-gufo-extension/blob/dcccec1bec9941973c6e6e0e66273b8db1953c89/src/spec/draft_policy.cpp#L9-L64).
+
 ## Reproduce the measurement
 
 Set `GUFO_MUSE_GLIMMER_GGUF_FILE` and `GUFO_MUSE_GLIMMER_DFLASH` to the two
@@ -122,12 +175,28 @@ drafter feature projection. Only the FP32 route supports that width.
 
 The benchmark runs the serving loop directly, bypassing HTTP. It renders
 the [frozen prompts](../tools/reference/prompts_draft.json) with the 1.5
-tokenizer and the fixture date. Each run starts empty, generates greedily
+tokenizer, the GGUF's embedded template and the fixture date. Only
+`tokenizer.json` and `tokenizer_config.json` are needed in the tokenizer
+directory. Each run starts empty, generates greedily
 up to 256 tokens and stops at end of turn. The tool schema is prompt text.
 No tool runs. Timing excludes model load and reports prefill separately.
 Each drafted sequence must equal the corresponding draft-maximum-zero
 sequence. Add `--profile` for stage timings. Profiling synchronizes the
 GPU more frequently, so measure throughput separately.
+
+For adaptive verification, compare the same cap with and without
+`--adaptive`. The benchmark's drafted count is the number of proposals
+sent to verification. The drafter may have scored a longer block.
+Repeat both commands with `--w4a8` to check INT8 activations separately.
+
+```sh
+out=$(mktemp -d)
+muse_glimmer_gpu_dflash_test --bench --narrow on --loop served \
+  --bench-max 15 --dump "$out/fixed.safetensors"
+muse_glimmer_gpu_dflash_test --bench --narrow on --loop served \
+  --bench-max 15 --adaptive --dump "$out/adaptive.safetensors"
+cmp "$out/fixed.safetensors" "$out/adaptive.safetensors"
+```
 
 To compare the two tap paths with identical inputs and decoding settings,
 use a fresh directory for the two token dumps.

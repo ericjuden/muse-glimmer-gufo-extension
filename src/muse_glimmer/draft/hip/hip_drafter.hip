@@ -23,6 +23,7 @@
 
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/draft/hip/hip_drafter.hpp"
+#include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
@@ -88,6 +89,7 @@ struct HipDrafter::Impl {
 
   DeviceTensor fc, enc_norm, output_norm;
   bool uniform_q4 = false;
+  bool confidence = false;
   native::DeviceBuffer predecessor, successor, selector_hidden, draft_logits;
   std::vector<DeviceBlock> blocks;
   std::vector<native::DeviceBuffer> keys, values;  // per layer [capacity][kv]
@@ -427,8 +429,14 @@ struct HipDrafter::Impl {
       std::vector<TokenId> ids_out(n);
       hidden_rows = 0;
       forward();
-      Stage(ProfileStage::kDraftHead, n,
-            [&] { Select(head, engine->HasUniformQ4(), anchor, ids_out); });
+      Stage(ProfileStage::kDraftHead, n, [&] {
+        // Up to three proposals always share one four-row launch.
+        const bool choose = confidence && n > 3;
+        Select(head, engine->HasUniformQ4(), anchor, ids_out, choose);
+        if (choose)
+          ids_out.resize(
+              draft_verify::UnpackAndChoose(ids_out, engine->options().w4a8));
+      });
       hidden_rows = n;
       return ids_out;
     }
@@ -444,7 +452,7 @@ struct HipDrafter::Impl {
   // specifies neither logit scaling nor soft-capping. The selector adds a
   // transition score to each of the top 16 unmodified logits.
   void Select(const GgufDeviceTensor& head, bool uniform_head, TokenId anchor,
-              std::span<TokenId> result) {
+              std::span<TokenId> result, bool choose) {
     const auto n = static_cast<unsigned>(result.size());
     if (options.narrow_rows)
       gguf_ops::KQuantMatmul(
@@ -459,7 +467,7 @@ struct HipDrafter::Impl {
     auto* ids = static_cast<int*>(features.data());
     draft_ops::Select(F(draft_logits), F(normed), predecessor.data(),
                       successor.data(), anchor, n, ids + n, ids, stream,
-                      fc.type == QuantType::kQ8_0);
+                      fc.type == QuantType::kQ8_0, choose);
     Check(hipMemcpyAsync(result.data(), ids, result.size_bytes(),
                          hipMemcpyDeviceToHost, stream),
           "read DFlash-2 tokens");
@@ -602,6 +610,17 @@ void HipDrafter::AppendDeviceContext(std::size_t rows, std::uint32_t first) {
 }
 void HipDrafter::Truncate(std::uint32_t n) {
   impl_->Truncate(n);
+}
+bool HipDrafter::SetConfidenceVerification(bool on, DraftHost& host) {
+  // Both full-matrix scans must have succeeded. These also check that the
+  // target and drafter use the 1.5 Q4_K graph. Other combinations keep the
+  // previous accepted-count policy.
+  const auto* engine = dynamic_cast<const GgufEngine*>(&host);
+  impl_->confidence = on && engine && engine->HasUniformQ4() &&
+                      impl_->uniform_q4 && impl_->options.narrow_rows &&
+                      engine->options().narrow_rows &&
+                      impl_->c.block_size == plan::kBlockRows;
+  return impl_->confidence;
 }
 std::vector<TokenId> HipDrafter::Propose(TokenId anchor, std::uint32_t position,
                                          std::uint32_t n, DraftHost& host) {

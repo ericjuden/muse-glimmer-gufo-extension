@@ -35,6 +35,8 @@ namespace muse_glimmer::gguf {
 // runner_seams.cpp; scripted in the tests).
 class DraftSource : public RowObserver {
 public:
+  // True if the drafter will bound verification using its own scores.
+  virtual bool SetConfidenceVerification(bool) { return false; }
   // Most proposals one Propose call may return.
   virtual std::uint32_t MaxProposals() const = 0;
   // Up to n tokens that may follow `anchor`, which sits at `position`. The
@@ -88,11 +90,12 @@ public:
   void Consume(const CancelCheck& cancelled);
 
   // ---- M4 (verify) ----
-  // --muse-draft-adaptive: after a round that accepted a proposals, the next
-  // round drafts at most AdaptiveDraftLimit(draft_max, a) (draft_options.hpp).
-  // The published tokens are the same either way. Reset() forgets the last
-  // round.
-  void SetAdaptive(bool on) { adaptive_ = on; }
+  // A drafter can choose how much of its block to verify. Otherwise use
+  // AdaptiveDraftLimit on the last round's accepted count.
+  void SetAdaptive(bool on) {
+    const bool by_score = drafter_ && drafter_->SetConfidenceVerification(on);
+    adaptive_ = on && !by_score;
+  }
   // Opens and closes a RoundProfile round around every drafted round (tests
   // and benches; the provider never sets one). Null: nothing is timed.
   void SetProfile(RoundProfile* profile) { profile_ = profile; }

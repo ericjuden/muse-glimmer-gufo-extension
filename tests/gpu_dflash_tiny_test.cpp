@@ -42,6 +42,7 @@
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
 #include "muse_glimmer/draft/hip/hip_drafter.hpp"
 #include "muse_glimmer/draft/speculation.hpp"
+#include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
@@ -473,6 +474,22 @@ void TestDflash2Ops() {
   Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
         "read DFlash-2 selection");
   Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "DFlash-2 selector path");
+  draft_ops::Select(floats(scores), floats(projected), prev.data(), next.data(),
+                    7, 2, static_cast<int*>(scratch.data()),
+                    static_cast<int*>(result.data()), nullptr, false, true);
+  Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
+        "read DFlash-2 conditional probabilities");
+  // Row one has winning score 17 against 16..2. Row two is 3 against
+  // 2 after selecting the last vocabulary ID as predecessor.
+  float mass = 1.F;
+  for (int delta = 1; delta <= 15; ++delta)
+    mass += std::exp(-float(delta));
+  Expect(ids[0] == draft_verify::Pack(vocab - 1, 1.F / mass) &&
+             ids[1] == draft_verify::Pack(2048, 1.F / (1.F + std::exp(-1.F))),
+         "DFlash-2 selected transition probability");
+  Expect(draft_verify::UnpackAndChoose(ids, false) == 2 &&
+             ids[0] == int(vocab - 1) && ids[1] == 2048,
+         "DFlash-2 confidence preserves token IDs");
   // Repeat with signed Q8_0 codebooks, including the last lane of the
   // very last block. Each 34-byte block has a binary16 scale and 32 codes.
   constexpr std::size_t book_bytes = std::size_t(vocab) * (rank / 32) * 34;
@@ -512,6 +529,13 @@ void TestDflash2Ops() {
   Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
         "read DFlash-2 invalid selection");
   Expect(ids[0] == -1 && ids[1] == 2, "DFlash-2 rejects a nonfinite score");
+  draft_ops::Select(floats(scores), floats(projected), prev.data(), next.data(),
+                    7, 2, static_cast<int*>(scratch.data()),
+                    static_cast<int*>(result.data()), nullptr, false, true);
+  Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
+        "read DFlash-2 invalid confidence");
+  Expect(ids[0] == -1 && ids[1] >= 0,
+         "DFlash-2 confidence preserves the error sentinel");
 }
 
 int Main(int argc, char** argv) {

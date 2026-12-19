@@ -366,10 +366,12 @@ the tokenizer files come from the model's own install or `--muse-tokenizer`):
 
 `--muse-draft-max N` (0 to 15) sets the draft length: on 1.0, **15 for tool-calling
 turns, 3 to 4 for prose**; 0 turns drafting off and the drafter is not loaded.
-Unset, it is 4 when the drafter is present. `--muse-draft-adaptive` (off)
-drafts at most min(N, 2a + 3) after a round that accepted a. The drafter never
-changes the output: every published token is one draw of the host sampler on the same
-logits an undrafted run would use. The tokenizer component is
+Unset, it is 4 when the drafter is present. The optional
+[`--muse-draft-adaptive`](docs/DFLASH2.md#adaptive-verification) flag uses
+1.5 INT4 proposal confidence to choose how many tokens to verify. Other
+paths draft at most min(N, 2a + 3) after a round that accepted a proposals.
+The host sampler selects every published token from the target logits.
+The tokenizer component is
 `tokenizer.json` and `tokenizer_config.json` of the official model repository
 (`--muse-tokenizer`); the chat template is the one embedded in the GGUF (the
 1.0 Unsloth template differs from the original in two cases, see [docs/RUNNER.md](docs/RUNNER.md)).

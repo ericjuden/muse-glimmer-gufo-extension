@@ -57,11 +57,16 @@ public:
   // Drops the context of positions >= n (n <= context length).
   virtual void Truncate(std::uint32_t n) = 0;
 
+  // When enabled the drafter chooses a prefix after scoring all n tokens.
+  // A false return leaves width control with the caller.
+  virtual bool SetConfidenceVerification(bool, DraftHost&) { return false; }
+
   // Proposes n tokens (1 <= n <= BlockSize() - 1) for positions position + 1 ..
   // position + n, given the anchor token at `position`. The context must hold
   // exactly the positions 0 .. position - 1. The block is [anchor, mask * n]:
   // its length is n + 1, so n changes the attention inside the block and a
-  // proposal of n is not a prefix of a proposal of n + 1.
+  // proposal of n is not a prefix of a proposal of n + 1. Confidence
+  // verification can return fewer than n from that same block.
   virtual std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
                                        std::uint32_t n, DraftHost& host) = 0;
 

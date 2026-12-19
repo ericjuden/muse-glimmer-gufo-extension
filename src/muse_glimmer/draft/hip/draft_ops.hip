@@ -14,6 +14,7 @@
 
 #include "muse_glimmer/draft/dflash_files.hpp"
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
+#include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/numerics.hpp"
@@ -287,7 +288,7 @@ __device__ float ReadCode(const void* data, unsigned i) {
 // Greedy walk: only the selected predecessor contributes to the next row.
 // One wave per candidate computes its rank-256 interaction with the
 // predecessor and the projected hidden state, then adds the raw head score.
-template<bool Q8>
+template<bool Q8, bool Confidence = false>
 __global__ void SelectKernel(const float* logits, const int* candidates,
                              const float* gate, const void* prev,
                              const void* next, int anchor, unsigned rows,
@@ -321,7 +322,18 @@ __global__ void SelectKernel(const float* logits, const int* candidates,
       // Never use the error sentinel to index the codebook on the next
       // step. The host checks these IDs on the existing result transfer.
       predecessor = valid ? best.id : anchor;
-      result[r] = valid ? best.id : -1;
+      if constexpr (Confidence) {
+        // Conditional on this row's selected predecessor. Subtract the
+        // winning score to keep the sum in [1, kTopK] for finite inputs.
+        float mass = 0;
+        for (const auto& candidate : scores)
+          mass += expf(candidate.score - best.score);
+        result[r] = valid ? draft_verify::Pack(
+                                static_cast<std::uint32_t>(best.id), 1.F / mass)
+                          : -1;
+      } else {
+        result[r] = valid ? best.id : -1;
+      }
     }
     __syncthreads();
   }
@@ -359,7 +371,10 @@ void DynamicConv(const float* x, const float* base, const float* coeff,
 
 void Select(const float* logits, const float* gate, const void* prev,
             const void* next, int anchor, unsigned rows, int* scratch,
-            int* result, hipStream_t stream, bool q8_codebooks) {
+            int* result, hipStream_t stream, bool q8_codebooks,
+            bool confidence) {
+  if (q8_codebooks && confidence)
+    throw std::invalid_argument("DFlash-2 confidence requires BF16 codebooks");
   int* candidates = scratch + rows * kTiles * C::kTopK;
   TopKernel<<<dim3(kTiles, rows), kThreads, 0, stream>>>(logits, nullptr,
                                                          scratch);
@@ -369,6 +384,9 @@ void Select(const float* logits, const float* gate, const void* prev,
   CheckLaunch("DFlash-2 row top-k");
   if (q8_codebooks)
     SelectKernel<true><<<1, kWave * C::kTopK, 0, stream>>>(
+        logits, candidates, gate, prev, next, anchor, rows, result);
+  else if (confidence)
+    SelectKernel<false, true><<<1, kWave * C::kTopK, 0, stream>>>(
         logits, candidates, gate, prev, next, anchor, rows, result);
   else
     SelectKernel<false><<<1, kWave * C::kTopK, 0, stream>>>(
