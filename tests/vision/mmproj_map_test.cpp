@@ -809,7 +809,8 @@ int Real(const fs::path& path, const char* model_dir) {
     for (std::size_t l = 0; l < layers; ++l) {
       const auto gguf_name = v::MmprojFile::TensorName(kind, l);
       const auto& info = file->Find(gguf_name);
-      const auto got = ToFloat(StreamAll(source, kind, l));
+      const auto bits = StreamAll(source, kind, l);
+      const auto got = ToFloat(bits);
       const auto want =
           v::ReadRecordAsFloat(v::RequireVisionTensor(records, g, kind, l));
       check.Expect(got.size() == want.size(), gguf_name + ": element count");
@@ -851,6 +852,18 @@ int Real(const fs::path& path, const char* model_dir) {
         std::cout << "patch embedding: frame sum relative L2 " << sum_l2
                   << "\n";
         check.Expect(sum_l2 <= 5e-3, "patch embedding frame sum (BF16 only)");
+      } else if (v15 && kind == v::VisionTensor::kProjection) {
+        // Meta's qat_quantization_spec.json identifies this BF16 matrix as
+        // trained with the INT4 LM. Check its exact bytes against the native
+        // INT4 shard (a40eef96, model.vision_projection.weight), while still
+        // measuring its cosine and relative L2 against the BF16 model.
+        const auto bytes = std::span(
+            reinterpret_cast<const std::uint8_t*>(bits.data()),
+            bits.size() * sizeof(std::uint16_t));
+        check.Expect(t::Sha256(bytes) ==
+                         "2b3f9271960c8a44bb5777291513eeb6"
+                         "f24b00ec10b6092222ce113d2b8a268c",
+                     "mm.2.weight differs from the native INT4 projection");
       } else if (info.type == Type::kF32 || info.type == Type::kBF16) {
         check.Expect(l2 <= 1e-6, gguf_name +
                                      ": unquantized tensor differs, "

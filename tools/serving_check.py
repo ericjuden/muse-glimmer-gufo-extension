@@ -241,14 +241,18 @@ def main() -> int:
         receipt["stream"] = {"events": len(events), "finish_reason": finish,
                              "gufo_timings": stream_timings(events)}
 
-        # 3. a stop sequence: the text ends before the first "\n"
+        # 3. Pick a stop string present in the greedy control. A short
+        # reasoning run can reach max_tokens before its first newline.
+        start = len(content) // 2
+        stop = "\n" if "\n" in content else content[start:start + 6]
         status, text, took, _ = post(base, {"model": args.model, "messages": question,
                                             "stream": False, "temperature": 0,
-                                            "max_tokens": args.max_tokens, "stop": ["\n"]},
+                                            "max_tokens": args.max_tokens, "stop": [stop]},
                                      args.timeout)
         require(status == 200, "stop_status_200")
         stopped = json.loads(text)["choices"][0]
-        require("\n" not in stopped["message"]["content"], "stop_sequence_cut_the_text")
+        require(stopped["message"]["content"] == content.partition(stop)[0],
+                "stop_sequence_cut_the_text")
         require(stopped.get("finish_reason") == "stop", "stop_finish_reason", stopped.get("finish_reason"))
         receipt["timings_s"]["stop_request"] = round(took, 3)
 

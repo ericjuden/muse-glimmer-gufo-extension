@@ -1,5 +1,56 @@
 # Status
 
+## Muse Glimmer 1.5 on gfx1151
+
+Tested on 2026-12-19 with a Ryzen AI Max+ 395 and Radeon 8060S. The
+extension was installed from source with Gufo `d91c00a` (API 0.3.111).
+An in-tree build with `96fe7e3` (API 0.3.116) also compiled the test targets.
+
+### Files and rendering
+
+- The real 12-shard BF16 map contains 1,436 tensors. The real Q4_K model
+  contains 418 Q4_K matrices and 313 FP32 tensors. Gufo lists the BF16 and
+  GGUF models separately.
+- [Repacking the native INT4 files](INT4.md) reproduced the full SHA-256
+  digests of all three official GGUF files. The converter passed seven
+  offline unit tests. The 1.5 projector passed all 810 checks against the
+  native INT4 shard, including a bitwise comparison of all 809 tower roles.
+- The [quantization specification](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4/blob/a40eef960bfbb0afd41ced4ba1fc168f46d968bf/qat_quantization_spec.json)
+  identifies the final vision projection as trained with the INT4 language
+  model. Its relative L2 distance to the BF16 model is 0.005132. The test
+  checks the exact digest against the INT4 checkpoint and reports the BF16
+  distance separately.
+- Both the embedded 1.5 template and the BF16 template passed 41 checks
+  against fixtures from Transformers 5.17.0, including effort levels, media
+  placeholders and escaped control tokens. The fixture with tool definitions
+  exercises template rendering only.
+- Of 35 CPU tests, 34 passed. The original Jacobian lens file test skipped
+  because its weights were absent. Eight targeted checks of the 1.0 tokenizer,
+  GGUF and drafter also passed. All seven selected GPU tests passed, including
+  real Q4_K kernels, prefix reuse and the DFlash-2 fixture.
+
+### Serving
+
+The SDK module ran on loopback with one session and RAM checkpoints disabled.
+`tools/serving_check.py` covered greedy streaming and non-streaming output,
+stop sequences, rejection of oversized prompts and unsupported tool requests,
+reasoning effort and a synthetic 224 × 224 image. The test image produced a
+225-token prompt. Each HTTP run completed successfully.
+
+| Model | Context | Draft maximum | Longer prompt tokens | Checks passed |
+| --- | ---: | ---: | ---: | ---: |
+| 1.5 Q4_K | 4,096 | 3 | 1,569 | 18 |
+| 1.5 Q4_K | 4,096 | 0 | 1,569 | 20 |
+| 1.5 BF16 | 2,048 | off | 860 | 18 |
+
+The two Q4_K runs returned the same greedy text for the plain, tool-prompt
+and image requests. See [DFlash-2](DFLASH2.md) for the token-level comparison
+and rates. The image check verifies that a request generates text. It does
+not assess whether the caption is correct. The tests do not establish parity
+with an external engine or validate the full training context.
+
+## Earlier releases
+
 Labels used on every claim: **written** (in the tree, not built), **compiled**
 (built for gfx1151 in the in-tree build and through the SDK route; nothing
 executed on a device), **cpu-tested** (ran on the compute host's CPU with every

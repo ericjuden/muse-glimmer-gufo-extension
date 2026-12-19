@@ -1,8 +1,7 @@
 # Source provenance
 
-Gufo 0.41.0 (API 0.3.76, commit `06aea4c2a05a199eb053e10a14ec6ee4b858673f`)
-supplies the public extension API. This extension includes Gufo only through
-`<gufo/ext/...>` headers and declares `api_version >= 0.3.76`.
+Extension 0.5.0 uses Gufo extension APIs 0.3.111 through 0.3.116 via
+`<gufo/ext/...>` headers. See the [tested revisions](README.md#gufo-compatibility).
 
 Adapted files, all by the same author:
 
