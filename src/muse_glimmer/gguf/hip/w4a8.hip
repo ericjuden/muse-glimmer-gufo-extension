@@ -157,19 +157,24 @@ __global__ __launch_bounds__(128) void LayerGemv(
     dst.out[block * kChannels + column] = sum * scales[0];
 }
 
-// Each workgroup produces sixteen output channels for one or two 16-token
+// Each workgroup produces sixteen output channels for one, two or four 16-token
 // tiles. Groups of eight waves cover the same eight slices of each 256-weight
 // group as dot4's lanes. Keep its four interleaved FP32 sums per slice and
 // the full XOR reduction order. A single integer sum over the whole group
 // would change rounding between prefill and decode.
-template<int Tiles, int Rows, int Waves, bool Tiled, class Outputs>
+template<int Tiles, int Rows, int Waves, bool Tiled, int FfnWidth,
+         class Outputs>
 __global__ __launch_bounds__(32 * Waves) void Wmma(
     Outputs outputs, const I32x4* __restrict__ panel,
     const float* __restrict__ panel_sums, const float* __restrict__ scales,
     int group_count, int first_tile) {
   unsigned block = blockIdx.x;
   const auto [weights, out, channels] = outputs.Select(block);
-  const int groups = Outputs::grouped ? 6656 / 256 : group_count;
+  static_assert(Tiles != 4 || (Tiled && Waves == 32 && !Outputs::grouped &&
+                               (FfnWidth == 6656 || FfnWidth == 19968)));
+  const int groups = Tiles == 4         ? FfnWidth / 256
+                     : Outputs::grouped ? 6656 / 256
+                                        : group_count;
   const int wave = threadIdx.x / 32, lane = threadIdx.x % 32;
   const int column = lane % 16, half_id = lane / 16;
   const int row = block * kChannels + column;
@@ -222,18 +227,37 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
       }
     }
   }
-  __shared__ float partial[Waves][Tiles][pairs][32];
+  // At four tiles all 32 waves together would need 128 KiB of LDS.
+  // Store the upper half first. Each lower wave then folds in its
+  // partner at distance 16 before the remaining butterfly steps.
+  constexpr int reduced = Tiles == 4 ? Waves / 2 : Waves;
+  __shared__ float partial[reduced][Tiles][pairs][32];
+  if constexpr (Tiles == 4) {
+    if (wave >= reduced) {
 #pragma unroll
-  for (int t = 0; t < Tiles; ++t) {
+      for (int t = 0; t < Tiles; ++t) {
 #pragma unroll
-    for (int i = 0; i < pairs; ++i) {
-      if constexpr (parts == 4)
-        partial[wave][t][i][lane] =
-            (acc[t][0][i] + acc[t][2][i]) + (acc[t][1][i] + acc[t][3][i]);
-      else if constexpr (parts == 2)
-        partial[wave][t][i][lane] = acc[t][0][i] + acc[t][1][i];
-      else
-        partial[wave][t][i][lane] = acc[t][0][i];
+        for (int i = 0; i < pairs; ++i)
+          partial[wave - reduced][t][i][lane] = acc[t][0][i];
+      }
+    }
+    __syncthreads();
+  }
+  if (Tiles != 4 || wave < reduced) {
+#pragma unroll
+    for (int t = 0; t < Tiles; ++t) {
+#pragma unroll
+      for (int i = 0; i < pairs; ++i) {
+        auto& dst = partial[wave][t][i][lane];
+        if constexpr (Tiles == 4)
+          dst = acc[t][0][i] + dst;
+        else if constexpr (parts == 4)
+          dst = (acc[t][0][i] + acc[t][2][i]) + (acc[t][1][i] + acc[t][3][i]);
+        else if constexpr (parts == 2)
+          dst = acc[t][0][i] + acc[t][1][i];
+        else
+          dst = acc[t][0][i];
+      }
     }
   }
   __syncthreads();
@@ -241,12 +265,12 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
     return;
 #pragma unroll
   for (int t = 0; t < Tiles; ++t) {
-    float sums[Waves];
+    float sums[reduced];
 #pragma unroll
-    for (int j = 0; j < Waves; ++j)
+    for (int j = 0; j < reduced; ++j)
       sums[j] = partial[j][t][wave][lane];
 #pragma unroll
-    for (int offset = Waves / 2; offset; offset /= 2) {
+    for (int offset = reduced / 2; offset; offset /= 2) {
 #pragma unroll
       for (int j = 0; j < offset; ++j)
         sums[j] += sums[j + offset];
@@ -430,15 +454,24 @@ void Workspace::ProjectTiles(Outputs outputs, int channels,
     return;
   }
   const int tiles = static_cast<int>(gguf_plan::PaddedRows(rows_) / 16);
-  auto launch = [&]<bool Tiled, int Tiles, int Rows, int Waves>(int count,
-                                                                int first) {
-    Wmma<Tiles, Rows, Waves, Tiled>
-        <<<dim3(channels / kChannels, count), 32 * Waves, 0, stream>>>(
-            outputs, static_cast<const I32x4*>(packed_.data()),
-            static_cast<const float*>(sums_.data()),
-            static_cast<const float*>(scales_.data()), groups, first);
-    Check(hipGetLastError(), "W4A8 WMMA projection");
-  };
+  auto launch =
+      [&]<bool Tiled, int Tiles, int Rows, int Waves, int FfnWidth = 0>(
+          int count, int first) {
+        Wmma<Tiles, Rows, Waves, Tiled, FfnWidth>
+            <<<dim3(channels / kChannels, count), 32 * Waves, 0, stream>>>(
+                outputs, static_cast<const I32x4*>(packed_.data()),
+                static_cast<const float*>(sums_.data()),
+                static_cast<const float*>(scales_.data()), groups, first);
+        Check(hipGetLastError(), "W4A8 WMMA projection");
+      };
+  if constexpr (!Outputs::grouped) {
+    if (layout_ == GgufLayout::kW4A8 && tiles == 4) {
+      if (width_ == 6656 && channels == 19968)
+        return launch.template operator()<true, 4, 16, 32, 6656>(1, 0);
+      if (width_ == 19968 && channels == 6656)
+        return launch.template operator()<true, 4, 16, 32, 19968>(1, 0);
+    }
+  }
   auto dispatch = [&]<bool Tiled>() {
     constexpr int short_waves = Outputs::grouped ? 16 : 32;
     if constexpr (Tiled) {

@@ -940,6 +940,37 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
   for (std::size_t row = 1; row < n; ++row)
     compare(row, 1);
 
+  // Repeat the two repacked channel tiles to exercise the actual FFN
+  // shapes on both sides of the three-to-four panel boundary.
+  if (k == 6656 || k == 19968) {
+    const std::size_t channels = k == 6656 ? 19968 : 6656;
+    Device matrix(channels * stride), output(n * channels * sizeof(float));
+    auto* data = static_cast<std::uint8_t*>(matrix.data());
+    Hip(hipMemcpy(data, tiled.data, m * stride, hipMemcpyDeviceToDevice),
+        "copy FFN tiles");
+    for (auto copied = m; copied < channels; copied *= 2)
+      Hip(hipMemcpy(data + copied * stride, data,
+                    std::min(copied, channels - copied) * stride,
+                    hipMemcpyDeviceToDevice),
+          "repeat FFN tiles");
+    auto ffn = tiled;
+    ffn.data = data;
+    ffn.rows = channels;
+    for (std::size_t rows : {48, 49, 63, 64}) {
+      Hip(hipMemset(output.data(), 0xff, n * channels * sizeof(float)),
+          "poison FFN output");
+      input.Prepare(x.f(), rows, k, nullptr, nullptr, 0.F, ffn.layout);
+      input.Project(ffn, output.f(), nullptr);
+      const auto got = output.Get<float>(rows * channels);
+      bool same = true;
+      for (std::size_t j = 0; j < got.size(); j += m)
+        same &= std::memcmp(got.data() + j, all.data() + j / channels * m,
+                            m * sizeof(float)) == 0;
+      Expect(same, "W4A8 FFN differs at K=" + std::to_string(k) +
+                       " rows=" + std::to_string(rows));
+    }
+  }
+
   // The upper two bits of a factor in groups 4..7 live in the first
   // eight bytes of scales. Reject changes to either half of a factor.
   auto* last = bytes.data() + bytes.size() - 144;
