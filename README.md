@@ -308,18 +308,23 @@ not idle-host figures.
 
 ## Install
 
-From this checkout, install the extension and choose the models you need.
+For a host with both pending Gufo CLI fixes, see the [1.5 build
+instructions](docs/BUILD15.md). Skip extension installation when using
+that in-tree binary. Otherwise install from this checkout with the
+matching SDK. Choose only the model profiles you need.
 
+    cargo fetch --locked --manifest-path src/muse_glimmer/tokenizer-rs/Cargo.toml
     gufo extension install .
     gufo model install muse-glimmer-1.5-30b-int4-q4-k
+    gufo model install muse-glimmer-1.5-30b-ud-q4-k-xl
+    gufo model install muse-glimmer-1.5-30b-q8-0
     gufo model install muse-glimmer-1.5-30b         # BF16, 59.6 GB
     gufo model install muse-glimmer-30b-ud-q4-k-xl   # 18.9 GB: main GGUF, drafter, projector and tokenizer files
     gufo model install muse-glimmer-30b-ud-q6-k-xl   # 29.3 GB: the UD-Q6_K_XL file with the same drafter, projector, tokenizer
     gufo model install muse-glimmer-30b              # BF16, 59.6 GB, pinned revision 1297fd7d
     gufo model install muse-glimmer-30b-jlens        # the BF16 files plus the 4.5 GB lens, revision 71d8434f
 
-Install runs the explicit Cargo fetch first (see Build requirements); the
-build itself then needs no network.
+Use the same Cargo home for the fetch and the offline build.
 
 ## Build requirements
 
@@ -332,7 +337,9 @@ build itself then needs no network.
   src/muse_glimmer/tokenizer-rs/Cargo.toml` (into `CARGO_HOME`); the build uses
   `cargo --frozen`, so it never touches the network. Configure prints the command
   when the crates are missing.
-- A GPU with about 19 GB free for the quantized model with the drafter
+- For 1.5, budget 18.2 GB for INT4 or 33.2 GB for Q8 with DFlash-2 at
+  8,192 positions, plus runtime overhead and additional room for images.
+- For 1.0, a GPU with about 19 GB free for the quantized model with the drafter
   (measured at context 8192: 17.0 GB for the model, 1.9 GB more for the
   drafter, 3.8 GB more for the image tower on the first image; peak GTT 23.5
   GB with all three);

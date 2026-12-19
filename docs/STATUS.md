@@ -5,7 +5,14 @@
 [Strix Halo report](STRIX-HALO.md) covers the follow-up runs on Gufo
 `cf78175` (API 0.3.117) with the two CLI fixes. It includes
 [Unsloth](UNSLOTH.md), [activation and cache quantization](W4A8.md)
-and [answer checks](QUALITY15.md). The initial validation follows.
+and [answer checks](QUALITY15.md). The updated build on API 0.3.117 passed all 32 selected CPU tests.
+The two Unsloth releases each passed 43 real chat-template checks,
+including explicit choices for preserving previous assistant thoughts.
+Five synthetic GPU tests passed for tiny Q4, W4A8, packed global KV,
+attention and DFlash-2. The 0.3.111 SDK install listed all four 1.5
+profiles. See the [build recipe](BUILD15.md).
+
+### Initial validation
 
 Tested on 2026-12-19 with a Ryzen AI Max+ 395 and Radeon 8060S. The
 extension was installed from source with Gufo `d91c00a` (API 0.3.111).

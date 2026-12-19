@@ -5,7 +5,8 @@ These measurements come from a Ryzen AI Max+ 395 with Radeon 8060S
 2026. The follow-up build uses Gufo `cf78175` (API 0.3.117) with
 [reasoning option forwarding](https://github.com/gufo-org/gufo/pull/2190)
 and [explicit draft control](https://github.com/gufo-org/gufo/pull/2191).
-All new GPU work runs inside the existing extension.
+The [build instructions](BUILD15.md) cover the standalone SDK and
+the patched host. All new GPU work runs inside the existing extension.
 
 ## Which files to install
 
@@ -57,7 +58,7 @@ CSV uses decimal seconds, tokens per second and integer counts.
 
 ## What changed during tuning
 
-The [initial INT4 build](DFLASH2.md) with FP32 projection inputs
+The [earlier paired-attention build](DFLASH2.md) with FP32 projection inputs
 reached 25.16 tokens/s on prose at maximum 3 and 51.66 on the tool
 prompt at maximum 15. The next experiment took Meta's per-token INT8
 activation scheme into the HIP kernels. The table follows that change
@@ -71,14 +72,16 @@ on **Meta INT4 with draft maximum 8**. Each row is a single run.
 | `mixed` | Also compress the 13 global KV layers | 23.90 | 29.02 | 3.40 |
 
 The first three captures are byte-identical across both prompts and
-maxima 0, 3, 4, 8 and 15. The last row generated different responses.
+maxima 0, 3, 4, 8 and 15. The complete files share SHA-256
+`8b4dc9aca2617257dc2d3b9814fadf96a515d659dbca85f058733218adf194fa`.
+The last row generated different responses.
 It reduces the target cache by 286 MiB at 32,768 positions. Keep
 [cache quantization](W4A8.md) off when optimizing for these short prompts.
 
 The next round moved the target's hidden-state transfers to the GPU
 during prompt processing, fused normalization and activation packing,
 and reorganized keys for tiled attention. In a separate pair of
-profiled runs (`r1toolprofile`, `tiledprof`) the attention stage went
+profiled runs ([before](evidence/device/glimmer15-r1toolprofile.log), [after](evidence/device/glimmer15-tiledprof.log)) the attention stage went
 from 31.19 to 11.57 ms per verification round. The tool response took
 23 rounds in both runs and matched a host-transfer control
 (`r1toolhost`). These runs shared the machine with heavy CPU workloads.
@@ -90,10 +93,12 @@ for individual timings and numerical tests.
 With the Meta INT4 target, INT8 projection inputs, low reasoning effort
 and maximum 8, a second turn reused 7,415 of 7,606 tokens. Time to first
 token was 1.874 seconds, compared with 55.641 seconds for an independent
-fresh server. Both produced the same 248-token completion, including
-identical hashes of the text and reasoning. The [receipt](evidence/device/glimmer15-context8192.json)
+fresh server. Both produced the same 248-token completion. The separate reasoning
+field was empty in both responses. The [receipt](evidence/device/glimmer15-context8192.json)
 records both responses as hashes. The fixture uses 50 synthetic history
-records with [the two-turn driver](../tools/agent_turn.py). The provider
+records with [the two-turn driver](../tools/agent_turn.py). To reproduce
+the test, set `--history-records 50 --reasoning-effort low --draft-max 8`
+and `--w4a8 --max-tokens 384 --context 8192 --fresh-compare`. The provider
 limit is 32,768 positions.
 
 ## Other runtimes
@@ -103,6 +108,6 @@ and 72.95 on the tool prompt at its best settings. Its fastest observed
 tool prefill took about 2.1 seconds. All ten drafted prose sequences
 differed from their own undrafted control. Tool sequences agreed within
 each cache format. [llama.cpp on Vulkan](LLAMA.md) reached 30.08 and
-48.56 tokens/s in the comparison with the initial build. All three
+48.56 tokens/s in the comparison with the paired-attention build. All three
 runtimes used the same prompts. The generated continuations and timing
 boundaries differ, and the measurements were taken at different times.

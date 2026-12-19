@@ -90,6 +90,40 @@ FREE = {
 }
 
 
+# Keep these separate so the original two short-answer inputs remain reproducible.
+EXTRA = {
+    "python_rotate": (
+        "What does this Python 3.13 code print? Reply with only the printed line, "
+        "without quotes or a code fence.\n\n"
+        "def step(a):\n"
+        "    for i in range(len(a) - 1):\n"
+        "        a[i], a[i + 1] = a[i + 1], a[i]\n"
+        "s = list('CARGO')\nstep(s)\nstep(s)\nprint(''.join(s))", "RGOCA"),
+    "python_recur": (
+        "What integer does this Python 3.13 code print? Reply with only that integer.\n\n"
+        "def f(n):\n"
+        "    return 1 if n < 2 else f(n - 1) + 2 * f(n - 2)\n"
+        "print(f(6))", "43"),
+    "python_filter": (
+        "What integer does this Python 3.13 code print? Reply with only that integer.\n\n"
+        "s = 'babbab'\n"
+        "print(sum(i for i, c in enumerate(s, 1) if c == 'b'))", "14"),
+    "reasoning_ratio": (
+        "Exactly 3/7 of the marbles in a bag are green. Eight green marbles are added, "
+        "and now 5/9 are green. How many marbles were in the bag initially? "
+        "Reply with a single integer.", "28"),
+    "reasoning_order": (
+        "Four parcels K, L, M and N have distinct weights. K is heavier than N but "
+        "lighter than M. L is heavier than N but lighter than K. Order them from "
+        "lightest to heaviest. Reply with the four uppercase letters only, "
+        "without spaces or punctuation.", "NLKM"),
+    "reasoning_draw": (
+        "A bag contains 8 red socks, 4 blue socks and 1 white sock. Without looking "
+        "or replacing any socks, what is the minimum number you must take to be sure "
+        "you have at least three of the same color? Reply with a single integer.", "6"),
+}
+
+
 def fixtures(tok):
     ids, key = {}, {}
     candidates = [tok.encode(c, add_special_tokens=False) for c in LETTERS]
@@ -119,12 +153,16 @@ def fixtures(tok):
                         raise ValueError(f"{name}: answer boundary mismatch")
                 ids["ids." + name] = np.asarray(prefix, dtype="<i4")
                 key[name] = (LETTERS.index(answer) - shift) % 4
+    return ids, key, labels
+
+
+def free_inputs(tok, questions):
     free = {}
-    for name, (question, _) in FREE.items():
+    for name, (question, _) in questions.items():
         prompt = tok.apply_chat_template([dict(role="user", content=question)],
                                          add_generation_prompt=True, **TEMPLATE)
         free["ids." + name] = np.asarray(prompt, dtype="<i4")
-    return ids, free, key, labels
+    return free
 
 
 def read_run(path, inputs, vocab, length):
@@ -167,9 +205,11 @@ def score_choices(rows, key, labels):
     return picks
 
 
-def score_free(tok, rows):
+def score_free(tok, rows, questions):
     # The probes generate past EOT. Examine only a complete user-facing
     # message in the first turn and never print or execute generated text.
+    correct = complete = 0
+    turns = {}
     for name, _, greedy in rows:
         sequence = "<|start|>assistant" + tok.decode(greedy.tolist(), skip_special_tokens=False)
         turn, end, _ = sequence.partition(tok.eos_token)[0].partition("<|eot|>")
@@ -177,13 +217,18 @@ def score_free(tok, rows):
         prefix = "<|start|>assistant to=user<|message|>"
         if not end or not final.startswith(prefix):
             status = "no complete final"
-        elif final[len(prefix):].strip() == FREE[name][1]:
-            status = "correct"
         else:
-            status = "mismatch"
+            complete += 1
+            hit = final[len(prefix):].strip() == questions[name][1]
+            correct += hit
+            status = "correct" if hit else "mismatch"
         hits = np.flatnonzero(greedy == tok.convert_tokens_to_ids("<|eot|>"))
         length = int(hits[0]) + 1 if hits.size else None
+        turns[name] = greedy[:length].tobytes()  # through EOT or the full budget
         print(f"  free {name}: {status}, tokens through EOT: {length}")
+    print(f"  exact={correct}/{len(questions)}, wrong={complete - correct}, "
+          f"incomplete={len(questions) - complete}")
+    return turns
 
 
 def main():
@@ -192,15 +237,18 @@ def main():
     parser.add_argument("--model", type=Path, required=True, help="local 1.5 tokenizer directory")
     parser.add_argument("--dir", type=Path, required=True, help="directory for inputs and probe dumps")
     parser.add_argument("--runs", nargs="+", help="probe dump stems, e.g. q4 w4a8 w4a8kv")
-    parser.add_argument("--free", action="store_true", help="score free generation instead of choices")
+    generation = parser.add_mutually_exclusive_group()
+    generation.add_argument("--free", action="store_true", help="score the first two short answers")
+    generation.add_argument("--extra", action="store_true", help="score the six additional short answers")
     args = parser.parse_args()
     if args.action == "score" and not args.runs:
         parser.error("score requires --runs")
     tok = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
-    ids, free, key, labels = fixtures(tok)
+    ids, key, labels = fixtures(tok)
+    free, extra = free_inputs(tok, FREE), free_inputs(tok, EXTRA)
     if args.action == "prepare":
         args.dir.mkdir(exist_ok=True, parents=True)
-        for stem, inputs in (("ids", ids), ("free", free)):
+        for stem, inputs in (("ids", ids), ("free", free), ("extra", extra)):
             path = args.dir / f"{stem}.safetensors"
             save_file(inputs, path)
             lengths = [x.size for x in inputs.values()]
@@ -211,15 +259,18 @@ def main():
     first = None
     for stem in args.runs:
         path = args.dir / f"{stem}.safetensors"
-        if args.free:
-            score_free(tok, read_run(path, free, len(tok), FREE_LENGTH))
-            continue
-        picks = score_choices(read_run(path, ids, len(tok), 1), key, labels)
+        if args.free or args.extra:
+            inputs, questions = (free, FREE) if args.free else (extra, EXTRA)
+            picks = score_free(tok, read_run(path, inputs, len(tok), FREE_LENGTH), questions)
+            compared = "first-turn token sequences"
+        else:
+            picks = score_choices(read_run(path, ids, len(tok), 1), key, labels)
+            compared = "letter choices"
         if first is None:
             first = picks
         else:
             same = sum(first[name] == pick for name, pick in picks.items())
-            print(f"  agreement with {args.runs[0]}: {same}/{len(picks)}")
+            print(f"  matching {compared} with {args.runs[0]}: {same}/{len(picks)}")
 
 
 if __name__ == "__main__":
