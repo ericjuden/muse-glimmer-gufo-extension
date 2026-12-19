@@ -1452,6 +1452,27 @@ void ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
   CheckLaunch("grouped attention projections");
 }
 
+void ProjectSwiGlu(const GgufDeviceTensor& gate, const GgufDeviceTensor& up,
+                   const float* input, float* output, std::size_t width,
+                   hipStream_t stream) {
+  if (!input || reinterpret_cast<std::uintptr_t>(input) % 16 || !output)
+    throw std::invalid_argument("invalid compact SwiGLU buffers");
+  for (const auto* w : {&gate, &up}) {
+    if (w->layout != GgufLayout::kCompact || w->rows != 19968 ||
+        w->cols != 6656 || !CompactShape(w->data, w->type, w->rows, w->cols) ||
+        w->row_bytes != RowBytes(w->type, w->cols))
+      throw std::invalid_argument("invalid compact SwiGLU projection");
+  }
+  if (width == 16 || width == 64)
+    kq::LaunchSwiGLUFull(gate.data, up.data, input, output, width == 64,
+                         stream);
+  else if (width == 4 || width == 5 || width == 8 || width == 9)
+    kq::LaunchSwiGLURows(gate.data, up.data, input, output, width, stream);
+  else
+    throw std::invalid_argument("invalid compact SwiGLU width");
+  CheckLaunch("compact SwiGLU projections");
+}
+
 void RepackCompact(void* data, const GgufDeviceTensor& t, hipStream_t stream) {
   CheckKQuantShape(t.type, t.rows, t.cols);
   if (t.data != data || t.layout != GgufLayout::kCanonical ||

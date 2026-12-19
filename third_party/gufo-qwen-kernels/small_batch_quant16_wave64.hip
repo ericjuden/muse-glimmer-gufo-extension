@@ -5,12 +5,14 @@
 // compact layout, with explicit 32-bit vector indices and a separate
 // occupancy hint. Generic launches retain the canonical layout.
 // Q6_K and Q8_0 instantiated besides
-// Q4_K and Q5_K (same template, same arguments); one generic output schedule for
-// every shape (DistributedOutput false, the donor's choice for every shape
+// Q4_K and Q5_K (same template, same arguments); one generic output schedule
+// for every shape (DistributedOutput false, the donor's choice for every shape
 // but the Qwen27B FFN and Q5_K ssm_out shapes, which Muse-Glimmer does not
 // have); one or four groups per launch (two and three are not instantiated:
 // the engine launches single groups, or four for a full 64-row chunk); the
-// ragged single-group variant and the packed SwiGLU launcher removed; namespace muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard
+// ragged single-group variant removed. Local SwiGLU uses two compact
+// matrices and correctly rounded division. Namespace
+// muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard
 // removed. Compiled with the donor's options for this file:
 // -mwavefrontsize64 -gline-tables-only -Xarch_device
 // -mllvm=-amdgpu-sched-strategy=iterative-ilp (extension.cmake, Q2 block).
@@ -114,6 +116,14 @@ void LaunchAttentionQ4Full(AttentionQ4 a, const float* x, bool four_groups,
     launch.operator()<4>();
   else
     launch.operator()<1>();
+}
+
+void LaunchSwiGLUFull(const void* gate, const void* up, const float* x,
+                      float* y, bool four_groups, hipStream_t stream) {
+  if (four_groups)
+    CompactSwiGLU<16, 4>(gate, up, x, y, stream);
+  else
+    CompactSwiGLU<16>(gate, up, x, y, stream);
 }
 
 }  // namespace muse_glimmer::gufo_kernels

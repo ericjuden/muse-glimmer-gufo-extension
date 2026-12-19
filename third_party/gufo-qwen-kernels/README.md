@@ -12,8 +12,8 @@ its source path, the revision and what changed.
 | `quant_blocks.hpp` | `src/families/qwen/hip_common/quant_ops.hpp` (block layouts, scale unpacking, `DecodeQuantSub16`, `QuantRowBytes`, `QuantBlockElement`) | Q8_0, Q4_K, Q5_K, Q6_K; host and device compilable, plus the local HIP-only compact reader |
 | `quant_ops.hpp` | the same file (`QuantWarpSub16Dot`, `QuantWarpBlockDot`) | the four formats; device only |
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
-| `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | generic schedule (`DistributedOutput` false) and verified uniform Q4_K schedules, one or four groups, no ragged or SwiGLU variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
-| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4, batch-5, batch-8 and batch-9 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8 for all types, 5 and 9 for Q4_K, one token group, no ragged or SwiGLU variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the generic shape table is plain C++ for the CPU mirror. The local uniform Q4_K schedules are described below |
+| `small_batch_quant16_wave64.{hpp,hip}` | `src/families/qwen/kernels/small_batch_quant16_wave64.{hpp,hip}` | generic schedule (`DistributedOutput` false) and verified uniform Q4_K schedules, one or four groups, local paired SwiGLU for compact layers, no ragged variant; Q6_K and Q8_0 instantiated besides Q4_K and Q5_K |
+| `small_batch_rows_wave64.{hpp,hip}` (package M4) | the batch-4, batch-5, batch-8 and batch-9 block shapes of `src/families/qwen/kernels/small_batch_wave64.hip` (`Launch<Type, Batch>`), and the Q6_K batch-4 shape of the Linux table in `verify_gemm_27b.hip` | widths 4 and 8 for all types, 5 and 9 for Q4_K, one token group, local paired SwiGLU for compact layers, no ragged variant; the donor's shape predicates (written for Qwen3.8-27B) restated for this model (a contraction of k >= 2m takes the FFN-down shape, 65536 output rows or more the head shape); Q8_0 at this repository's sixteen-row shape; the generic shape table is plain C++ for the CPU mirror. The local uniform Q4_K schedules are described below |
 | `gemv.hpp` | declarations from `src/families/qwen/kernels/ops/gemm.hpp` | `LaunchQ8KBlockGEMV`, `LaunchGEMV` |
 | `gemv_quant.hip` | `src/families/qwen/kernels/gemv_quant.hip` | the four formats |
 | `gemv.hip` | `src/families/qwen/kernels/gemv.hip` | F32 dense GEMV and the quant route; no GEMM route table, no telemetry |
@@ -23,8 +23,8 @@ The F32 type stays in the type mirror (`GgmlType::kF32`) and in `LaunchGEMV`
 (the dense GEMV); the engine itself runs every matrix through the
 sixteen-row kernel and keeps F32 tensors for the norm weights only.
 
-Arithmetic, accumulation order and reductions are unchanged in every kernel,
-with one exception (muse_glimmer 0.4.0): the GEMV's Q8_0 dot. The donor
+The K-quant dots and reductions follow Gufo except for the Q8_0 GEMV
+updated in muse_glimmer 0.4.0. The donor
 reduces each 32-value Q8_0 block across the warp (lane = element), the
 sixteen-row kernel walks 16-value sub-blocks per lane; on the device the two
 gave other bits for every Q8_0 class of the UD-Q5_K_XL and UD-Q6_K_XL files.
@@ -37,7 +37,7 @@ The namespace is `muse_glimmer::gufo_kernels` (the oracle:
 `muse_glimmer::gufo_quant`), so nothing here can collide with the symbols of
 the Gufo library the provider is loaded into.
 
-## Compile options (the donor's, per file)
+## Compile options
 
 From Gufo `src/families/qwen/kernels/CMakeLists.txt` at the same revision:
 
@@ -52,9 +52,9 @@ From Gufo `src/families/qwen/kernels/CMakeLists.txt` at the same revision:
   default floating-point contraction), like the other Qwen kernels.
 - `ggml_dequant.cpp` and the CPU mirror test: `-ffp-contract=off`.
 
-`extension.cmake` (blocks "Q2 (muse-q4-engine)" and "M4 (verify)") sets
-exactly these. The
-engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
+`extension.cmake` (blocks "Q2 (muse-q4-engine)" and "M4 (verify)") also adds
+`-fhip-fp32-correctly-rounded-divide-sqrt` to both wave64 sources for the
+paired SwiGLU division. The engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
 `-ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt` as the BF16
 engine is. The local `UniformQ4Gemv` in `gguf_ops.hip` restores
 `#pragma clang fp contract(on)` inside that function alone, so the dot and
@@ -106,6 +106,24 @@ grouped launch uses the shapes above with two exceptions. Width four
 uses 16 logical groups and width nine uses eight. The synthetic test
 checks all six grouped widths, including partially filled batches,
 separate output offsets, poisoned guard regions and invalid layouts.
+
+### Paired FFN projections
+
+The local `CompactSwiGLU` launcher adapts the Qwen template’s fused
+epilogue to the two separately allocated 19,968 × 6,656 gate and up
+matrices. Each logical warp computes two or three channels for each
+matrix. The first half of its accumulators holds the gate and the
+second half holds the corresponding up values. All six physical
+widths use distributed output. A 64-row prefill chunk uses four
+groups of sixteen. Each channel uses the standalone kernel’s
+`(gate / (1 + expf(-gate))) * up` so division rounds before multiplication.
+
+Single-token decoding, partial prefill chunks above sixteen rows, stage
+timers and noncompact weights retain the separate projections. With a
+1.5 INT4 file, `muse_glimmer.gpu.q4_kernels` compares the output bits
+for both paths at all six widths on the first layer. The reported times
+average two medians per path, with five warm HIP event samples per median
+in separate, fused, fused, separate order.
 
 ## The narrow widths (package M4)
 

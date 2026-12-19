@@ -101,6 +101,36 @@ Compare the two launch strategies within each row. Host load and cache
 reuse can affect absolute times. A full generation also depends on the
 other layer operations and the number of proposals accepted per round.
 
+### Paired FFN projections
+
+The [FP32 kernel](../third_party/gufo-qwen-kernels/README.md#paired-ffn-projections)
+reads the gate and up matrices separately, reuses their normalized input
+and writes the SwiGLU result directly. It preserves the order of the dot
+products and divides the gate by `1 + expf(-gate)` before multiplying
+by the up value. This saves two launches per layer for 2–16 rows and
+grouped 64-row prefill chunks. Single-token decoding, 17–63 row chunks
+and detailed stage timing retain separate calls. W4A8 uses its own path.
+
+The `FP32 SwiGLU rows` lines of the file test above compare the two
+first-layer products and standalone SwiGLU with the fused call. We used
+the same timing order as for grouped attention, with two runs per model
+on a shared Strix Halo. All [24 comparisons](evidence/device/glimmer15-swiglu.csv)
+matched every output bit. Each cell below gives the mean percentage
+reduction in elapsed time for this operation across the two runs.
+
+| Input rows | Meta INT4 | Unsloth UD |
+| ---: | ---: | ---: |
+| 4 | 9.24% | 9.25% |
+| 5 | 6.08% | 6.07% |
+| 8 | 2.80% | 3.40% |
+| 9 | 7.17% | 7.45% |
+| 16 | 4.37% | 4.07% |
+| 64 | 2.28% | 2.16% |
+
+These paired times exclude the FFN down projection and subsequent
+layers. Shared load affects absolute times. See [Strix Halo results](STRIX-HALO.md)
+for full generations.
+
 ### Measured FP32 projection times on Strix Halo
 
 The [six device runs](evidence/device/glimmer15-projections.csv) used
@@ -121,8 +151,8 @@ such totals for each layout, in milliseconds.
 | 64 | 400.37 | 383.17 | 400.87 | 383.71 |
 
 Each total estimates 416 individual layer products before grouping the
-four attention inputs. It excludes the output head, attention, the
-assistant and sampling. See [W4A8](W4A8.md)
+four attention inputs or pairing gate and up. It excludes the output
+head, attention, the assistant and sampling. See [W4A8](W4A8.md)
 for the INT8 activation measurements in the same CSV.
 
 ## Dynamic INT8 activation experiment on gfx1151

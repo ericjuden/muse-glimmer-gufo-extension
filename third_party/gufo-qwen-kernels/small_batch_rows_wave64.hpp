@@ -142,6 +142,10 @@ void LaunchKQuantRowsWave64(GgmlType type, const void* w, const float* x,
 void LaunchUniformRowsWave64(const void* w, const float* x, float* y,
                              std::size_t m, std::size_t k, hipStream_t stream,
                              std::size_t width, bool compact);
+
+// Local SwiGLU over two compact 1.5 layer matrices.
+void LaunchSwiGLURows(const void* gate, const void* up, const float* x,
+                      float* y, unsigned width, hipStream_t stream);
 #endif
 
 }  // namespace muse_glimmer::gufo_kernels

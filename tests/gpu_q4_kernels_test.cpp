@@ -1322,6 +1322,73 @@ void UniformMatrix(const GgufTensor& t,
   }
 }
 
+// Compare both layer-zero projections plus the real pointwise SiLU with
+// the fused kernel, including every padded token and every channel.
+void PairedFfn(std::ifstream& input, const GgufTensor& gate,
+               const GgufTensor& up, Device& x) {
+  constexpr std::size_t k = 6656, m = 19968;
+  constexpr auto type = QuantType::kQ4_K;
+  const auto stride = RowBytes(type, k);
+  Device a(m * stride), b(m * stride);
+  auto upload = [&](const GgufTensor& t, Device& dest) {
+    if (t.type != type || t.rows() != m || t.cols() != k)
+      throw std::invalid_argument("unexpected FFN geometry");
+    const auto bytes = Read(input, t, 0, m);
+    dest.Put(bytes.data(), bytes.size());
+    return GgufDeviceTensor{dest.data(), type, k, m, stride};
+  };
+  std::array weights{upload(gate, a), upload(up, b)};
+  if (!w4a8::HasUniformGroups(weights, nullptr))
+    return;
+  gguf_ops::RepackCompact(a.data(), weights[0], nullptr);
+  gguf_ops::RepackCompact(b.data(), weights[1], nullptr);
+  for (auto& w : weights)
+    w.layout = GgufLayout::kCompact;
+  Device out(64 * m * sizeof(float)), temp(64 * m * sizeof(float));
+  auto rejects = [&](GgufDeviceTensor second, const float* input, int width) {
+    try {
+      gguf_ops::ProjectSwiGlu(weights[0], second, input, out.f(), width,
+                              nullptr);
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  auto invalid = weights[1];
+  invalid.layout = GgufLayout::kCanonical;
+  Expect(rejects(invalid, x.f(), 4), "reject a canonical up projection");
+  invalid = weights[1];
+  invalid.row_bytes -= 1;
+  Expect(rejects(invalid, x.f(), 4), "reject malformed up row stride");
+  Expect(rejects(weights[1], x.f(), 3), "reject unsupported SwiGLU width");
+  Expect(rejects(weights[1], x.f() + 1, 4), "reject misaligned FFN input");
+  const gguf_ops::MatmulRoute route{true, true, true, true,
+                                    GgufLayout::kCompact};
+  for (std::size_t width : {4, 5, 8, 9, 16, 64}) {
+    auto separate = [&] {
+      gguf_ops::KQuantMatmul(type, a.data(), x.f(), out.f(), m, k, width, route,
+                             nullptr);
+      gguf_ops::KQuantMatmul(type, b.data(), x.f(), temp.f(), m, k, width,
+                             route, nullptr);
+      gguf_ops::SwiGlu(out.f(), temp.f(), width * m, nullptr);
+    };
+    auto fused = [&] {
+      gguf_ops::ProjectSwiGlu(weights[0], weights[1], x.f(), out.f(), width,
+                              nullptr);
+    };
+    const auto first = Milliseconds(separate);
+    const auto expected = out.Get<float>(width * m);
+    Hip(hipMemset(out.data(), 0xff, width * m * sizeof(float)), "poison FFN");
+    const auto second = Milliseconds(fused);
+    Expect(SameBits(expected, out.Get<float>(width * m)),
+           "compact SwiGLU differs at width " + std::to_string(width));
+    const auto third = Milliseconds(fused);
+    const auto last = Milliseconds(separate);
+    std::printf("FP32 SwiGLU rows %zu: separate %.6f ms, fused %.6f ms\n",
+                width, (first + last) / 2, (second + third) / 2);
+  }
+}
+
 int Main() {
   if (!muse_test::AnyMainConfigured()) {
     std::cout << "GUFO_MUSE_GLIMMER_GGUF_FILE is not set; skipped\n";
@@ -1365,6 +1432,8 @@ int Main() {
     Device x(values.size() * sizeof(float));
     x.Put(values.data(), values.size() * sizeof(float));
     GroupedProjections(layers, x, true);
+    PairedFfn(input, files.Find(GgufRole::kFfnGate, 0),
+              files.Find(GgufRole::kFfnUp, 0), x);
     w4a8::Workspace activations;
     activations.Allocate(nullptr);
     GroupedProjections(layers, x, true, &activations);

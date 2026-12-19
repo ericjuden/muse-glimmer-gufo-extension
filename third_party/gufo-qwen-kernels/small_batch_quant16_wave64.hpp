@@ -4,7 +4,8 @@
 // Changes for the Muse-Glimmer extension: the type is the local GgmlType
 // mirror (quant_blocks.hpp); Q6_K and Q8_0 accepted besides Q4_K and Q5_K;
 // one or four groups per launch; the ragged single-group variant
-// (valid_rows) and the Qwen27B packed SwiGLU launcher removed; namespace muse_glimmer::gufo_kernels; the
+// (valid_rows) removed. Local SwiGLU uses two compact weight buffers.
+// Namespace muse_glimmer::gufo_kernels; the
 // ENGINE_ENABLE_HIP guard removed.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_QUANT16_WAVE64_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_QUANT16_WAVE64_HPP_
@@ -34,6 +35,9 @@ void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
 void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
                            std::size_t m, std::size_t k, hipStream_t stream,
                            std::size_t groups, bool compact = false);
+
+void LaunchSwiGLUFull(const void* gate, const void* up, const float* x,
+                      float* y, bool four_groups, hipStream_t stream);
 
 }  // namespace muse_glimmer::gufo_kernels
 

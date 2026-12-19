@@ -574,13 +574,30 @@ struct GgufEngine::Impl {
       InputNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
                 m.Get(GgufRole::kFfnGate, L).layout);
     }
-    ProjectAs(S::kProductFfnGate, m.Get(GgufRole::kFfnGate, L), F(norm),
-              F(mlp_gate), rows, padded);
-    ProjectAs(S::kProductFfnUp, m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up),
-              rows, padded);
-    if (!options.w4a8) {
-      auto timed = profiler.Time(S::kElementwise);
-      gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
+    const auto& ffn_gate = m.Get(GgufRole::kFfnGate, L);
+    const auto& ffn_up = m.Get(GgufRole::kFfnUp, L);
+    // Compact weights exist only on the verified FP32 path. Keep the
+    // individual products for per-stage timers and other launch widths.
+    if (ffn_gate.layout == GgufLayout::kCompact && options.narrow_rows &&
+        !options.stage_timers && rows >= 2 &&
+        (rows <= 16 || (rows == 64 && options.grouped))) {
+      const auto width = plan::LaunchWidth(rows, true, true, ffn_gate.type);
+      if (spans_on) {
+        options.profile->AddWidth(width);
+        options.profile->AddWidth(width);
+      }
+      Timed(false, [&] {
+        gguf_ops::ProjectSwiGlu(ffn_gate, ffn_up, F(norm), F(mlp_gate),
+                                rows == 64 ? 64 : width, stream);
+      });
+    } else {
+      ProjectAs(S::kProductFfnGate, ffn_gate, F(norm), F(mlp_gate), rows,
+                padded);
+      ProjectAs(S::kProductFfnUp, ffn_up, F(norm), F(mlp_up), rows, padded);
+      if (!options.w4a8) {
+        auto timed = profiler.Time(S::kElementwise);
+        gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
+      }
     }
     ProjectAs(S::kProductFfnDown, m.Get(GgufRole::kFfnDown, L), F(mlp_gate),
               F(branch), rows, padded);

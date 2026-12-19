@@ -7,7 +7,8 @@
 // schedules below, and generic widths 4 and 8, plus 5 and 9 for
 // Q4_K; shapes come from the table in small_batch_rows_wave64.hpp (see its
 // header for where each comes from); no token groups, no masked (ragged)
-// variant, no SwiGLU; Q8_0 instantiated with the same kernel; namespace
+// variant, local compact SwiGLU with correctly rounded division;
+// Q8_0 instantiated with the same kernel; namespace
 // muse_glimmer::gufo_kernels; the ENGINE_ENABLE_HIP guard removed. Compiled
 // with the donor's option for this file: -mwavefrontsize64
 // (extension.cmake, block "M4 (verify)"). Not the iterative-ILP scheduler of
@@ -184,6 +185,22 @@ void LaunchAttentionQ4Rows(AttentionQ4 a, const float* x, unsigned width,
       return launch.operator()<9>();
     default:
       assert(false && "unexpected grouped attention width");
+  }
+}
+
+void LaunchSwiGLURows(const void* gate, const void* up, const float* x,
+                      float* y, unsigned width, hipStream_t stream) {
+  switch (width) {
+    case 4:
+      return CompactSwiGLU<4>(gate, up, x, y, stream);
+    case 5:
+      return CompactSwiGLU<5>(gate, up, x, y, stream);
+    case 8:
+      return CompactSwiGLU<8>(gate, up, x, y, stream);
+    case 9:
+      return CompactSwiGLU<9>(gate, up, x, y, stream);
+    default:
+      assert(false && "unexpected compact SwiGLU width");
   }
 }
 

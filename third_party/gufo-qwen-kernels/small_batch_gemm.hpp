@@ -12,7 +12,8 @@
 // FullUniformTiles removes two tail branches for 512-column tiles. Both
 // specializations use paired FMA where qualified. Attention selects one
 // of four independent projections per workgroup.
-// Accumulation and reduction order are unchanged.
+// The local SwiGLU schedule pairs two separate compact matrices and uses
+// the same rounded division as gguf_ops. Dot and reduction order stay fixed.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 
@@ -107,7 +108,10 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
     void SmallBatchKQuantExactFp32GEMMKernel(
         const void* __restrict__ w, const float* __restrict__ x,
         float* __restrict__ y, std::size_t wide_m, std::size_t wide_k,
-        std::conditional_t<Attention, AttentionQ4, std::size_t> args = {}) {
+        std::conditional_t<
+            Attention, AttentionQ4,
+            std::conditional_t<FusedSwiGLU, const void*, std::size_t>>
+            args = {}) {
   static_assert(!UniformQ4 || WType == core::GgmlType::kQ4_K);
   static_assert(!CompactQ4 || (UniformQ4 && NarrowIndex));
   static_assert(!FullUniformTiles ||
@@ -120,7 +124,8 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
   static_assert(HardwareWaveSize == 32 || HardwareWaveSize == 64);
   static_assert(LogicalLanes == 16 || LogicalLanes == 32);
   static_assert(LogicalLanes == 32 || TilesPerStage == 1);
-  static_assert(!FusedSwiGLU || (DistributedOutput && RowsPerWave % 2 == 0));
+  static_assert(!FusedSwiGLU ||
+                (CompactQ4 && DistributedOutput && RowsPerWave % 2 == 0));
   // Sixteen-lane groups keep both original lane partials independently, then
   // combine them in the same descending butterfly order as scalar decoding.
   // Only the occupancy hint counts hardware waves.
@@ -140,13 +145,12 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
     w = args.weights[id];
     y = args.outputs[id];
     m = id < 2 ? AttentionQ4::kQuery : AttentionQ4::kKey;
-  } else {
+  } else if constexpr (!FusedSwiGLU) {
     valid_rows = args;
   }
   const Index k = static_cast<Index>(wide_k);
   x += (blockIdx.x % TokenGroups) * Batch * k;
-  const Index output_rows = FusedSwiGLU ? m / 2 : m;
-  y += (blockIdx.x % TokenGroups) * Batch * output_rows;
+  y += (blockIdx.x % TokenGroups) * Batch * m;
   constexpr Index kSubElems = 16;
   constexpr Index kPhases = 32 / LogicalLanes;
   constexpr Index kSubsPerTile = LogicalLanes * TilesPerStage;
@@ -218,12 +222,16 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
           QuantSub16 decoded[RowsPerWave];
 #pragma unroll
           for (Index r = 0; r < RowsPerWave; ++r) {
-            const Index row =
-                FusedSwiGLU
-                    ? (row_base + r) / 2 + ((row_base + r) % 2) * output_rows
-                    : row_base + r;
+            const Index row = row_base + r;
             const Index safe_row = row < m ? row : m - 1;
-            if constexpr (CompactQ4) {
+            if constexpr (FusedSwiGLU) {
+              // Complete tiles only. The first half computes gate, the
+              // second computes up for the same output channels.
+              constexpr Index pairs = RowsPerWave / 2;
+              const Index channel = row_base / 2 + r % pairs;
+              DecodeCompactQ4(r < pairs ? w : args, channel * row_bytes, k, sub,
+                              decoded[r]);
+            } else if constexpr (CompactQ4) {
               DecodeCompactQ4(w, safe_row * row_bytes, k, sub, decoded[r]);
             } else {
               DecodeQuantSub16<NarrowIndex, UniformQ4>(
@@ -347,8 +355,8 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
   }
 
   if constexpr (DistributedOutput) {
-    static_assert(Batch == 5 || Batch == 8 || Batch == 9 || Batch == 14 ||
-                  Batch == 16);
+    static_assert(Batch == 4 || Batch == 5 || Batch == 8 || Batch == 9 ||
+                  Batch == 14 || Batch == 16);
     constexpr Index kColumns = Batch <= 8 ? 8 : 16;
     constexpr Index kLanesPerToken = LogicalLanes / kColumns;
     float final[RowsPerWave];
@@ -371,12 +379,9 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
 #pragma unroll
         for (Index r = 0; r < RowsPerWave / 2; ++r) {
           const Index row = row_base / 2 + r;
-          if (row < output_rows) {
-            const float gate = final[2 * r];
-            const float up = final[2 * r + 1];
-            const float sigmoid = 1.0F / (1.0F + expf(-gate));
-            y[token * output_rows + row] = (gate * sigmoid) * up;
-          }
+          const float gate = final[r];
+          const float up = final[r + RowsPerWave / 2];
+          y[token * m + row] = (gate / (1.0F + expf(-gate))) * up;
         }
       } else {
 #pragma unroll
@@ -415,6 +420,24 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
       }
     }
   }
+}
+
+// Muse-Glimmer 1.5 uses two compact 19968 x 6656 FFN matrices.
+// Each logical warp reduces two or three matching pairs of channels.
+template<unsigned Batch, unsigned Groups = 1>
+void CompactSwiGLU(const void* gate, const void* up, const float* x, float* y,
+                   hipStream_t stream) {
+  constexpr unsigned m = 19968, k = 6656;
+  constexpr unsigned waves = Batch == 9 ? 16 : 8;
+  constexpr unsigned rows = Batch == 16 ? 6 : 4;
+  constexpr unsigned tiles = Batch == 4 ? 2 : 1;
+  constexpr unsigned step = Batch == 4 || Batch == 16 ? 1 : Batch;
+  constexpr unsigned channels = waves * (rows / 2);
+  static_assert(m % channels == 0);
+  SmallBatchKQuantExactFp32GEMMKernel<
+      waves, Batch, rows, core::GgmlType::kQ4_K, tiles, Batch == 16 ? 6 : 4,
+      Groups, true, step, 64, 32, true, true, false, true, tiles == 1, true>
+      <<<Groups*(m / channels), waves * 32, 0, stream>>>(gate, x, y, m, k, up);
 }
 
 }  // namespace muse_glimmer::gufo_kernels

@@ -631,7 +631,8 @@ if(TARGET gufo_muse_glimmer_hip)
     OPTIONS -ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt)
   gufo_extension_hip_sources(gufo_muse_glimmer_hip
     SOURCES third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hip
-    OPTIONS -mwavefrontsize64 -gline-tables-only -Xarch_device
+    OPTIONS -mwavefrontsize64 -fhip-fp32-correctly-rounded-divide-sqrt
+            -gline-tables-only -Xarch_device
             -mllvm=-amdgpu-sched-strategy=iterative-ilp)
   gufo_extension_hip_sources(gufo_muse_glimmer_hip
     SOURCES
@@ -1013,15 +1014,15 @@ endif()
 # round profile. The vendored narrow kernels (widths 4 and 8,
 # third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip) keep the donor's
 # option for that file (Gufo src/families/qwen/kernels/CMakeLists.txt:
-# -mwavefrontsize64 only; iterative-ILP stays with the sixteen-row file). They
-# run only with GgufEngineOptions / HipDrafterOptions narrow_rows, off by
-# default (gguf_plan::kNarrowRowsDefault). The drafter seam of the provider's
+# -mwavefrontsize64; iterative-ILP stays with the sixteen-row file). Both
+# files also use correctly rounded division for the fused SwiGLU epilogue.
+# The drafter seam of the provider's
 # loop moved from runner_seams.cpp to gguf/drafter_source.cpp, so the CPU test
 # muse_glimmer.gguf_session checks it over a scripted drafter.
 if(TARGET gufo_muse_glimmer_hip)
   gufo_extension_hip_sources(gufo_muse_glimmer_hip
     SOURCES third_party/gufo-qwen-kernels/small_batch_rows_wave64.hip
-    OPTIONS -mwavefrontsize64)
+    OPTIONS -mwavefrontsize64 -fhip-fp32-correctly-rounded-divide-sqrt)
   target_sources(gufo_muse_glimmer_hip PRIVATE
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/gguf/drafter_source.cpp")
 endif()

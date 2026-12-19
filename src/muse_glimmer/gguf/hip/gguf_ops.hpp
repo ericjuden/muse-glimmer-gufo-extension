@@ -174,6 +174,13 @@ void ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
                       const float* input, const std::array<float*, 4>& outputs,
                       std::size_t width, hipStream_t stream);
 
+// Paired FFN projections and SiLU on compact 1.5 weights. Both input and
+// output include all padding rows of the physical launch width. The
+// input requires 16-byte alignment for vector loads.
+void ProjectSwiGlu(const GgufDeviceTensor& gate, const GgufDeviceTensor& up,
+                   const float* input, float* output, std::size_t width,
+                   hipStream_t stream);
+
 // Only after a complete uniform Q4_K scan. Rewrites a target layer
 // matrix in place. The owner marks its layout compact after this call.
 void RepackCompact(void* data, const GgufDeviceTensor& t, hipStream_t stream);
