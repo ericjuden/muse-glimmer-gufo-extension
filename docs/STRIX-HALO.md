@@ -56,6 +56,39 @@ digests of the prompt and output IDs as contiguous little-endian int32
 arrays. It also records rounds, proposals and accepted tokens. The
 CSV uses decimal seconds, tokens per second and integer counts.
 
+## Comparing the two INT4 pairs
+
+The [answer checks](QUALITY15.md) found identical generated IDs through
+end of turn on eight free responses. DFlash-2 made the same number of
+proposals and accepted the same number at every tested maximum on the
+two speed prompts. This includes the formatted request at maximum 15,
+where both assistants got 231 proposals past verification in 23 rounds.
+The complete five-width captures had SHA-256
+`163d58e7fce1fbef068b96ad07c7491028eb3ae81b7bff62dd299c1688a5df90`.
+
+The [selection criteria](QUALITY.md#selecting-an-int4-pair) use maximum 3
+for prose and 15 for the tool request with default FP32 projection inputs.
+Both pairs ran on [the same extension build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/769224340749f470aceef2205b7b301fdaf7af8d).
+The initial sweep began under heavy CPU contention. CPU load decreased
+over the first pair and had settled before the reverse-order repeat.
+The final column sums prefill and generation for both answers, using
+the rounded rates and times.
+
+| In run order | Prose tokens/s | Tool tokens/s | Prose prefill (s) | Tool prefill (s) | Both answers (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `udfp` | 18.36 | 55.32 | 2.37 | 7.93 | 28.87 |
+| `metafp` | 23.59 | 69.27 | 1.32 | 6.69 | 22.56 |
+| `metafp2` | 27.65 | 68.97 | 1.32 | 6.67 | 20.96 |
+| `udfp2` | 27.46 | 69.06 | 1.33 | 6.67 | 21.03 |
+
+The quieter pair split the two decode wins by less than one percent.
+That is too close to recommend downloading different weights for speed.
+**UD-Q4_K_XL is the tuning target** because it reconstructs more of
+the trained INT4 values after BF16 rounding at the same size. Meta
+remains the control. Its official files are reproducible from the
+packed checkpoint and its sampled target FP32 relative L2 error is
+lower before rounding. Both exports pass the same uniform-block check.
+
 ## What changed during tuning
 
 The [earlier paired-attention build](DFLASH2.md) with FP32 projection inputs
