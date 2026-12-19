@@ -8,6 +8,38 @@ and [explicit draft control](https://github.com/gufo-org/gufo/pull/2191).
 The [build instructions](BUILD15.md) cover the standalone SDK and
 the patched host. All new GPU work runs inside the existing extension.
 
+## Prefill and decode measure different work
+
+On a lightly loaded Strix Halo, `gufo bench` processed **351 tokens/s**
+at 2,048 input tokens and **310 tokens/s** at 8,192 with W4A8 enabled.
+Those are input rates for new prompts. Output rates depend on how
+many proposals the target accepts. A fast formatted completion does
+not predict the speed of an open-ended paragraph.
+
+| New input tokens | FP32 inputs | Approx. time | W4A8 | Approx. time |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 | 157.6 t/s | 3.25 s | 367.4 t/s | 1.39 s |
+| 2,048 | 152.0 t/s | 13.47 s | 351.5 t/s | 5.83 s |
+| 8,192 | 142.7 t/s | 57.42 s | 310.4 t/s | 26.39 s |
+
+These are single observations on [the paired FFN build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/14df2a4911ce2db292b2b3eab4ea920a8935e266)
+(`pp18`). The [prefill CSV](evidence/device/glimmer15-prefill.csv) includes
+both sweeps. On [the preceding build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/d89d91546eff36261fbf12a0dc8d670135eb66cc)
+(`pp16`) the 512-token W4A8 run reached 367.8 t/s. CPU-intensive jobs
+then started on this shared APU. The unchanged W4A8 path measured 194.8
+and 173.9 t/s at 2K and 8K. At 8K the median sampled GPU clock was
+1,208 MHz in the busy run and 2,403 MHz in the quieter run. Both
+sweeps used the same balanced ACPI profile and automatic GPU clock
+management on Linux 7.4.0-rc6. We did not change power limits.
+
+Times in this table are prompt length divided by reported throughput.
+The CSV also gives the surrounding cache acquire and release timestamps
+from the Gufo log. Host busy percentage is estimated from the surrounding
+five-second `/proc/stat` samples, counting idle and I/O wait as inactive.
+GPU clocks are the median of samples inside that log interval with
+at least 80% GPU activity. Short tests sometimes have no such samples.
+These samples describe concurrent load. We did not measure power or memory bandwidth.
+
 ## Which files to install
 
 - [Meta INT4](INT4.md) is the original trained INT4 export. Use this
@@ -27,6 +59,45 @@ the assistant's codebook and other tensors stored at higher precision
 in the INT4 release. Use the component names in [the lock file](../models.lock.json).
 The [answer checks](QUALITY15.md) test the target without speculation.
 
+## Fresh prompt processing
+
+Set `MODEL` to the [UD-Q4_K_XL directory](UNSLOTH.md) with its matching
+DFlash-2 assistant and tokenizer. Run this in Bash with the
+[benchmark build](BUILD15.md) on `PATH`. Both modes use FP16 KV.
+The standard mode uses FP32 projection inputs. [W4A8](W4A8.md)
+quantizes the target’s projection inputs to INT8.
+
+Each measurement starts a new process with one synthetic prompt.
+A repeated prompt in the same process can reuse a prefix. Check that
+the provider logged exactly one prefill, with zero reuse and the
+requested number of new tokens.
+
+```bash
+set -euo pipefail
+logs=$(mktemp -d)
+for n in 512 2048 8192; do
+  for mode in standard w4a8; do
+    flags=()
+    if [[ $mode == w4a8 ]]; then flags+=(--muse-w4a8); fi
+    log="$logs/$mode-$n.log"
+    gufo bench --model "${MODEL:?}/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \
+      --muse-tokenizer "$MODEL" --muse-ctx 16384 \
+      --muse-draft-max 15 --muse-draft-adaptive "${flags[@]}" \
+      -p "$n" -r 1 2>&1 | tee "$log"
+    test "$(grep -c 'muse_glimmer: prefill ' "$log")" = 1
+    grep -Fq "muse_glimmer: prefill prompt_tokens=$n reused=0 appended=$n" "$log"
+  done
+done
+```
+
+Read the `pp` row in tokens per second. Gufo divides the prompt count
+by its prefill time. These lengths fill whole 64-token chunks. The
+device path waits for the target and DFlash-2 context updates on every
+chunk. This includes preparing the assistant’s cache. Model loading,
+prompt construction and the single token Gufo generates after prefill
+are outside this timer. Short tails and runs with drafting disabled
+can leave GPU work pending when the timer stops.
+
 ## Method
 
 The [DFlash-2 benchmark](DFLASH2.md) invokes the extension's serving
@@ -34,6 +105,9 @@ code (`Session` and `SpecDecoder`) directly with
 two [fixed prompts](../tools/reference/prompts_draft.json), greedy
 sampling, an empty prefix and a cap of 256 output tokens. Prose has
 186 prompt tokens. The formatted tool request has 944. No tool runs.
+Both fixtures use the 1.5 template default of xhigh. The generated IDs
+include reasoning and channel markers. The HTTP tests below use low
+effort and finish at the stop token.
 The decode rate divides all generated IDs by the time from the first
 selection through final device synchronization. Loading, tokenization,
 the HTTP scheduler and prefill are outside that interval. Prefill counts
@@ -205,6 +279,43 @@ the formatted request after they began. Meta reached 19.38 and 44.60
 during the overlap. An additional policy using
 recent acceptance history did not deliver a consistent reduction in
 verification rounds. It was left out.
+
+## Additional prompts over HTTP
+
+After choosing the policy, we ran four [other prompts](../tools/reference/prompts_holdout.json)
+through a local `gufo serve llm` with UD-Q4_K_XL and FP32 inputs. We
+used low effort, greedy selection, one session and at most 384 generated
+tokens. A warm-up request left 149 shared template tokens in each
+prompt. A fresh server was started for each setting. In this
+[run with competing jobs](evidence/device/glimmer15-holdout-loaded.json),
+the two runs produced identical text and reasoning hashes, token counts
+and finish reasons for each answer. Every answer was nonempty and stopped
+within the budget. We checked equivalence only. These answers were unscored.
+
+| Task | Completion tokens | Decode without draft | Decode with adaptive 15 | Total without draft | Total with adaptive 15 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Explanation | 202 | 9.72 t/s | 19.12 t/s | 20.88 s | 11.03 s |
+| Python | 193 | 9.59 t/s | 31.52 t/s | 20.14 s | 6.81 s |
+| JSON extraction | 163 | 9.50 t/s | 45.14 t/s | 17.17 s | 4.44 s |
+| Translation | 240 | 9.73 t/s | 23.24 t/s | 24.68 s | 11.15 s |
+
+The v2 [driver](../tools/bench_decode.py) uses Gufo’s completion count
+divided by its reported decode interval. Total time is the client’s
+elapsed time from sending the request through the end of the stream,
+including prompt processing. Neither measure includes loading the model.
+Reasoning counts towards completion tokens. A stream event may contain
+more than one token.
+
+```sh
+python3 -I tools/bench_decode.py --gufo-bin "$B/gufo" \
+  --extensions-dir "$EMPTY" --model-dir "$MODEL" \
+  --model muse-glimmer-1.5-30b-ud-q4-k-xl --draft-maxes 0,15 \
+  --reasoning-effort low --max-tokens 384 --adaptive \
+  --prompts tools/reference/prompts_holdout.json --out "$OUT"
+```
+
+Set `$EMPTY` to an empty directory for the linked build and `$OUT` to
+a new directory.
 
 ## Reusing an agent conversation
 
