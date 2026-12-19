@@ -94,7 +94,8 @@ Adapted files, all by the same author:
   [wave64 schedules](third_party/gufo-qwen-kernels/README.md#uniform-15-target-matrices).
   They preserve the original FP32 accumulation and reduction order.
   Canonical partial tiles fall back to the generic launch. The compact
-  layout and its in-place transformation are local changes.
+  layout, its in-place transformation and the joint Q, gate, K and V
+  dispatch are local changes.
 - `third_party/gufo-qwen-kernels/small_batch_rows_wave64.{hpp,hip}` uses
   the same Gufo revision's `src/families/qwen/kernels/small_batch_wave64.hip`
   and the Q6_K four-row shape from `verify_gemm_27b.hip`. The Q4_K

@@ -408,18 +408,31 @@ struct HipDrafter::Impl {
           "DFlash Propose: the context holds " + std::to_string(length) +
           " positions, expected " + std::to_string(position));
     const std::size_t rows = std::size_t{n} + 1;
-    std::vector<TokenId> ids(rows, static_cast<TokenId>(c.mask_token_id));
-    ids[0] = anchor;
-    const auto input = BlockInput(ids, host);
-    if (input.size() != rows * H())
-      throw std::runtime_error(
-          "DFlash Propose: EmbedRows returned the wrong size");
+    auto* engine = dynamic_cast<GgufEngine*>(&host);
+    std::vector<float> input;
+    if (c.dflash2 && engine && options.embedding == DraftEmbedding::kRaw) {
+      // The target table is immutable. Write the residual directly on the
+      // stream that runs the draft layers, with no transfer or stream wait.
+      const auto& table = engine->DraftEmbedding();
+      if (table.cols != H())
+        throw std::invalid_argument("DFlash-2 embedding width mismatch");
+      Stage(ProfileStage::kDraftEmbed, rows, [&] {
+        gguf_ops::GatherDraftRows(table, static_cast<std::uint32_t>(anchor),
+                                  c.mask_token_id, F(fused), rows, stream);
+      });
+    } else {
+      std::vector<TokenId> ids(rows, static_cast<TokenId>(c.mask_token_id));
+      ids[0] = anchor;
+      input = BlockInput(ids, host);
+      if (input.size() != rows * H())
+        throw std::runtime_error(
+            "DFlash Propose: EmbedRows returned the wrong size");
+    }
     const auto forward = [&] {
       Stage(ProfileStage::kDraftForward, rows,
             [&] { BlockPass(input, position, n); });
     };
     if (c.dflash2) {
-      auto* engine = dynamic_cast<GgufEngine*>(&host);
       if (!engine || anchor < 0 || std::size_t(anchor) >= c.kVocab)
         throw std::invalid_argument(
             "DFlash-2 needs a GGUF target and a valid anchor");
@@ -513,7 +526,10 @@ struct HipDrafter::Impl {
     const std::size_t rows = std::size_t{n} + 1;
     // The residual lives in `fused` and the normed rows in `normed`: the
     // context pass is not running (one stream, one caller).
-    Check(hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
+    // The DFlash-2 device gather has already filled the input residual.
+    if (!input.empty())
+      Check(
+          hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
                          hipMemcpyHostToDevice, stream),
           "upload Muse-Glimmer DFlash block rows");
     const std::size_t last_key = position + n;

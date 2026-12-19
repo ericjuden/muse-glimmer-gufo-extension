@@ -177,6 +177,8 @@ public:
   // Immutable output matrix shared with DFlash-2 on the same device.
   // The selector consumes unscaled logits, before the target's soft cap.
   const GgufDeviceTensor& DraftHead() const;
+  // Canonical token embeddings, also read-only on the drafter stream.
+  const GgufDeviceTensor& DraftEmbedding() const;
   // Covers the target matrices, including DraftHead(), not draft weights.
   bool HasUniformQ4() const;
   std::vector<TokenId> HeadArgmax(std::span<const float> normed_rows,

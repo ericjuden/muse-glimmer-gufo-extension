@@ -157,4 +157,34 @@ void LaunchUniformRowsWave64(const void* w, const float* x, float* y,
     launch.operator()<9, false>();
 }
 
+// Use the measured compact shapes for the four attention inputs.
+void LaunchAttentionQ4Rows(AttentionQ4 a, const float* x, unsigned width,
+                           hipStream_t stream) {
+  auto launch = [&]<unsigned Batch>() {
+    constexpr unsigned waves = Batch == 4 ? 16 : 8;
+    constexpr unsigned tiles = Batch == 4 ? 2 : 1;
+    constexpr unsigned step = Batch == 4 ? 1 : Batch;
+    constexpr unsigned rows = waves * 4;
+    constexpr unsigned blocks = 2 * ((AttentionQ4::kQuery + rows - 1) / rows +
+                                     (AttentionQ4::kKey + rows - 1) / rows);
+    SmallBatchKQuantExactFp32GEMMKernel<
+        waves, Batch, 4, GgmlType::kQ4_K, tiles, 4, 1, true, step, 64, 32,
+        Batch != 4, false, false, true, tiles == 1, true, true>
+        <<<blocks, waves * 32, 0, stream>>>(nullptr, x, nullptr, 0,
+                                            AttentionQ4::kInput, a);
+  };
+  switch (width) {
+    case 4:
+      return launch.operator()<4>();
+    case 5:
+      return launch.operator()<5>();
+    case 8:
+      return launch.operator()<8>();
+    case 9:
+      return launch.operator()<9>();
+    default:
+      assert(false && "unexpected grouped attention width");
+  }
+}
+
 }  // namespace muse_glimmer::gufo_kernels

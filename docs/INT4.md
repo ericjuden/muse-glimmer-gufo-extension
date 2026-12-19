@@ -39,9 +39,9 @@ layer layout.
 A workgroup stages one layer matrix row at a time in shared memory.
 For each 256 weights the compact reader needs 128 code bytes plus two
 FP32 values, `d * scale` and `dmin * minimum`. The loader writes all code
-packets first, followed by those factor pairs. It preserves the original
-144-byte stride per block on average, leaving eight bytes per block unused
-at the end of the row. The total allocation stays the same. The source
+packets first, followed by those factor pairs. Each row still occupies
+144 bytes times the number of blocks. The last eight bytes per block of
+capacity go unused at the end of the row. The source
 file, embedding, shared output head and assistant stay in the GGUF layout.
 
 The [kernel notes](../third_party/gufo-qwen-kernels/README.md#uniform-15-target-matrices)
@@ -61,10 +61,45 @@ ctest --test-dir "$BUILD" --output-on-failure -V \
 The synthetic test compares FP32 outputs bit for bit and exercises partial
 tiles, an unsupported 33,280-column repack, a second repack attempt and an
 incompatible reader. The file test checks one real matrix per layer shape.
-Its `FP32` lines compare median HIP event times over five warm launches
+Its `FP32 blk.0` lines compare median HIP event times over five warm launches
 at 1, 4, 5, 8, 9, 16 and 64 input rows. The canonical control uses the prior
 uniform kernel at 16 and 64 rows. Timings exclude loading and repacking,
 and repeated reads can benefit from cache.
+
+### Grouped attention projections
+
+The query, attention gate, key and value products share one normalized
+input. Issuing them together lets the GPU run the small key and value
+products alongside the larger query and gate products. Each output
+keeps its own buffer. The FP32 path groups 2–16 rows plus full 64-row
+chunks when grouped prefill is enabled. W4A8 groups 1–64 rows. Detailed
+stage timing keeps independent calls. Round profiles still count four
+logical projections.
+
+The file test’s `attention projections` lines use all four real layer-zero
+matrices. Each mode compares four separate launches with a grouped launch
+after preparing its weights and input. Both paths use the same arithmetic
+and layout. The test compares the output bits, including untouched regions
+between buffers. It times separate, grouped, grouped and separate in order.
+Each reported time averages the two medians of five warm HIP event samples.
+These measurements cover the projections alone and exclude attention over
+the cache.
+
+The [paired measurements](evidence/device/glimmer15-grouped.csv)
+cover three runs per target on gfx1151. All 96 pairs passed the output
+comparison, with lower elapsed time for the grouped calls in each pair.
+Here are the median times for one layer at 16 input rows.
+
+| Target | Activations | Separate (ms) | Grouped (ms) | Time saved |
+| --- | --- | ---: | ---: | ---: |
+| Meta | FP32 | 0.407746 | 0.294633 | 27.7% |
+| UD | FP32 | 0.369494 | 0.266381 | 27.9% |
+| Meta | W4A8 | 0.141205 | 0.119605 | 15.3% |
+| UD | W4A8 | 0.130967 | 0.109726 | 16.2% |
+
+Compare the two launch strategies within each row. Host load and cache
+reuse can affect absolute times. A full generation also depends on the
+other layer operations and the number of proposals accepted per round.
 
 ### Measured FP32 projection times on Strix Halo
 
@@ -85,8 +120,9 @@ such totals for each layout, in milliseconds.
 | 16 | 110.10 | 107.00 | 110.46 | 108.22 |
 | 64 | 400.37 | 383.17 | 400.87 | 383.71 |
 
-Each total estimates 416 individual layer products. It excludes the
-output head, attention, the assistant and sampling. See [W4A8](W4A8.md)
+Each total estimates 416 individual layer products before grouping the
+four attention inputs. It excludes the output head, attention, the
+assistant and sampling. See [W4A8](W4A8.md)
 for the INT8 activation measurements in the same CSV.
 
 ## Dynamic INT8 activation experiment on gfx1151

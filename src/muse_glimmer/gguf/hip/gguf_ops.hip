@@ -17,6 +17,7 @@
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/launch_geometry.hpp"
+#include "third_party/gufo-qwen-kernels/attention_q4.hpp"
 #include "third_party/gufo-qwen-kernels/gemv.hpp"
 #include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
 #include "third_party/gufo-qwen-kernels/small_batch_quant16_wave64.hpp"
@@ -109,9 +110,16 @@ __global__ void EmbedRowsKernel(QuantType type, const char* table,
       y[sub * 16 + j] = y[sub * 16 + j] * scale;
 }
 
+struct DraftIds {
+  std::uint32_t anchor, mask;
+  __device__ std::uint32_t operator[](std::size_t row) const {
+    return row == 0 ? anchor : mask;
+  }
+};
+
+template<class Ids>
 __global__ void GatherRowsKernel(QuantType type, const char* table,
-                                 std::size_t row_bytes,
-                                 const std::uint32_t* ids, float* out,
+                                 std::size_t row_bytes, Ids ids, float* out,
                                  std::size_t width) {
   const std::size_t r = blockIdx.x;
   const char* row = table + static_cast<std::size_t>(ids[r]) * row_bytes;
@@ -406,24 +414,29 @@ __device__ float ReduceTile(const float* values, unsigned lane) {
   return ReducePair<Max>(values[lane], values[lane + 32]);
 }
 
-// Short target appends do not expose enough independent heads to fill the
+// Short appends do not expose enough independent heads to fill the
 // GPU. Work on several 64-key tiles at once within a head, then replay
 // their contributions in sequence. Each tile must use the maximum *through
 // that tile* for its exponentials. Combining independent softmaxes changes
 // the rounding and can change the greedy sequence.
-template<unsigned Tiles>
+template<unsigned Tiles, bool Draft = false>
 __global__ void ParallelAttention128(const float* __restrict__ q,
                                      const __half2* __restrict__ k,
                                      const __half2* __restrict__ v,
                                      float* __restrict__ out, unsigned start,
-                                     unsigned window, float scale) {
+                                     unsigned window, float scale,
+                                     unsigned block_end) {
   static_assert(kTile == 64 && Tiles >= 2);
   const unsigned lane = threadIdx.x % kTile;
   const unsigned group = threadIdx.x / kTile;
   const unsigned offset = (blockIdx.x * 32 + blockIdx.y) * 128;
-  const unsigned kv = blockIdx.y / 16;
+  constexpr unsigned heads = Draft ? 8 : 2;
+  constexpr unsigned stride = heads * 64;
+  const unsigned kv = blockIdx.y / (32 / heads);
   const unsigned position = start + blockIdx.x;
   const unsigned first = gguf_plan::FirstKey(position, window);
+  // Only the left edge moves for a noncausal proposal block.
+  const unsigned last = Draft ? block_end : position;
   __shared__ float query[128], scores[Tiles][kTile], probs[Tiles][kTile];
   __shared__ float maxima[Tiles], totals[Tiles];
   __shared__ float weighted0[Tiles][kTile], weighted1[Tiles][kTile];
@@ -431,15 +444,15 @@ __global__ void ParallelAttention128(const float* __restrict__ q,
     query[threadIdx.x] = q[offset + threadIdx.x];
   float m = -INFINITY, sum = 0, acc0 = 0, acc1 = 0;
   __syncthreads();
-  for (unsigned chunk = first; chunk <= position; chunk += kTile * Tiles) {
+  for (unsigned chunk = first; chunk <= last; chunk += kTile * Tiles) {
     const unsigned tile = chunk + group * kTile;
-    const unsigned count = tile > position ? 0u : min(64u, position + 1 - tile);
+    const unsigned count = tile > last ? 0u : min(64u, last + 1 - tile);
     float score = -INFINITY;
     if (lane < count) {
       float dot = 0;
 #pragma unroll 16
       for (unsigned d = 0; d < 64; ++d) {
-        const auto index = KeyOffset<false>(tile + lane, kv * 128 + 2 * d);
+        const auto index = KeyOffset<Draft>(tile + lane, kv * 128 + 2 * d);
         const auto pair = __half22float2(k[index / 2]);
         dot += query[2 * d] * pair.x;
         dot += query[2 * d + 1] * pair.y;
@@ -462,11 +475,11 @@ __global__ void ParallelAttention128(const float* __restrict__ q,
     const float mass = ReduceTile<false>(probs[group], lane % 32);
     if (!lane)
       totals[group] = mass;
-    const auto base = tile * 128 + kv * 64 + lane;
+    const auto base = tile * stride + kv * 64 + lane;
     float x = 0, y = 0;
 #pragma unroll 16
     for (unsigned i = 0; i < count; ++i) {
-      const auto pair = __half22float2(v[base + i * 128]);
+      const auto pair = __half22float2(v[base + i * stride]);
       x += probs[group][i] * pair.x;
       y += probs[group][i] * pair.y;
     }
@@ -790,18 +803,23 @@ __global__ void AddKernel(float* inout, const float* other, std::size_t count) {
     inout[i] = inout[i] + other[i];
 }
 
-__global__ void SoftcapKernel(float* values, std::size_t count, float scale,
-                              float cap, float inverse_cap) {
-  const auto i = PointIndex();
-  if (i >= count)
-    return;
-  float z = values[i] * scale;
+__device__ float ApplySoftcap(float value, float scale, float cap,
+                              float inverse_cap) {
+  float z = value * scale;
   if (cap != 0.0F) {
     z = z * inverse_cap;
     z = tanhf(z);
     z = z * cap;
   }
-  values[i] = z;
+  return z;
+}
+
+__global__ void SoftcapKernel(float* values, std::size_t count, float scale,
+                              float cap, float inverse_cap) {
+  const auto i = PointIndex();
+  if (i >= count)
+    return;
+  values[i] = ApplySoftcap(values[i], scale, cap, inverse_cap);
 }
 
 __global__ void SoftmaxRowsKernel(float* values, std::size_t width) {
@@ -830,6 +848,73 @@ __global__ void SoftmaxRowsKernel(float* values, std::size_t width) {
   const float inverse = static_cast<float>(1.0 / total);
   for (std::size_t i = t; i < width; i += blockDim.x)
     x[i] = x[i] * inverse;
+}
+
+struct LogitWinner {
+  float score;
+  int id;
+};
+
+constexpr int kNoWinnerId = std::numeric_limits<int>::max();
+
+__device__ LogitWinner BetterLogit(LogitWinner a, LogitWinner b) {
+  return (b.score > a.score || (b.score == a.score && b.id < a.id)) ? b : a;
+}
+
+__device__ LogitWinner WaveLogitWinner(LogitWinner x) {
+#pragma unroll
+  for (int step = 16; step; step /= 2)
+    x = BetterLogit(
+        x, {__shfl_xor(x.score, step, 32), __shfl_xor(x.id, step, 32)});
+  return x;
+}
+
+__device__ LogitWinner BlockLogitWinner(LogitWinner x) {
+  __shared__ LogitWinner shared[8];
+  const unsigned t = threadIdx.x;
+  x = WaveLogitWinner(x);
+  if (!(t % 32))
+    shared[t / 32] = x;
+  __syncthreads();
+  // Repeat the eight wave winners to fill a wave. Only lane zero writes.
+  return WaveLogitWinner(shared[t % 8]);
+}
+
+// Reduce disjoint vocabulary tiles, then their winners. Resolve ties
+// on the final rounded softcap values.
+constexpr unsigned kArgmaxItems = 16;
+static_assert(kRowThreads == 256);
+
+__global__ void SplitArgmax(const float* values, unsigned width,
+                            unsigned stride, float scale, float cap,
+                            float inverse, LogitWinner* temp) {
+  const float* row = values + blockIdx.y * stride;
+  const unsigned tile = blockIdx.x * kRowThreads * kArgmaxItems + threadIdx.x;
+  LogitWinner best{-INFINITY, kNoWinnerId};
+#pragma unroll
+  for (unsigned j = 0; j < kArgmaxItems; ++j) {
+    const unsigned i = tile + kRowThreads * j;
+    if (i < width) {
+      float z = ApplySoftcap(row[i], scale, cap, inverse);
+      // NaN at zero must win and can be represented as +infinity
+      // since no earlier id can tie it.
+      if (!i && isnan(z))
+        z = INFINITY;
+      best = BetterLogit(best, {z, static_cast<int>(i)});
+    }
+  }
+  best = BlockLogitWinner(best);
+  if (!threadIdx.x)
+    temp[blockIdx.y * gridDim.x + blockIdx.x] = best;
+}
+
+__global__ void MergeArgmax(const LogitWinner* temp, unsigned count, int* ids) {
+  LogitWinner best{-INFINITY, kNoWinnerId};
+  for (unsigned i = threadIdx.x; i < count; i += kRowThreads)
+    best = BetterLogit(best, temp[blockIdx.x * count + i]);
+  best = BlockLogitWinner(best);
+  if (!threadIdx.x)
+    ids[blockIdx.x] = best.id;
 }
 
 __global__ void ArgmaxRowsKernel(const float* values, std::size_t stride,
@@ -934,6 +1019,20 @@ void GatherRows(QuantType type, const void* table, std::size_t row_bytes,
   GatherRowsKernel<<<rows, kRowThreads, 0, stream>>>(
       type, static_cast<const char*>(table), row_bytes, ids, out, width);
   CheckLaunch("gather rows");
+}
+
+void GatherDraftRows(const GgufDeviceTensor& table, std::uint32_t anchor,
+                     std::uint32_t mask, float* out, std::size_t rows,
+                     hipStream_t stream) {
+  if (!table.data || !out || !rows || rows > gguf_plan::kGroupRows ||
+      !table.cols || table.cols % 16 || !IsBlockType(table.type) ||
+      table.layout != GgufLayout::kCanonical || anchor >= table.rows ||
+      mask >= table.rows || table.row_bytes != RowBytes(table.type, table.cols))
+    throw std::invalid_argument("DFlash: invalid embedding gather");
+  GatherRowsKernel<<<rows, kRowThreads, 0, stream>>>(
+      table.type, static_cast<const char*>(table.data), table.row_bytes,
+      DraftIds{anchor, mask}, out, table.cols);
+  CheckLaunch("gather draft block");
 }
 
 void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
@@ -1058,16 +1157,21 @@ void TiledAttention128(const float* q, const void* keys, const void* values,
   const dim3 grid(static_cast<unsigned>(rows), 32);
   const auto* k = static_cast<const __half2*>(keys);
   const auto* v = static_cast<const __half2*>(values);
-  if (block_end)
-    Attention128Kernel<true, true><<<grid, kTile, 0, stream>>>(
-        q, k, v, out, start, window, scale, *block_end);
-  else if (rows <= 5 && start >= 255 && (!window || window >= 256)) {
-    if (rows <= 2)
-      ParallelAttention128<8>
-          <<<grid, 8 * kTile, 0, stream>>>(q, k, v, out, start, window, scale);
+  const bool parallel = rows <= 5 && start >= 255 && (!window || window >= 256);
+  if (block_end) {
+    if (parallel && rows >= 2)
+      ParallelAttention128<4, true><<<grid, 4 * kTile, 0, stream>>>(
+          q, k, v, out, start, window, scale, *block_end);
     else
-      ParallelAttention128<4>
-          <<<grid, 4 * kTile, 0, stream>>>(q, k, v, out, start, window, scale);
+      Attention128Kernel<true, true><<<grid, kTile, 0, stream>>>(
+          q, k, v, out, start, window, scale, *block_end);
+  } else if (parallel) {
+    if (rows <= 2)
+      ParallelAttention128<8><<<grid, 8 * kTile, 0, stream>>>(
+          q, k, v, out, start, window, scale, 0);
+    else
+      ParallelAttention128<4><<<grid, 4 * kTile, 0, stream>>>(
+          q, k, v, out, start, window, scale, 0);
   } else if (rows == 64)
     PrefillAttention128<<<dim3(64, 32 / kPrefillHeads), 32, 0, stream>>>(
         q, k, v, out, start, window, scale);
@@ -1207,6 +1311,35 @@ void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
   CheckLaunch("argmax");
 }
 
+void SoftcapArgmaxRows(float* values, std::size_t rows, std::size_t stride,
+                       std::size_t width, float scale, float cap, void* scratch,
+                       std::size_t bytes, std::int32_t* ids,
+                       hipStream_t stream) {
+  if (!rows)
+    return;
+  constexpr auto tile = kArgmaxItems * kRowThreads;
+  if (!width || width > stride ||
+      width > std::numeric_limits<std::int32_t>::max())
+    throw std::invalid_argument("invalid verification vocabulary");
+  const auto count = (width + tile - 1) / tile;
+  if (!scratch || width <= tile || count > bytes / sizeof(LogitWinner) / rows ||
+      stride > std::numeric_limits<unsigned>::max() / rows) {
+    Softcap(values, rows * stride, scale, cap, stream);
+    ArgmaxRows(values, rows, stride, width, ids, stream);
+    return;
+  }
+  auto* winners = static_cast<LogitWinner*>(scratch);
+  const float inverse = cap != 0.0F ? 1.0F / cap : 0.0F;
+  const auto tiles = static_cast<unsigned>(count);
+  SplitArgmax<<<dim3(tiles, static_cast<unsigned>(rows)), kRowThreads, 0,
+                stream>>>(values, static_cast<unsigned>(width),
+                          static_cast<unsigned>(stride), scale, cap, inverse,
+                          winners);
+  CheckLaunch("softcap tile winners");
+  MergeArgmax<<<rows, kRowThreads, 0, stream>>>(winners, tiles, ids);
+  CheckLaunch("softcap row winners");
+}
+
 namespace {
 // At most 78 uniform groups in a 1.5 target row. A workgroup reads an
 // entire row before any writes to the same storage. Each group consumes
@@ -1295,6 +1428,29 @@ void CheckLayout(GgufLayout layout, bool uniform_q4, const void* w,
         "Muse-Glimmer GGUF: invalid FP32 weight layout");
 }
 }  // namespace
+
+void ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
+                      const float* input, const std::array<float*, 4>& outputs,
+                      std::size_t width, hipStream_t stream) {
+  kq::AttentionQ4 a;
+  for (unsigned i = 0; i < 4; ++i) {
+    const auto& w = weights[i];
+    if (w.layout != GgufLayout::kCompact ||
+        !CompactShape(w.data, w.type, w.rows, w.cols) || w.cols != a.kInput ||
+        w.rows != (i < 2 ? a.kQuery : a.kKey) ||
+        w.row_bytes != RowBytes(w.type, w.cols) || !outputs[i] || !input)
+      throw std::invalid_argument("invalid compact attention projection");
+    a.weights[i] = w.data;
+    a.outputs[i] = outputs[i];
+  }
+  if (width == 16 || width == 64)
+    kq::LaunchAttentionQ4Full(a, input, width == 64, stream);
+  else if (width == 4 || width == 5 || width == 8 || width == 9)
+    kq::LaunchAttentionQ4Rows(a, input, width, stream);
+  else
+    throw std::invalid_argument("invalid compact attention width");
+  CheckLaunch("grouped attention projections");
+}
 
 void RepackCompact(void* data, const GgufDeviceTensor& t, hipStream_t stream) {
   CheckKQuantShape(t.type, t.rows, t.cols);

@@ -11,6 +11,7 @@
 
 #include <hip/hip_runtime.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -31,6 +32,11 @@ void EmbedRows(QuantType type, const void* table, std::size_t row_bytes,
 void GatherRows(QuantType type, const void* table, std::size_t row_bytes,
                 const std::uint32_t* ids, float* out, std::size_t rows,
                 std::size_t width, hipStream_t stream);
+
+// Gather the raw [anchor, mask, ..., mask] block without uploading IDs.
+void GatherDraftRows(const GgufDeviceTensor& table, std::uint32_t anchor,
+                     std::uint32_t mask, float* out, std::size_t rows,
+                     hipStream_t stream);
 
 // Dequantized rows first..first+rows of a stored matrix (tests: K2).
 void DequantizeRows(QuantType type, const void* matrix, std::size_t row_bytes,
@@ -154,6 +160,19 @@ void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
 // Argmax over the first width columns per row, lowest index on ties.
 void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
                 std::size_t width, std::int32_t* out, hipStream_t stream);
+
+// Greedy verification. The inputs may be overwritten. With insufficient
+// scratch this falls back to the separate Softcap and ArgmaxRows calls.
+void SoftcapArgmaxRows(float* values, std::size_t rows, std::size_t stride,
+                       std::size_t width, float scale, float cap, void* scratch,
+                       std::size_t bytes, std::int32_t* ids,
+                       hipStream_t stream);
+
+// Four independent 1.5 compact projections (Q, gate, K, V) in one
+// launch. Input and outputs have room for the entire padded width.
+void ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
+                      const float* input, const std::array<float*, 4>& outputs,
+                      std::size_t width, hipStream_t stream);
 
 // Only after a complete uniform Q4_K scan. Rewrites a target layer
 // matrix in place. The owner marks its layout compact after this call.

@@ -2,6 +2,7 @@
 // Opt-in dynamic INT8 activations on Meta's 1.5 target Q4_K layout.
 #pragma once
 
+#include <array>
 #include <span>
 
 #include "muse_glimmer/gguf/gguf_plan.hpp"
@@ -30,13 +31,23 @@ public:
       (kMaxWidth + kMaxWidth / 32 * sizeof(float) + sizeof(float));
   void Allocate(hipStream_t stream);
   // Passing a norm weight fuses the hidden-state RMS norm into the pack.
+  // For a gated projection, other is the 4096-wide attention gate or
+  // the 19968-wide FFN up projection. The original FP32 inputs are retained.
   void Prepare(const float* in, std::size_t rows, std::size_t width,
                hipStream_t stream, const float* norm_weight = nullptr,
-               float eps = 0.F, GgufLayout layout = GgufLayout::kCanonical);
+               float eps = 0.F, GgufLayout layout = GgufLayout::kCanonical,
+               const float* other = nullptr);
   // Output capacity must cover gguf_plan::PaddedRows(rows) rows.
   void Project(const GgufDeviceTensor& w, float* out, hipStream_t stream) const;
+  // Q, gate, K and V share one 6656-wide packed activation. Each output
+  // requires its own PaddedRows(rows) by matrix.rows allocation.
+  void ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
+                        const std::array<float*, 4>& outputs,
+                        hipStream_t stream) const;
 
 private:
+  template<class Outputs>
+  void ProjectTiles(Outputs outputs, int channels, hipStream_t stream) const;
   native::DeviceBuffer packed_, sums_, scales_;
   std::size_t rows_ = 0, width_ = 0;
   GgufLayout layout_ = GgufLayout::kCanonical;

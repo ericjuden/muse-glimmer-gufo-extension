@@ -12,6 +12,7 @@
 #include <hip/hip_runtime.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -425,13 +426,46 @@ struct GgufEngine::Impl {
       if (spans_on)
         options.profile->AddWidth(plan::LaunchWidth(rows, true, true, w.type));
       Timed(false, [&] {
-        if (stage == S::kProductAttnOut || stage == S::kProductFfnDown)
-          int8_input.Prepare(in, rows, w.cols, stream, nullptr, 0.F, w.layout);
+        if (stage == S::kProductAttnOut || stage == S::kProductFfnDown) {
+          const auto* other = stage == S::kProductAttnOut ? F(gate) : F(mlp_up);
+          int8_input.Prepare(in, rows, w.cols, stream, nullptr, 0.F, w.layout,
+                             other);
+        }
         int8_input.Project(w, out, stream);
       });
       return;
     }
     Project(w, in, out, rows, padded_rows);
+  }
+
+  // Keep the four independent calls when per-projection timers need
+  // separate events, or the stored bytes require a different reader.
+  bool TryGroupedProjections(int layer, std::size_t rows) {
+    if (!uniform_q4 || options.stage_timers || fast_chunk)
+      return false;
+    if (!options.w4a8 && (!options.narrow_rows || rows < 2 ||
+                          (rows > 16 && !(rows == 64 && options.grouped))))
+      return false;
+    const auto& query = model->Get(GgufRole::kAttnQ, layer);
+    if (query.layout !=
+        (options.w4a8 ? GgufLayout::kW4A8 : GgufLayout::kCompact))
+      return false;
+    const auto width = plan::LaunchWidth(rows, true, true, query.type);
+    const std::array weights{query, model->Get(GgufRole::kAttnGate, layer),
+                             model->Get(GgufRole::kAttnK, layer),
+                             model->Get(GgufRole::kAttnV, layer)};
+    const std::array outputs{F(q), F(gate), F(k), F(v)};
+    if (spans_on)
+      for (unsigned i = 0; i < 4; ++i)
+        options.profile->AddWidth(width);
+    Timed(false, [&] {
+      if (options.w4a8)
+        int8_input.ProjectAttention(weights, outputs, stream);
+      else
+        gguf_ops::ProjectAttention(weights, F(norm), outputs,
+                                   rows == 64 ? 64 : width, stream);
+    });
+    return true;
   }
 
   void Layer(std::size_t l, const plan::Chunk& c, float* tap = nullptr,
@@ -450,14 +484,16 @@ struct GgufEngine::Impl {
       InputNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows,
                 m.Get(GgufRole::kAttnQ, L).layout);
     }
-    ProjectAs(S::kProductQ, m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows,
-              padded);
-    ProjectAs(S::kProductK, m.Get(GgufRole::kAttnK, L), F(norm), F(k), rows,
-              padded);
-    ProjectAs(S::kProductV, m.Get(GgufRole::kAttnV, L), F(norm), F(v), rows,
-              padded);
-    ProjectAs(S::kProductGate, m.Get(GgufRole::kAttnGate, L), F(norm), F(gate),
-              rows, padded);
+    if (!TryGroupedProjections(L, rows)) {
+      ProjectAs(S::kProductQ, m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows,
+                padded);
+      ProjectAs(S::kProductK, m.Get(GgufRole::kAttnK, L), F(norm), F(k), rows,
+                padded);
+      ProjectAs(S::kProductV, m.Get(GgufRole::kAttnV, L), F(norm), F(v), rows,
+                padded);
+      ProjectAs(S::kProductGate, m.Get(GgufRole::kAttnGate, L), F(norm),
+                F(gate), rows, padded);
+    }
     const bool paired = t.head_dim == 128 && t.heads == 32 && t.kv_heads == 2 &&
                         !options.kv_fp32 && !Packed(l);
     const bool tiled_keys = paired && !options.emulate_llama_cpu_attention &&
@@ -520,7 +556,7 @@ struct GgufEngine::Impl {
                               options.kv_fp32, stream);
         });
     }
-    {
+    if (!options.w4a8) {
       auto timed = profiler.Time(S::kElementwise);
       gguf_ops::SigmoidMul(F(attention), F(gate), rows * QW(), stream);
     }
@@ -542,7 +578,7 @@ struct GgufEngine::Impl {
               F(mlp_gate), rows, padded);
     ProjectAs(S::kProductFfnUp, m.Get(GgufRole::kFfnUp, L), F(norm), F(mlp_up),
               rows, padded);
-    {
+    if (!options.w4a8) {
       auto timed = profiler.Time(S::kElementwise);
       gguf_ops::SwiGlu(F(mlp_gate), F(mlp_up), rows * t.mlp, stream);
     }
@@ -753,10 +789,8 @@ struct GgufEngine::Impl {
       rows_valid = false;
   }
 
-  // Final norm (muse-glimmer.cpp:180), head (:185), logit scale (:186) and
-  // soft-cap (:189-193) of `rows` FP32 residual rows (at most 16) into
-  // head_out.
-  void Head(const float* residual, std::size_t rows) {
+  // Final norm (muse-glimmer.cpp:180) and head (:185) into head_out.
+  void RawHead(const float* residual, std::size_t rows) {
     const auto& out = model->Get(GgufRole::kOutput);
     InputNorm(residual, model->Get(GgufRole::kOutputNorm).f32(), F(head_norm),
               rows, out.layout);
@@ -778,6 +812,10 @@ struct GgufEngine::Impl {
       gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                              out.rows, out.cols, plan::kHeadRows, false,
                              stream);
+  }
+
+  void Head(const float* residual, std::size_t rows) {
+    RawHead(residual, rows);
     gguf_ops::Softcap(F(head_out), rows * t.vocab, t.logit_scale, t.softcap,
                       stream);
   }
@@ -815,10 +853,13 @@ struct GgufEngine::Impl {
       return false;
     auto timed = profiler.Time(S::kHead);
     Stage(ProfileStage::kTargetHead, kept_count, [&] {
-      Head(F(kept), kept_count);
+      RawHead(F(kept), kept_count);
       const auto width = valid_vocab ? std::min(valid_vocab, t.vocab) : t.vocab;
-      gguf_ops::ArgmaxRows(F(head_out), kept_count, t.vocab, width,
-                           static_cast<std::int32_t*>(head_ids.data()), stream);
+      // The normalized rows are no longer needed after projection.
+      gguf_ops::SoftcapArgmaxRows(
+          F(head_out), kept_count, t.vocab, width, t.logit_scale, t.softcap,
+          head_norm.data(), head_norm.size(),
+          static_cast<std::int32_t*>(head_ids.data()), stream);
       Check(hipMemcpyAsync(predictions.data(), head_ids.data(),
                            predictions.size_bytes(), hipMemcpyDeviceToHost,
                            stream),
@@ -1013,6 +1054,9 @@ std::vector<float> GgufEngine::RawEmbedRows(std::span<const TokenId> ids) {
 }
 bool GgufEngine::HasUniformQ4() const {
   return impl_->uniform_q4;
+}
+const GgufDeviceTensor& GgufEngine::DraftEmbedding() const {
+  return impl_->model->Get(GgufRole::kTokenEmbd);
 }
 const GgufDeviceTensor& GgufEngine::DraftHead() const {
   return impl_->model->Get(GgufRole::kOutput);

@@ -45,6 +45,7 @@
 #include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
+#include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
 #include "muse_glimmer/hip/numerics.hpp"
 #include "tests/support/capture_io.hpp"
@@ -301,6 +302,23 @@ bool PartTwo(const DflashFiles& draft_files, const fs::path& tiny_dir) {
   auto engine = GgufEngine::Open(files, engine_options);
   Expect(engine->config().hidden == draft_files.config().hidden,
          "tiny target and tiny drafter widths differ");
+  // The target's regular gather and DFlash-2's implicit IDs must agree,
+  // including the last vocabulary row and the largest draft block.
+  const auto& table = engine->DraftEmbedding();
+  for (const std::size_t rows : {2, 5, 9, 16}) {
+    std::vector<TokenId> ids(rows, static_cast<TokenId>(table.rows - 1));
+    ids.front() = 0;
+    const auto expected = engine->RawEmbedRows(ids);
+    native::DeviceBuffer buffer(expected.size() * sizeof(float));
+    gguf_ops::GatherDraftRows(table, 0, ids.back(),
+                              static_cast<float*>(buffer.data()), rows,
+                              nullptr);
+    std::vector<float> actual(expected.size());
+    native::Check(hipMemcpy(actual.data(), buffer.data(), buffer.size(),
+                            hipMemcpyDeviceToHost),
+                  "read DFlash-2 embedding gather");
+    Expect(actual == expected, "DFlash-2 direct embeddings");
+  }
   RawHost raw(*engine);
   auto device = HipDrafter::Open(draft_files, Options(false, kContext));
   auto device32 = HipDrafter::Open(draft_files, Options(true, kContext));
@@ -518,6 +536,13 @@ void TestDflash2Ops() {
   Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
         "read Q8_0 DFlash-2 selection");
   Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "Q8_0 selector path");
+  Expect(Throws([&] {
+           draft_ops::Select(
+               floats(scores), floats(projected), qprev.data(), qnext.data(), 7,
+               2, static_cast<int*>(scratch.data()),
+               static_cast<int*>(result.data()), nullptr, true, true);
+         }),
+         "DFlash-2 confidence requires BF16 codebooks");
   // Invalid even if only a losing candidate has a nonfinite score. The
   // next step still has to read a valid predecessor, never the sentinel.
   set(next, 5, 0, NAN);

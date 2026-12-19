@@ -8,6 +8,7 @@ its source path, the revision and what changed.
 
 | File here | Gufo source | Cut to |
 | --- | --- | --- |
+| `attention_q4.hpp` | Local MIT addition | Pointers and geometry for dispatching Q, gate, K and V together |
 | `quant_blocks.hpp` | `src/families/qwen/hip_common/quant_ops.hpp` (block layouts, scale unpacking, `DecodeQuantSub16`, `QuantRowBytes`, `QuantBlockElement`) | Q8_0, Q4_K, Q5_K, Q6_K; host and device compilable, plus the local HIP-only compact reader |
 | `quant_ops.hpp` | the same file (`QuantWarpSub16Dot`, `QuantWarpBlockDot`) | the four formats; device only |
 | `small_batch_gemm.hpp` | `src/families/qwen/kernels/small_batch_gemm.hpp` (reductions, tile barrier, `SmallBatchKQuantExactFp32GEMMKernel`) | the K-quant FP32 kernel only |
@@ -94,6 +95,17 @@ These schedules preserve the sequential 16-term dots and descending
 butterfly reduction. The local schedules were selected on gfx1151 using
 the [pinned Unsloth target](../../docs/UNSLOTH.md). The Qwen source
 revision at the top of this file remains the donor for these templates.
+
+### Grouped attention inputs
+
+The local `AttentionQ4` launch uses the existing compact reader. A
+workgroup selects one of four independent pairs of input weights and
+output pointers. The normalized input stays shared. Each matrix has its
+own tail, including the last 16 rows in a 48-row workgroup. The
+grouped launch uses the shapes above with two exceptions. Width four
+uses 16 logical groups and width nine uses eight. The synthetic test
+checks all six grouped widths, including partially filled batches,
+separate output offsets, poisoned guard regions and invalid layouts.
 
 ## The narrow widths (package M4)
 

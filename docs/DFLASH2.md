@@ -49,16 +49,22 @@ vision projector have separate memory plans.
 
 ### How the HIP implementation saves work
 
+- **Input embeddings** come directly from the target's read-only GGUF
+  table. The drafter gathers the anchor and repeated mask rows into
+  its residual buffer on its own stream. A full block avoids copying
+  425,984 bytes of FP32 embeddings to the host and back.
 - **Drafter projections** reuse four input rows per wave. The BF16
   convolution projections compute eight output columns together, or four
   at a block width of eight. Each dot product keeps the original FP32
   summation order. The smaller rank-256 projection uses one column.
-- **INT4 weights** stay in GGUF form. The target and drafter independently
-  check all their Q4_K groups before using a faster 16-row projection.
+- **INT4 weights** in the assistant and shared output matrix retain the
+  GGUF layout. The target can [repack its layers](INT4.md#compact-fp32-layer-matrices).
+  The two models independently check all their Q4_K groups before
+  selecting specialized projections.
   Blocks must have finite FP16 parameters, eight identical scale factors
   and eight identical minimum factors. The scale factors can differ from
-  one. Unsupported layouts use the
-  generic FP32 decoder. The shared output matrix uses the target's check.
+  one. Unsupported layouts use the generic FP32 decoder. The shared
+  output matrix uses the target's check.
   [Dynamic INT8 activations](W4A8.md) are an optional target setting.
   Drafter projections still use FP32 inputs in that mode.
 - **Target residuals** use a single kernel for post-normalization and
@@ -75,10 +81,16 @@ vision projector have separate memory plans.
   cannot overwrite them. Prompt chunks that use the device buffer fit
   its 64-row capacity and are consumed immediately.
 - **Greedy verification** runs the same final norm, head and softcap
-  on the target GPU. It returns one ID per row when Gufo permits plain
-  argmax. For 16 rows this transfers 64 bytes instead of 12,931,072 bytes
-  of FP32 logits. Sampling, penalties, constraints and requested
-  logprobs retain the ordinary host path.
+  on the target GPU. When Gufo permits plain argmax, a workgroup applies
+  the softcap and selects a winner over up to 4,096 vocabulary entries.
+  A second pass reduces the tile winners in the space previously used
+  for the normalized inputs. Both reductions favor the lowest token ID
+  on a tie after rounding. They match the host's strict comparison even
+  for NaNs, where only a NaN in the first position wins. Small vocabularies
+  and insufficient scratch space use separate softcap and argmax kernels.
+  For 16 rows the GPU returns 64 bytes of IDs instead of 12,931,072 bytes
+  of FP32 logits. Sampling, penalties, constraints and requested logprobs
+  retain the ordinary host path.
 
 ### Tiled FP16 attention
 
@@ -96,6 +108,16 @@ row-major keys. The diagnostic CPU-emulation path, the FP32 cache and
 packed Q4 global layers retain their own paths. The online softmax still
 reduces 64 scores at a time, starting at each query's left window edge.
 Target queries are causal. Draft queries see their whole proposal block.
+
+With at least 255 previous positions and a window of 256 or more
+(or no window), short appends can process several 64-key tiles in
+parallel for each query head. The target uses eight tiles for one or two
+rows and four for three to five rows. The drafter uses four tiles for
+two to five rows and keeps the original sequential path for wider
+blocks. Each tile uses the running maximum through that tile, then its
+contribution is folded in the original order. This preserves the FP32
+rounding of the sequential softmax even when the window moves between
+queries in the same block.
 
 ## Adaptive verification
 
@@ -170,6 +192,10 @@ The tiny GPU test checks both convolution sides, the BF16 projection, and a
 selector case where candidate 16 wins, candidate 17 is excluded, and the next
 winner depends on the first. It also checks rejection of a nonfinite
 candidate and compares the original DFlash fixture with its CPU reference.
+The `--attention` test compares draft and target attention with the
+generic kernels at the dispatch boundaries, across sliding windows
+and after speculative rollback. It also checks greedy selection against
+the post-softcap logits for partial vocabularies, ties and nonfinite values.
 The `--w4a8` test includes the uniform FP32 decoder and the 33,280-column
 drafter feature projection. Only the FP32 route supports that width.
 

@@ -98,4 +98,22 @@ void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
     launch.operator()<1, false>();
 }
 
+// Same compact arithmetic with workgroups from all four projections.
+void LaunchAttentionQ4Full(AttentionQ4 a, const float* x, bool four_groups,
+                           hipStream_t stream) {
+  constexpr unsigned blocks =
+      2 * ((AttentionQ4::kQuery + 47) / 48 + (AttentionQ4::kKey + 47) / 48);
+  auto launch = [&]<unsigned Groups>() {
+    SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, GgmlType::kQ4_K, 1, 6, Groups,
+                                        true, 1, 64, 32, true, false, false,
+                                        true, true, true, true>
+        <<<blocks * Groups, 256, 0, stream>>>(nullptr, x, nullptr, 0,
+                                              AttentionQ4::kInput, a);
+  };
+  if (four_groups)
+    launch.operator()<4>();
+  else
+    launch.operator()<1>();
+}
+
 }  // namespace muse_glimmer::gufo_kernels

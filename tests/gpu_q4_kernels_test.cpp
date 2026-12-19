@@ -38,6 +38,7 @@
 #include <hip/hip_runtime.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +57,7 @@
 #include "muse_glimmer/gguf/components.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/gguf/hip/w4a8.hpp"
 #include "tests/support/muse_files_env.hpp"
@@ -483,13 +485,13 @@ void AttentionShape(bool draft) {
   run(1, 4095, 0, true);
   run(4, 4092, 2048, true);
   run(16, 4080, 2048, true);
+  for (std::size_t rows : {1, 2, 3, 4, 5, 6}) {
+    run(rows, 254, 0, false);
+    run(rows, 255, 0, false);
+    run(rows, 512, 0, false);
+    run(rows, 2059, 2048, false);
+  }
   if (!draft) {
-    for (std::size_t rows : {1, 2, 3, 4, 5, 6}) {
-      run(rows, 254, 0, false);
-      run(rows, 255, 0, false);
-      run(rows, 512, 0, false);
-      run(rows, 2059, 2048, false);
-    }
     run(64, 0, 0, false);
     run(64, 63, 0, false);
     run(64, 2040, 2048, false);
@@ -550,6 +552,113 @@ void PostNormTest(std::size_t rows) {
               baseline, current);
 }
 
+// Distinct 1.5 matrices in Q, gate, K, V order. Offset each output
+// within a poisoned allocation to detect writes past every padded row
+// range and across a projection boundary.
+void GroupedProjections(const std::vector<std::uint8_t>& bytes, Device& x,
+                        bool timing, w4a8::Workspace* input = nullptr) {
+  constexpr std::size_t k = 6656, total = 2 * (4096 + 256);
+  constexpr std::size_t guard = 20, count = 64 * total + 5 * guard;
+  constexpr auto type = QuantType::kQ4_K;
+  const auto stride = RowBytes(type, k);
+  if (bytes.size() != total * stride)
+    throw std::invalid_argument("wrong grouped projection test geometry");
+  Device weights(bytes.size()), output(count * sizeof(float));
+  weights.Put(bytes.data(), bytes.size());
+  std::array<GgufDeviceTensor, 4> matrices;
+  std::array<float*, 4> outputs;
+  std::array<void*, 4> storage;
+  std::size_t first = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    auto* data = static_cast<std::uint8_t*>(weights.data()) + first * stride;
+    auto& w = matrices[i];
+    w = {data, type, k, i < 2 ? 4096u : 256u, stride};
+    storage[i] = data;
+    outputs[i] = output.f() + first * 64 + (i + 1) * guard;
+    first += w.rows;
+  }
+  if (!w4a8::HasUniformGroups(matrices, nullptr)) {
+    Expect(timing, "unexpected nonuniform synthetic projections");
+    std::cout << "grouped projections skipped, nonuniform blocks\n";
+    return;
+  }
+  for (unsigned i = 0; i < 4; ++i) {
+    auto& w = matrices[i];
+    if (input)
+      w4a8::RepackLayer(storage[i], w, nullptr);
+    else
+      gguf_ops::RepackCompact(storage[i], w, nullptr);
+    w.layout = input ? GgufLayout::kW4A8 : GgufLayout::kCompact;
+  }
+  const char* mode = input ? "W4A8" : "FP32";
+  for (std::size_t rows = 1; rows <= 64; ++rows) {
+    if (!input && (rows == 1 || (rows > 16 && rows < 64)))
+      continue;
+    const auto width =
+        rows == 64 ? 64 : gguf_plan::LaunchWidth(rows, true, true, type);
+    if (input)
+      input->Prepare(x.f(), rows, k, nullptr, nullptr, 0.F, GgufLayout::kW4A8);
+    auto launch = [&](bool grouped) {
+      if (grouped) {
+        if (input)
+          input->ProjectAttention(matrices, outputs, nullptr);
+        else
+          gguf_ops::ProjectAttention(matrices, x.f(), outputs, width, nullptr);
+        return;
+      }
+      for (unsigned i : {0u, 2u, 3u, 1u}) {
+        const auto& w = matrices[i];
+        if (input)
+          input->Project(w, outputs[i], nullptr);
+        else
+          gguf_ops::KQuantMatmul(
+              type, w.data, x.f(), outputs[i], w.rows, k, rows,
+              gguf_ops::MatmulRoute{true, true, true, true, w.layout}, nullptr);
+      }
+    };
+    auto run = [&](bool grouped) {
+      Hip(hipMemset(output.data(), 0xff, count * sizeof(float)),
+          "poison output");
+      launch(grouped);
+      return output.Get<std::uint32_t>(count);
+    };
+    Expect(run(false) == run(true), std::string(mode) +
+                                        " grouped projections differ for " +
+                                        std::to_string(rows) + " rows");
+    if (timing && (rows == width || rows == 17 || rows == 32 || rows == 48)) {
+      auto measure = [&](bool grouped) {
+        return Milliseconds([&] { launch(grouped); });
+      };
+      const auto a = measure(false);
+      const auto b = measure(true);
+      const auto c = measure(true);
+      const auto d = measure(false);
+      std::printf(
+          "%s attention projections rows %zu: separate %.6f ms, "
+          "grouped %.6f ms\n",
+          mode, rows, (a + d) / 2, (b + c) / 2);
+    }
+  }
+  auto refused = [&](unsigned width) {
+    try {
+      if (input)
+        input->ProjectAttention(matrices, outputs, nullptr);
+      else
+        gguf_ops::ProjectAttention(matrices, x.f(), outputs, width, nullptr);
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  if (!input)
+    Expect(refused(13), "grouped projections accepted an unpadded width");
+  matrices.back().rows = 240;
+  Expect(refused(16), "grouped projections accepted the wrong V shape");
+  matrices.back().rows = 256;
+  matrices.back().layout = GgufLayout::kCanonical;
+  Expect(refused(16), "grouped projections accepted a canonical matrix");
+}
+
 void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
   // Two independent 16-channel tiles expose mistakes in the block stride.
   constexpr std::size_t m = 32, n = 64;
@@ -601,6 +710,17 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     values[3 * k + j] *= 12.25F;
   }
   x.Put(values.data(), values.size() * sizeof(float));
+  if (k == 6656) {
+    std::vector<std::uint8_t> layers(2 * (4096 + 256) * stride);
+    for (std::size_t i = 0; i < layers.size() / stride; ++i) {
+      auto* row = layers.data() + i * stride;
+      std::memcpy(row, bytes.data() + (i % m) * stride, stride);
+      row[16] ^= static_cast<std::uint8_t>(i);
+      row[17] ^= static_cast<std::uint8_t>(i >> 8);
+    }
+    GroupedProjections(layers, x, false);
+    GroupedProjections(layers, x, false, &input);
+  }
   // Check compact and canonical readers independently, including a
   // width change after upload and a grouped 64-row prefill.
   const bool can_pack = k % 512 == 0 && k <= w4a8::Workspace::kMaxWidth;
@@ -767,6 +887,31 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     return false;
   };
   Expect(refused(tiled), "accepted repeated W4A8 repack");
+  if (k == 4096 || k == 19968) {
+    auto other = Input(n, k, 913);
+    Device partner(n * k * sizeof(float)), activated(n * k * sizeof(float));
+    partner.Put(other.data(), other.size() * sizeof(float));
+    Hip(hipMemcpy(activated.data(), x.data(), n * k * sizeof(float),
+                  hipMemcpyDeviceToDevice),
+        "copy gated W4A8 input");
+    if (k == 4096)
+      gguf_ops::SigmoidMul(activated.f(), partner.f(), n * k, nullptr);
+    else
+      gguf_ops::SwiGlu(activated.f(), partner.f(), n * k, nullptr);
+    for (std::size_t rows : {1, 4, 5, 8, 9, 16, 17, 32, 63, 64}) {
+      input.Prepare(activated.f(), rows, k, nullptr, nullptr, 0.F,
+                    tiled.layout);
+      input.Project(tiled, y.f(), nullptr);
+      const auto expected = y.Get<float>(rows * m);
+      Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
+          "poison gated output");
+      input.Prepare(x.f(), rows, k, nullptr, nullptr, 0.F, tiled.layout,
+                    partner.f());
+      input.Project(tiled, y.f(), nullptr);
+      Expect(SameBits(expected, y.Get<float>(rows * m)),
+             "W4A8 fused gate differs at " + std::to_string(rows));
+    }
+  }
   auto head = w;
   head.rows = 202048;
   Expect(refused(head), "accepted W4A8 repack of the shared head");
@@ -1022,6 +1167,44 @@ void DeviceTapTest() {
          "device taps differ from the host-packed block");
 }
 
+void SoftcapArgmaxTest() {
+  // A NaN at zero wins. Elsewhere NaNs lose. Saturated logits tie
+  // only after capping, and the earlier id must win across tiles.
+  constexpr std::size_t rows = 5, stride = 8201,
+                        bytes = rows * stride * sizeof(float);
+  Device values(bytes), scratch(512), ids(rows * sizeof(std::int32_t));
+  auto input = Input(rows, stride, 37);
+  input[0] = NAN;
+  input[8] = INFINITY;
+  input[stride + 1] = NAN;
+  input[stride + 7000] = INFINITY;
+  input[2 * stride + 1] = 800;
+  input[2 * stride + 8192] = 900;
+  std::fill_n(input.begin() + 3 * stride, stride, -INFINITY);
+  input.back() = INFINITY;
+  for (const float cap : {0.F, 20.F}) {
+    values.Put(input.data(), bytes);
+    gguf_ops::Softcap(values.f(), input.size(), 0.75F, cap, nullptr);
+    const auto capped = values.Get<float>(input.size());
+    for (const auto width : {stride - 1, stride}) {
+      values.Put(input.data(), bytes);
+      gguf_ops::SoftcapArgmaxRows(
+          values.f(), rows, stride, width, 0.75F, cap, scratch.data(), 512,
+          static_cast<std::int32_t*>(ids.data()), nullptr);
+      const auto got = ids.Get<std::int32_t>(rows);
+      for (std::size_t r = 0; r < rows; ++r) {
+        const auto* row = capped.data() + r * stride;
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < width; ++i)
+          if (row[i] > row[best])
+            best = i;
+        Expect(got[r] == static_cast<std::int32_t>(best),
+               "post-softcap argmax row " + std::to_string(r));
+      }
+    }
+  }
+}
+
 int AttentionTest() {
   int devices = 0;
   if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
@@ -1034,6 +1217,7 @@ int AttentionTest() {
   }
   AttentionShape(false);
   AttentionShape(true);
+  SoftcapArgmaxTest();
   DeviceTapTest();
   for (const auto rows : {1, 5, 9, 64})
     PostNormTest(rows);
@@ -1138,6 +1322,22 @@ int Main() {
   }
   double pass[6] = {};
   const bool uniform_candidate = w4a8::IsUniformCandidate(files);
+  if (uniform_candidate) {
+    std::vector<std::uint8_t> layers;
+    for (auto role : {GgufRole::kAttnQ, GgufRole::kAttnGate, GgufRole::kAttnK,
+                      GgufRole::kAttnV}) {
+      const auto& t = files.Find(role, 0);
+      const auto bytes = Read(input, t, 0, t.rows());
+      layers.insert(layers.end(), bytes.begin(), bytes.end());
+    }
+    const auto values = Input(64, 6656, 9753);
+    Device x(values.size() * sizeof(float));
+    x.Put(values.data(), values.size() * sizeof(float));
+    GroupedProjections(layers, x, true);
+    w4a8::Workspace activations;
+    activations.Allocate(nullptr);
+    GroupedProjections(layers, x, true, &activations);
+  }
   for (const auto& [key, t] : classes) {
     const auto bytes = Read(input, *t, 0, t->rows());
     const auto widths = Matrix(t->name, *t, bytes, t->rows());

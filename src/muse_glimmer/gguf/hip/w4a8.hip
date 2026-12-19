@@ -28,8 +28,9 @@ struct LayerTile {
   const uint4* packets;
   const float2* params;
 
-  __device__ LayerTile(const Q4* weights, int groups, int column) {
-    const auto* base = weights + blockIdx.x * kChannels * groups;
+  __device__ LayerTile(const Q4* weights, int groups, int column,
+                       unsigned block) {
+    const auto* base = weights + block * kChannels * groups;
     packets = reinterpret_cast<const uint4*>(base) + column;
     params = reinterpret_cast<const float2*>(base) + kChannels * groups * 16 +
              column;
@@ -96,15 +97,43 @@ __global__ __launch_bounds__(kRepackThreads) void Repack(Q4* weights) {
   }
 }
 
+struct Projection {
+  static constexpr bool grouped = false;
+  const Q4* weights;
+  float* out;
+  int channels;
+
+  __device__ Projection Select(unsigned&) const { return *this; }
+};
+
+struct Attention {
+  static constexpr bool grouped = true;
+  const Q4* weights[4];
+  float* out[4];
+
+  // A workgroup always belongs to a single matrix. Q and gate occupy
+  // 256 blocks each, K and V 16 each. Convert to a matrix-local block.
+  __device__ Projection Select(unsigned& block) const {
+    const bool small = block >= 512;
+    const int index = small ? (block >= 528 ? 3 : 2) : (block >= 256 ? 1 : 0);
+    block &= small ? 15 : 255;
+    return {weights[index], out[index], small ? 256 : 4096};
+  }
+};
+
 // One wave computes four columns of a single token. The four group sums
 // stay in registers, then eight lanes reduce the slices as in dot().
+template<class Outputs>
 __global__ __launch_bounds__(128) void LayerGemv(
-    const Q4* __restrict__ weights, const uint4* __restrict__ codes,
+    Outputs outputs, const uint4* __restrict__ codes,
     const float* __restrict__ sums, const float* __restrict__ scales,
-    float* __restrict__ out, int groups) {
+    int group_count) {
+  unsigned block = blockIdx.x;
+  const auto dst = outputs.Select(block);
+  const int groups = Outputs::grouped ? 6656 / 256 : group_count;
   const int lane = threadIdx.x % 32, slice = lane / 4;
   const int column = (threadIdx.x / 32) * 4 + lane % 4;
-  const LayerTile tile(weights, groups, column);
+  const LayerTile tile(dst.weights, groups, column, block);
   const int packet = (slice / 2) * 4 + slice % 2;
   float acc[4] = {};
   for (int base = 0; base < groups; base += 4) {
@@ -125,7 +154,7 @@ __global__ __launch_bounds__(128) void LayerGemv(
   for (int i = 16; i >= 4; i /= 2)
     sum += __shfl_xor(sum, i);
   if (lane < 4)
-    out[blockIdx.x * kChannels + column] = sum * scales[0];
+    dst.out[block * kChannels + column] = sum * scales[0];
 }
 
 // Each workgroup produces sixteen output channels for one or two 16-token
@@ -133,18 +162,21 @@ __global__ __launch_bounds__(128) void LayerGemv(
 // group as dot4's lanes. Keep its four interleaved FP32 sums per slice and
 // the full XOR reduction order. A single integer sum over the whole group
 // would change rounding between prefill and decode.
-template<int Tiles, int Rows, int Waves, bool Tiled>
+template<int Tiles, int Rows, int Waves, bool Tiled, class Outputs>
 __global__ __launch_bounds__(32 * Waves) void Wmma(
-    const Q4* __restrict__ weights, const I32x4* __restrict__ panel,
+    Outputs outputs, const I32x4* __restrict__ panel,
     const float* __restrict__ panel_sums, const float* __restrict__ scales,
-    float* __restrict__ out, int channels, int groups, int first_tile) {
+    int group_count, int first_tile) {
+  unsigned block = blockIdx.x;
+  const auto [weights, out, channels] = outputs.Select(block);
+  const int groups = Outputs::grouped ? 6656 / 256 : group_count;
   const int wave = threadIdx.x / 32, lane = threadIdx.x % 32;
   const int column = lane % 16, half_id = lane / 16;
-  const int row = blockIdx.x * 16 + column;
+  const int row = block * kChannels + column;
   const int tile = first_tile + blockIdx.y * Tiles;
   static_assert(Waves == 8 || Waves == 16 || Waves == 32);
   static_assert(Rows == 16 || Tiles == 1);
-  const LayerTile layer(weights, groups, column);
+  const LayerTile layer(weights, groups, column, block);
   constexpr int pairs = (Rows + 1) / 2;
   constexpr int parts = 32 / Waves;
   const int slice = wave % 8;
@@ -336,9 +368,11 @@ void Workspace::Allocate(hipStream_t stream) {
 
 void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
                         hipStream_t stream, const float* norm_weight, float eps,
-                        GgufLayout layout) {
+                        GgufLayout layout, const float* other) {
   if (!packed_.data() || !in || !rows || rows > gguf_plan::kChunkRows)
     throw std::invalid_argument("Muse-Glimmer W4A8: invalid activation buffer");
+  if (other && (norm_weight || (width != 4096 && width != 19968)))
+    throw std::invalid_argument("Muse-Glimmer W4A8: invalid gated activation");
   if (norm_weight && (width != 6656 || !(eps > 0.F)))
     throw std::invalid_argument(
         "Muse-Glimmer W4A8: invalid RMS shape or epsilon");
@@ -346,15 +380,20 @@ void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
     throw std::invalid_argument("Muse-Glimmer W4A8: invalid weight layout");
   const bool panel =
       layout == GgufLayout::kW4A8 ? rows > 1 : rows >= kHeadWmmaMinRows;
-  auto launch = [&]<int K, int T = 512, bool Normalize = false>() {
-    quant<K, T, Normalize><<<rows, T, 0, stream>>>(
-        in, static_cast<uint32_t*>(packed_.data()),
-        static_cast<float*>(sums_.data()), static_cast<float*>(scales_.data()),
-        panel, norm_weight, eps);
-  };
+  auto launch =
+      [&]<int K, int T = 512, bool Normalize = false, bool Gated = false>() {
+        quant<K, T, Normalize, Gated>
+            <<<rows, T, 0, stream>>>(in, static_cast<uint32_t*>(packed_.data()),
+                                     static_cast<float*>(sums_.data()),
+                                     static_cast<float*>(scales_.data()), panel,
+                                     norm_weight, eps, other);
+      };
   switch (width) {
     case 4096:
-      launch.operator()<4096>();
+      if (other)
+        launch.operator()<4096, 512, false, true>();
+      else
+        launch.operator()<4096>();
       break;
     case 6656:
       if (norm_weight)
@@ -363,7 +402,10 @@ void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
         launch.operator()<6656>();
       break;
     case 19968:
-      launch.operator()<19968>();
+      if (other)
+        launch.operator()<19968, 1024, false, true>();
+      else
+        launch.operator()<19968>();
       break;
     default:
       throw std::invalid_argument(
@@ -375,66 +417,91 @@ void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
   layout_ = layout;
 }
 
+template<class Outputs>
+void Workspace::ProjectTiles(Outputs outputs, int channels,
+                             hipStream_t stream) const {
+  const int groups = static_cast<int>(width_ / 256);
+  if (rows_ == 1) {
+    LayerGemv<<<channels / kChannels, 128, 0, stream>>>(
+        outputs, static_cast<const uint4*>(packed_.data()),
+        static_cast<const float*>(sums_.data()),
+        static_cast<const float*>(scales_.data()), groups);
+    Check(hipGetLastError(), "W4A8 tiled GEMV");
+    return;
+  }
+  const int tiles = static_cast<int>(gguf_plan::PaddedRows(rows_) / 16);
+  auto launch = [&]<bool Tiled, int Tiles, int Rows, int Waves>(int count,
+                                                                int first) {
+    Wmma<Tiles, Rows, Waves, Tiled>
+        <<<dim3(channels / kChannels, count), 32 * Waves, 0, stream>>>(
+            outputs, static_cast<const I32x4*>(packed_.data()),
+            static_cast<const float*>(sums_.data()),
+            static_cast<const float*>(scales_.data()), groups, first);
+    Check(hipGetLastError(), "W4A8 WMMA projection");
+  };
+  auto dispatch = [&]<bool Tiled>() {
+    constexpr int short_waves = Outputs::grouped ? 16 : 32;
+    if constexpr (Tiled) {
+      if (rows_ <= 4)
+        return launch.template operator()<true, 1, 4, short_waves>(1, 0);
+      if (rows_ == 5)
+        return launch.template operator()<true, 1, 5, short_waves>(1, 0);
+    }
+    if (rows_ <= 8)
+      launch.template operator()<Tiled, 1, 8, short_waves>(1, 0);
+    else if (rows_ == 9)
+      launch.template operator()<Tiled, 1, 9, Tiled ? 16 : 32>(1, 0);
+    else {
+      constexpr int waves = Tiled ? 16 : 8;
+      // Grouped attention and the 78-group FFN down projection benefit
+      // from more concurrent groups on paired tiles.
+      if (tiles >= 2) {
+        if (Outputs::grouped || (Tiled && width_ == kMaxWidth))
+          launch.template operator()<true, 2, 16, 32>(tiles / 2, 0);
+        else
+          launch.template operator()<Tiled, 2, 16, waves>(tiles / 2, 0);
+      }
+      if (tiles % 2)
+        launch.template operator()<Tiled, 1, 16, waves>(1, tiles - 1);
+    }
+  };
+  if constexpr (Outputs::grouped)
+    dispatch.template operator()<true>();
+  else if (layout_ == GgufLayout::kW4A8)
+    dispatch.template operator()<true>();
+  else
+    dispatch.template operator()<false>();
+}
+
+void Workspace::ProjectAttention(const std::array<GgufDeviceTensor, 4>& weights,
+                                 const std::array<float*, 4>& outputs,
+                                 hipStream_t stream) const {
+  if (layout_ != GgufLayout::kW4A8 || width_ != 6656 || !rows_)
+    throw std::invalid_argument("Muse-Glimmer W4A8: invalid attention input");
+  Attention dst;
+  for (std::size_t i = 0; i < weights.size(); ++i) {
+    const auto& w = weights[i];
+    if (!SupportedMatrix(w) || w.layout != layout_ || w.cols != width_ ||
+        w.rows != (i < 2 ? 4096u : 256u) || !outputs[i])
+      throw std::invalid_argument(
+          "Muse-Glimmer W4A8: invalid attention matrix");
+    dst.weights[i] = static_cast<const Q4*>(w.data);
+    dst.out[i] = outputs[i];
+  }
+  ProjectTiles(dst, 2 * (4096 + 256), stream);
+}
+
 void Workspace::Project(const GgufDeviceTensor& w, float* out,
                         hipStream_t stream) const {
   if (!SupportedMatrix(w) || w.cols > kMaxWidth || w.layout != layout_)
     throw std::invalid_argument("Muse-Glimmer W4A8: unsupported target matrix");
   if (!out || width_ != w.cols)
     throw std::invalid_argument("Muse-Glimmer W4A8: activation shape mismatch");
-  const bool tiled = layout_ == GgufLayout::kW4A8;
-  if (tiled && rows_ == 1) {
-    LayerGemv<<<w.rows / kChannels, 128, 0, stream>>>(
-        static_cast<const Q4*>(w.data),
-        static_cast<const uint4*>(packed_.data()),
-        static_cast<const float*>(sums_.data()),
-        static_cast<const float*>(scales_.data()), out,
-        static_cast<int>(width_ / 256));
-    Check(hipGetLastError(), "W4A8 tiled GEMV");
-    return;
-  }
-  if (tiled || rows_ >= kHeadWmmaMinRows) {
-    const int tiles = static_cast<int>(gguf_plan::PaddedRows(rows_) / 16);
-    auto launch = [&]<bool Tiled, int Tiles, int Rows, int Waves>(int count,
-                                                                  int first) {
-      Wmma<Tiles, Rows, Waves, Tiled>
-          <<<dim3(w.rows / 16, count), 32 * Waves, 0, stream>>>(
-              static_cast<const Q4*>(w.data),
-              static_cast<const I32x4*>(packed_.data()),
-              static_cast<const float*>(sums_.data()),
-              static_cast<const float*>(scales_.data()), out,
-              static_cast<int>(w.rows), static_cast<int>(width_ / 256), first);
-      Check(hipGetLastError(), "W4A8 WMMA projection");
-    };
-    auto dispatch = [&]<bool Tiled>() {
-      if constexpr (Tiled) {
-        if (rows_ <= 4)
-          return launch.operator()<true, 1, 4, 32>(1, 0);
-        if (rows_ == 5)
-          return launch.operator()<true, 1, 5, 32>(1, 0);
-      }
-      if (rows_ <= 8)
-        launch.operator()<Tiled, 1, 8, 32>(1, 0);
-      else if (rows_ == 9)
-        launch.operator()<Tiled, 1, 9, Tiled ? 16 : 32>(1, 0);
-      else {
-        constexpr int waves = Tiled ? 16 : 8;
-        // Only FFN down has 78 groups. More concurrent groups pay for
-        // the extra LDS on paired tiles at this contraction width.
-        if (tiles >= 2) {
-          if (Tiled && w.cols == kMaxWidth)
-            launch.operator()<true, 2, 16, 32>(tiles / 2, 0);
-          else
-            launch.operator()<Tiled, 2, 16, waves>(tiles / 2, 0);
-        }
-        if (tiles % 2)
-          launch.operator()<Tiled, 1, 16, waves>(1, tiles - 1);
-      }
-    };
-    if (tiled)
-      dispatch.operator()<true>();
-    else
-      dispatch.operator()<false>();
-    return;
+  if (layout_ == GgufLayout::kW4A8 || rows_ >= kHeadWmmaMinRows) {
+    const int channels = static_cast<int>(w.rows);
+    return ProjectTiles(
+        Projection{static_cast<const Q4*>(w.data), out, channels}, channels,
+        stream);
   }
   auto launch = [&]<int B, int R>() {
     dot<B, R><<<w.rows / (4 * R), 128, 0, stream>>>(

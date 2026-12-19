@@ -66,12 +66,24 @@ __device__ __forceinline__ float NormScale(const float* x, float eps) {
 // One workgroup computes a single token's scale. Keep input floats in
 // registers while the waves reduce max(abs(x)). Eight sums per 256 inputs
 // match the low/high nibble pairs consumed by the corresponding dot lanes.
-template<int K, int T = 512, bool Normalize = false>
+// The two gated projections need the same per-token scale as a separate
+// FP32 activation followed by packing. Keep the operation order, including
+// the reciprocal in the attention gate.
+template<int K>
+__device__ __forceinline__ float GatedInput(float x, float other) {
+  static_assert(K == 4096 || K == 19968);
+  if constexpr (K == 4096)
+    return x * (1.F / (1.F + expf(-other)));
+  return (x / (1.F + expf(-x))) * other;
+}
+
+template<int K, int T = 512, bool Normalize = false, bool Gated = false>
 __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
                       float* __restrict__ sums, float* __restrict__ scales,
                       bool panel = false,
                       const float* __restrict__ weight = nullptr,
-                      float eps = 0.F) {
+                      float eps = 0.F,
+                      const float* __restrict__ other = nullptr) {
   const int b = blockIdx.x, t = threadIdx.x;
   x += b * K;
   float inv = 1.F;
@@ -94,6 +106,16 @@ __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
         v.y = (v.y * inv) * w.y;
         v.z = (v.z * inv) * w.z;
         v.w = (v.w * inv) * w.w;
+      }
+    }
+    if constexpr (Gated) {
+      static_assert(!Normalize);
+      if (i < K / 4) {
+        const auto w = reinterpret_cast<const float4*>(other + b * K)[i];
+        v.x = GatedInput<K>(v.x, w.x);
+        v.y = GatedInput<K>(v.y, w.y);
+        v.z = GatedInput<K>(v.z, w.z);
+        v.w = GatedInput<K>(v.w, w.w);
       }
     }
     m = fmaxf(

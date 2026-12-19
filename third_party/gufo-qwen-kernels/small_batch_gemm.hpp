@@ -10,7 +10,8 @@
 // kept); namespace muse_glimmer::gufo_kernels; includes. UniformQ4 selects
 // a verified constant-factor decode, CompactQ4 reads its repacked form.
 // FullUniformTiles removes two tail branches for 512-column tiles. Both
-// specializations use paired FMA where qualified.
+// specializations use paired FMA where qualified. Attention selects one
+// of four independent projections per workgroup.
 // Accumulation and reduction order are unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
@@ -22,6 +23,7 @@
 #include <limits>
 #include <type_traits>
 
+#include "attention_q4.hpp"
 #include "quant_ops.hpp"
 
 namespace muse_glimmer::gufo_kernels {
@@ -97,16 +99,15 @@ template<std::uint32_t WavesPerBlock, std::size_t Batch,
          bool DistributedOutput =
              kKQuantDistributedOutput<Batch, WType, HardwareWaveSize>,
          bool FusedSwiGLU = false, bool Ragged = false, bool UniformQ4 = false,
-         bool FullUniformTiles = false, bool CompactQ4 = false>
+         bool FullUniformTiles = false, bool CompactQ4 = false,
+         bool Attention = false>
 __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                            ? MinWaves * 32 / HardwareWaveSize
                                            : 1)) __global__
-    void SmallBatchKQuantExactFp32GEMMKernel(const void* __restrict__ w,
-                                             const float* __restrict__ x,
-                                             float* __restrict__ y,
-                                             std::size_t wide_m,
-                                             std::size_t wide_k,
-                                             std::size_t valid_rows = 0) {
+    void SmallBatchKQuantExactFp32GEMMKernel(
+        const void* __restrict__ w, const float* __restrict__ x,
+        float* __restrict__ y, std::size_t wide_m, std::size_t wide_k,
+        std::conditional_t<Attention, AttentionQ4, std::size_t> args = {}) {
   static_assert(!UniformQ4 || WType == core::GgmlType::kQ4_K);
   static_assert(!CompactQ4 || (UniformQ4 && NarrowIndex));
   static_assert(!FullUniformTiles ||
@@ -124,7 +125,24 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
   // combine them in the same descending butterfly order as scalar decoding.
   // Only the occupancy hint counts hardware waves.
   using Index = std::conditional_t<NarrowIndex, std::uint32_t, std::size_t>;
-  const Index m = static_cast<Index>(wide_m);
+  Index m = static_cast<Index>(wide_m);
+  Index block = blockIdx.x / TokenGroups;
+  std::size_t valid_rows = 0;
+  if constexpr (Attention) {
+    static_assert(CompactQ4 && !Ragged && !FusedSwiGLU && LogicalLanes == 32);
+    // Keep each matrix's tail in its own workgroup. All lanes select
+    // the same pair of pointers before entering the original kernel.
+    constexpr Index rows = WavesPerBlock * RowsPerWave;
+    constexpr Index q = (AttentionQ4::kQuery + rows - 1) / rows;
+    constexpr Index k = (AttentionQ4::kKey + rows - 1) / rows;
+    const Index id = (block >= q) + (block >= 2 * q) + (block >= 2 * q + k);
+    block -= (id > 0) * q + (id > 1) * q + (id > 2) * k;
+    w = args.weights[id];
+    y = args.outputs[id];
+    m = id < 2 ? AttentionQ4::kQuery : AttentionQ4::kKey;
+  } else {
+    valid_rows = args;
+  }
   const Index k = static_cast<Index>(wide_k);
   x += (blockIdx.x % TokenGroups) * Batch * k;
   const Index output_rows = FusedSwiGLU ? m / 2 : m;
@@ -149,8 +167,7 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
   const Index lane = threadIdx.x % LogicalLanes;
   const Index warp_id = threadIdx.x / LogicalLanes;
   const Index row_base =
-      (((blockIdx.x / TokenGroups) * WavesPerBlock * kPhases) + warp_id) *
-      RowsPerWave;
+      ((block * WavesPerBlock * kPhases) + warp_id) * RowsPerWave;
   const Index num_sub = k / kSubElems;
   const Index row_bytes = QuantRowBytes(WType, k);
   float sums[kPhases][RowsPerWave][Batch] = {};

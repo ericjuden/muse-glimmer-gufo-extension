@@ -409,6 +409,15 @@ void TestVerificationWidth() {
     }
     Require(choose(15, 1.F, int8) == 15,
             "certain proposals use the full launch");
+    // Same probabilities in opposite orders. Only a surviving prefix
+    // earns credit for the later high-confidence tokens.
+    std::vector<std::int32_t> mixed(15, Pack(2, 1.F / 16.F));
+    std::fill_n(mixed.begin(), 7, Pack(1, 1.F));
+    auto reversed = mixed;
+    std::reverse(reversed.begin(), reversed.end());
+    Require(UnpackAndChoose(mixed, int8) == 7 &&
+                UnpackAndChoose(reversed, int8) == 3,
+            "verification uses ordered prefix probabilities");
   }
   Require(choose(15, 0.8F, false) == 7 && choose(15, 0.8F, true) == 15,
           "the same confidence uses the target's projection prices");
@@ -420,6 +429,9 @@ void TestVerificationWidth() {
   rejected.back() = -1;
   RequireThrows([&] { (void)UnpackAndChoose(rejected, false); },
                 "invalid packed", "a bad tail is never masked by an early cut");
+  rejected.back() = static_cast<std::int32_t>(last + 1);
+  RequireThrows([&] { (void)UnpackAndChoose(rejected, true); },
+                "invalid packed", "positive word with an invalid token");
 }
 
 void TestDraftOptions() {
@@ -1139,6 +1151,31 @@ void TestVerifyRound() {
                 "confidence alone chooses the verification width");
       }
     }
+  }
+  {  // Reuse a decoder after a shortened block and a partial acceptance.
+    ScriptEngine engine(256);
+    RecordingDrafter recording(Mode::kPartial, engine);
+    recording.can_trim = recording.device_taps = true;
+    NullHost host;
+    gguf::DrafterSource source(recording, host);
+    Session session(engine, {kStopA, kStopB});
+    session.SetObserver(&source);
+    gguf::SpecDecoder decoder(session, &source,
+                              gguf::StepConfig{15, kVocab, true});
+    session.Prefill(prompt, {});
+    auto sampler = s::SamplerState(Config(false));
+    decoder.SetAdaptive(true);
+    const auto first = decoder.Step(32, sampler, {});
+    Require(first.draft_tokens == 7 && first.draft_accepted_tokens == 2 &&
+                source.HeldRows() == 3,
+            "trimmed pass keeps only the anchor and two accepted rows");
+    for (const auto& pick : first.selections)
+      sampler.Accept(static_cast<s::TokenId>(pick.token));
+    decoder.SetAdaptive(false);
+    const auto second = decoder.Step(32, sampler, {});
+    Require(second.draft_tokens == 15 && second.draft_accepted_tokens == 2 &&
+                recording.device_rows == 3 && source.HeldRows() == 3,
+            "full width resumes after committing the retained device taps");
   }
   {  // The round profile: one target pass per drafted round.
     RoundProfile profile;
