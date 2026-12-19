@@ -21,10 +21,11 @@ void DynamicConv(const float* x, const float* base, const float* coeff,
                  float* out, unsigned rows, unsigned width, unsigned side,
                  hipStream_t stream);
 
-// Writes -1 for a row with a nonfinite candidate transition score.
+// Writes -1 for a row with a nonfinite candidate transition score. The
+// predecessor and successor tables are BF16 unless q8_codebooks is set.
 void Select(const float* logits, const float* gate, const void* prev,
             const void* next, int anchor, unsigned rows, int* scratch,
-            int* result, hipStream_t stream);
+            int* result, hipStream_t stream, bool q8_codebooks = false);
 
 // NEOX rotary embedding (pairs (i, i + dim/2); llama.cpp
 // LLAMA_ROPE_TYPE_NEOX, which the dflash architecture uses,

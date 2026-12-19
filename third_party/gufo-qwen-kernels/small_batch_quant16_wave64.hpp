@@ -29,9 +29,10 @@ void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
                                std::size_t k, hipStream_t stream,
                                std::size_t groups);
 
-// Four groups of sixteen FP32 rows on validated Muse-Glimmer 1.5 blocks.
+// One or four groups of sixteen FP32 rows on validated Muse-Glimmer 1.5 blocks.
 void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
-                           std::size_t m, std::size_t k, hipStream_t stream);
+                           std::size_t m, std::size_t k, hipStream_t stream,
+                           std::size_t groups);
 
 }  // namespace muse_glimmer::gufo_kernels
 

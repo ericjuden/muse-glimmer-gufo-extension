@@ -1,5 +1,8 @@
 # Muse Glimmer 1.5 on the Radeon 8060S
 
+This comparison records the first INT4 build. See the [Strix Halo report](STRIX-HALO.md)
+for later W4A8, DFlash-2 and attention results.
+
 These tests compare the extension's HIP backend with [llama.cpp b13494](https://github.com/ggml-org/llama.cpp/releases/tag/b13494)
 on the same Ryzen AI Max+ 395 (gfx1151), with the same [Meta INT4 GGUF and
 DFlash-2 files](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa).

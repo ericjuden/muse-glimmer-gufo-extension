@@ -5,6 +5,14 @@ Use the [Meta GGUF release](https://huggingface.co/meta-models/Muse-Glimmer-1.5-
 `dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` to `--muse-dflash`.
 Set `--muse-draft-max` from 1 to 15 for speculation or 0 for ordinary decoding.
 The separate INT4 safetensors assistant is unnecessary for this pair.
+For alternative 1.5 targets and their matching drafters, see
+[Unsloth UD-Q4_K_XL and Q8_0](UNSLOTH.md).
+
+For current results and suggested settings see [Strix Halo](STRIX-HALO.md).
+The built-in draft maximum is 4. A larger maximum helps when many
+proposals match. It also makes each verification pass more expensive.
+Compare [Meta's own ROCm worker](META-RUNTIME.md) and
+[llama.cpp on Vulkan](LLAMA.md) on the same two prompts.
 
 ## What runs on the GPU
 
@@ -14,7 +22,7 @@ raw token embeddings and shared output matrix. The 16 positions in a full
 block include the anchor. All five drafter layers attend over a 2,048-token
 sliding window.
 
-In each layer a BF16 projection of the normalized attention input produces
+In each layer a projection of the normalized attention input produces
 two sets of two-tap filter coefficients per group of 16 channels. The first
 filter acts before the Q/K/V projections and the second after attention's
 output projection. The feed-forward branch has its own pair. Each filter uses
@@ -26,14 +34,68 @@ each normalized hidden row into 256 dimensions. For a candidate token it
 adds the sum of elementwise products of that projection, the predecessor
 code and the candidate code to the candidate's logit. The greedy walk starts
 at the anchor and uses each winner as the next predecessor. The target still
-verifies the proposals. See the [llama.cpp graph](https://github.com/ggml-org/llama.cpp/blob/f35cbcac1201cf73000ad5ad808ee16d8b1e87ed/src/models/dflash2.cpp)
+verifies the proposals. The extension resolves tied scores by lower token
+ID and rejects a row if any of its 16 candidate scores is nonfinite.
+See Meta's [convolutions and scoring](https://github.com/pytorch/executorch/blob/3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574/examples/models/muse-glimmer/model/dflash2.py),
+[path validation](https://github.com/pytorch/executorch/blob/3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574/examples/models/muse-glimmer/runtime/engine/dflash2_sampling.h#L15-L69),
+the [llama.cpp graph](https://github.com/ggml-org/llama.cpp/blob/f35cbcac1201cf73000ad5ad808ee16d8b1e87ed/src/models/dflash2.cpp)
 and [selection loop](https://github.com/ggml-org/llama.cpp/blob/f35cbcac1201cf73000ad5ad808ee16d8b1e87ed/common/speculative.cpp#L1687-L1848).
 
-The loader validates all 81 tensors, including 36 Q4_K matrices, 13 BF16
+For Meta INT4 the loader validates 81 tensors, including 36 Q4_K matrices, 13 BF16
 projections and codebooks, and 32 FP32 tensors. At an 8,192-token context
 the drafter's memory plan adds 2,072,093,696 bytes, including 1,870,902,272
 bytes of weights and 20 KiB of binary16 K/V per position. The target and
 vision projector have separate memory plans.
+
+### How the HIP implementation saves work
+
+- **Drafter projections** reuse four input rows per wave. The BF16
+  convolution projections compute eight output columns together, or four
+  at a block width of eight. Each dot product keeps the original FP32
+  summation order. The smaller rank-256 projection uses one column.
+- **INT4 weights** stay in GGUF form. The target and drafter independently
+  check all their Q4_K groups before using a faster 16-row projection.
+  Blocks must have finite FP16 parameters, eight identical scale factors
+  and eight identical minimum factors. The scale factors can differ from
+  one. Unsupported layouts use the
+  generic FP32 decoder. The shared output matrix uses the target's check.
+  [Dynamic INT8 activations](W4A8.md) are an optional target setting.
+  Drafter projections still use FP32 inputs in that mode.
+- **Target residuals** use a single kernel for post-normalization and
+  addition. The normalized branch rounds to FP32 before the add.
+  At the five requested layers this kernel can also store the result in
+  the drafter's existing feature buffer, in token, layer, channel order.
+  This avoids five transfers to the host, CPU packing and an upload.
+  Meta's [native drafter](https://github.com/pytorch/executorch/blob/3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574/backends/native/llm/dflash/NativeDFlashDrafter.cpp#L125-L165)
+  also consumes device-resident target features.
+- **Speculative rollback** keeps only the accepted prefix of those
+  features. The target finishes its writes before the drafter reuses
+  the buffer. The drafter projects the surviving rows before proposing
+  again. An append while earlier rows are pending uses host taps so it
+  cannot overwrite them. Prompt chunks that use the device buffer fit
+  its 64-row capacity and are consumed immediately.
+- **Greedy verification** runs the same final norm, head and softcap
+  on the target GPU. It returns one ID per row when Gufo permits plain
+  argmax. For 16 rows this transfers 64 bytes instead of 12,931,072 bytes
+  of FP32 logits. Sampling, penalties, constraints and requested
+  logprobs retain the ordinary host path.
+
+### Tiled FP16 attention
+
+The target fuses Q/K normalization, rotary position encoding where used,
+and K/V writes for the standard FP16 shape. The drafter keeps its own
+NEOX rotation. Both engines can group eight key channels across neighboring
+positions in the cache. Lanes scoring neighboring positions then read
+adjacent groups directly, saving a repeated copy into shared memory.
+Values stay in row order. See [the HIP kernels](../src/muse_glimmer/gguf/hip/gguf_ops.hip).
+
+The target uses 64 positions per storage tile and the drafter uses 16.
+This keeps allocation sizes unchanged for the usual context plus the
+drafter's extra 16 rows. Capacities with a partial storage tile use
+row-major keys. The diagnostic CPU-emulation path, the FP32 cache and
+packed Q4 global layers retain their own paths. The online softmax still
+reduces 64 scores at a time, starting at each query's left window edge.
+Target queries are causal. Draft queries see their whole proposal block.
 
 ## Reproduce the measurement
 
@@ -45,22 +107,101 @@ directory. From the extension checkout, with test executables on PATH, run
 muse_glimmer_dflash_files_test --real
 muse_glimmer_dflash_plan_test --real
 muse_glimmer_gpu_dflash_tiny_test tests/fixtures/tiny_dflash tests/fixtures/tiny
-GUFO_MUSE_GLIMMER_DRAFT_PROMPTS=tools/reference/prompts_draft.json \
-  muse_glimmer_gpu_dflash_test --bench --narrow on --loop served
+muse_glimmer_gpu_q4_kernels_test --attention
+muse_glimmer_gpu_q4_kernels_test --w4a8
+export GUFO_MUSE_GLIMMER_DRAFT_PROMPTS=tools/reference/prompts_draft.json
+muse_glimmer_gpu_dflash_test --bench --narrow on --loop served
 ```
 
 The tiny GPU test checks both convolution sides, the BF16 projection, and a
 selector case where candidate 16 wins, candidate 17 is excluded, and the next
-winner depends on the first. It also checks the original DFlash fixture
-against the existing CPU reference.
+winner depends on the first. It also checks rejection of a nonfinite
+candidate and compares the original DFlash fixture with its CPU reference.
+The `--w4a8` test includes the uniform FP32 decoder and the 33,280-column
+drafter feature projection. Only the FP32 route supports that width.
 
-## Strix Halo measurements
+The benchmark runs the serving loop directly, bypassing HTTP. It renders
+the [frozen prompts](../tools/reference/prompts_draft.json) with the 1.5
+tokenizer and the fixture date. Each run starts empty, generates greedily
+up to 256 tokens and stops at end of turn. The tool schema is prompt text.
+No tool runs. Timing excludes model load and reports prefill separately.
+Each drafted sequence must equal the corresponding draft-maximum-zero
+sequence. Add `--profile` for stage timings. Profiling synchronizes the
+GPU more frequently, so measure throughput separately.
 
-### Optimized extension
+To compare the two tap paths with identical inputs and decoding settings,
+use a fresh directory for the two token dumps.
 
-For 1.5 on gfx1151 start with `--muse-draft-max 3` for prose. The tool
-fixture had much higher acceptance and benefited from the longest block,
-`--muse-draft-max 15`. The built-in default remains 4.
+```sh
+out=$(mktemp -d)
+muse_glimmer_gpu_dflash_test --bench --narrow on --loop served \
+  --bench-case toolcall --bench-max 15 --dump "$out/device.safetensors"
+muse_glimmer_gpu_dflash_test --bench --narrow on --loop served \
+  --bench-case toolcall --bench-max 15 --host-taps --dump "$out/host.safetensors"
+cmp "$out/device.safetensors" "$out/host.safetensors"
+```
+
+## Kernel measurements on Strix Halo
+
+On 2026-12-19 the [attention test](evidence/device/glimmer15-tiled-attention.log)
+compared the generic, paired and tiled paths on a Radeon 8060S. All
+outputs matched bit for bit. It also checked the fused query and key
+transforms, writes across storage tiles, partial overwrites after a
+rejection, moving windows, the last cache position and all five packed
+feature rows per token. Times below are HIP event medians of five launches
+after one warm-up, in milliseconds per layer for 16 query rows.
+
+| Attention | Start | Window | Paired FP16 | Tiled FP16 |
+| --- | ---: | ---: | ---: | ---: |
+| Target | 511 | Full | 0.507 | 0.238 |
+| Target | 4080 | 2048 | 1.515 | 0.653 |
+| Drafter | 511 | Full | 0.348 | 0.138 |
+| Drafter | 4080 | 2048 | 0.986 | 0.389 |
+
+These are attention kernel timings with prepared caches. They exclude
+the cost of writing keys and all other work in a generation round.
+Concurrent CPU activity on the shared-memory system affected absolute
+times. Use the [full benchmark](STRIX-HALO.md) for generation rates.
+
+An [earlier verification build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/85a76cf25c8001c4bbb8d68cfcec976548111ee1)
+compared [device taps](evidence/device/glimmer15-r1toolprofile.log) with
+[host taps](evidence/device/glimmer15-r1toolhost.log) on the tool prompt
+at maximum 15. Both accepted 231 of 345 proposals over 23 rounds. The
+prompt and generated ID dumps had identical SHA-256
+`bd080605494ce37b0ebc1d03e68186f7fda69917967a048801394203cef479e0`.
+Only the device run used profiling. This checks output parity before
+tiled attention and device prefill were added.
+
+### 16-row FP32 verification
+
+On gfx1151, the [paired comparison](evidence/device/glimmer15-uniform16.log)
+took **96.3% of the previous uniform kernel's projection time** with
+bit-identical outputs on all six shapes. Complete 512-column tiles can
+skip two bounds checks and alternate FMA operands. Partial tiles fall
+back to the generic kernel. This applies to FP32 projection inputs.
+
+The estimate weights five layer-0 matrices by their 416 occurrences and
+scales 65,536 head rows to 202,048. For each shape, take the median HIP
+event time per launch over ten ABBA cycles. A is the original uniform
+decoder and B is the full-tile schedule. The host was under CPU load.
+Repeated reads can favor the cache. This measures projections only.
+
+To repeat with the pinned Unsloth target, set `TARGET` to its
+`Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf` file and run from the checkout
+in a ROCm development environment on gfx1151.
+
+```sh
+set -e
+printf '%s  %s\n' 638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa "$TARGET" | sha256sum --check
+clang++ -std=c++20 -O3 --offload-arch=gfx1151 -x hip -mwavefrontsize64 \
+  -gline-tables-only -Xarch_device -mllvm=-amdgpu-sched-strategy=iterative-ilp \
+  tools/reference/gfx1151_uniform16.hip -o gfx1151_uniform16 -lamdhip64
+./gfx1151_uniform16 "$TARGET"
+```
+
+## Historical full-model runs
+
+### Paired attention before tiled keys and device verification
 
 The following [second run](evidence/device/glimmer15-optimized.log) used
 [Gufo 0.43.0](https://github.com/gufo-org/gufo/tree/96fe7e386ca04adb0ccfa3f14b4923002385e428)
@@ -80,7 +221,7 @@ proposed totals were unchanged from the initial run.
 These are single observations. The tool fixture contains a formatted
 schema and the model generates text. It never invokes a tool.
 
-### What changed
+### Changes in the paired-attention build
 
 - Target and drafter attention now read pairs of FP16 values for 128-channel
   heads. The target uses causal attention. The drafter sees the entire
@@ -112,13 +253,7 @@ went from 1.487 to 1.377 seconds.
 
 The test host was a Ryzen AI Max+ 395 with Radeon 8060S (gfx1151), using
 [Gufo 0.42.0](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b)
-with extension API 0.3.111. The benchmark uses the provider's decoding loop
-directly, bypassing HTTP. It renders the two [frozen prompts](../tools/reference/prompts_draft.json)
-with the 1.5 tokenizer and the fixture date. Each run starts with an empty
-context and greedily generates at most 256 tokens, stopping at end of turn.
-Decode rates exclude prompt processing and model load. Each cell represents
-one run. The tool prompt supplies function definitions as template input and
-does not execute any tools.
+with extension API 0.3.111. Each cell represents one run.
 
 The measured target allocated 16,148,928,832 bytes by its memory plan.
 Combined with DFlash-2 the two plans total 18,221,022,528 bytes at 8,192

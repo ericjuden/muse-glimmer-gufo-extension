@@ -62,19 +62,33 @@ void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
               std::size_t k_heads, std::size_t dim, std::size_t start,
               const float* cosines, const float* sines, hipStream_t stream);
 
+// Tiled FP16 keys interleave 8-channel groups across positions. A cache
+// keeps one layout for its whole lifetime. Complete tiles keep the same
+// allocation as row-major keys, including the drafter's extra block.
+inline constexpr unsigned kTargetKeyTile = 64;
+inline constexpr unsigned kDraftKeyTile = 16;
+
 // Official target geometry, binary16 cache. Normalize Q and K, rotate
 // both when tables are present and store the new K/V rows directly.
 void PrepareHeads128(float* q, const float* k, const float* v,
                      const float* q_weight, const float* k_weight,
                      void* k_cache, void* v_cache, std::size_t rows,
                      std::size_t start, float eps, const float* cosines,
-                     const float* sines, hipStream_t stream);
+                     const float* sines, hipStream_t stream,
+                     bool tiled_keys = false);
 
 // Stores rows of k and v ([rows][width]) at positions start.. of the caches
 // (binary16, round to nearest even, or FP32).
 void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
              std::size_t rows, std::size_t width, std::size_t start, bool fp32,
-             hipStream_t stream);
+             hipStream_t stream, bool tiled_keys = false);
+
+// Reads tiled binary16 keys and ordinary values. A block end selects the
+// eight-KV-head draft graph. Otherwise this is the two-KV-head target.
+void TiledAttention128(const float* q, const void* keys, const void* values,
+                       float* out, std::size_t rows, std::size_t start,
+                       std::size_t window, float scale, hipStream_t stream,
+                       std::optional<std::size_t> block_end = std::nullopt);
 
 // Causal attention of q [rows][q_heads][dim] at positions start.. over the
 // cache (keys FirstKey(p, window)..p), scores scaled by `scale`, FP32
@@ -148,7 +162,7 @@ void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
 // for the grouped form).
 void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows, bool grouped,
-                  hipStream_t stream);
+                  hipStream_t stream, bool uniform_q4 = false);
 
 // ---- M4 (verify) ----
 // Which launch a projection of `rows` real rows takes (plan muse-quant-2,

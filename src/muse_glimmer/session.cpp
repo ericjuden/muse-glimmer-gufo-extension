@@ -89,7 +89,15 @@ PrefillStats Session::Prefill(const Prompt& prompt,
   while (at < count) {
     if (cancelled && cancelled())
       throw CancelledError();
-    const auto end = std::min(count, at + chunk_);
+    auto rows = std::min(count - at, chunk_);
+    TapOutput taps;
+    if (observer_) {
+      taps.device = observer_->BorrowPrefillTaps(engine_, rows);
+      if (!rows || rows > std::min(count - at, chunk_))
+        throw std::logic_error(
+            "Muse-Glimmer: invalid prefill chunk from observer");
+    }
+    const auto end = at + rows;
     std::vector<EmbeddingOverride> overrides;
     while (next_row < prompt.rows.size() && prompt.rows[next_row].index < end) {
       const auto& row = prompt.rows[next_row];
@@ -98,7 +106,6 @@ PrefillStats Session::Prefill(const Prompt& prompt,
     }
     AppendOptions options;
     options.overrides = overrides;
-    TapOutput taps;
     if (observer_)
       options.taps = {observer_->WantedLayers(), TapRows::kAll};
     try {

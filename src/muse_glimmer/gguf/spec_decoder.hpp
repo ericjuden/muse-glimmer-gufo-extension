@@ -72,6 +72,8 @@ public:
     last_accepted_.reset();
   }
   bool HasPending() const { return pending_.has_value(); }
+  // The host can reuse this decoder across requests with different EOS rules.
+  void SetStopAtEos(bool stop) { config_.stop_at_eos = stop; }
   // Engine rows plus the pending token: what the host has seen published.
   std::size_t PublishedLength() const;
 

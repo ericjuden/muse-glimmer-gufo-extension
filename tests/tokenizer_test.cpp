@@ -147,10 +147,23 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
   same("req-system",
        TextRequest({ChatMessage(ChatRole::kSystem, "You are terse."),
                     ChatMessage(ChatRole::kUser, "Name a colour.")}));
-  same("req-multiturn", TextRequest({ChatMessage(ChatRole::kUser, "Hi."),
-                                     ChatMessage(ChatRole::kAssistant, "Hello!",
-                                                 {}, "Greeting back."),
-                                     ChatMessage(ChatRole::kUser, "Bye.")}));
+  {
+    auto request = TextRequest(
+        {ChatMessage(ChatRole::kUser, "Hi."),
+         ChatMessage(ChatRole::kAssistant, "Hello!", {}, "Greeting back."),
+         ChatMessage(ChatRole::kUser, "Bye.")});
+    same("req-multiturn", request);
+    request.reasoning.preserve_thinking = true;
+    same("req-multiturn", request);
+    request.reasoning.preserve_thinking = false;
+    const std::string thought =
+        "<|start|>assistant to=self<|message|>Greeting back.<|eom|>";
+    std::string expected = Get(golden("req-multiturn"), "rendered").str();
+    expected.erase(expected.find(thought), thought.size());
+    Require(tokenizer.RenderChat(request, true, kDate) == expected,
+            "preserve_thinking=false removes only the prior assistant thought");
+    ++cases;
+  }
   {
     ChatMessage user(ChatRole::kUser, "What is in this picture?");
     user.images.push_back({0, {}, ChatMessage::ImageDetail::kAuto});
@@ -252,7 +265,10 @@ int main(int argc, char** argv) {
       const auto info = g::ReadModelInfo(file);
       if (info.context_length != g::kContext15)
         return 77;
-      Require(info.model_id == g::kModelId15, "official INT4 model id");
+      Require(info.model_id == g::kModelId15 ||
+                  info.model_id == g::kModelId15UD ||
+                  info.model_id == g::kModelId15Q8,
+              "released 1.5 GGUF model id");
       const muse_glimmer::Tokenizer tokenizer(
           dir, muse_glimmer::GgufTokenizerSource{info.chat_template,
                                                  info.bos_id, info.stop_ids});

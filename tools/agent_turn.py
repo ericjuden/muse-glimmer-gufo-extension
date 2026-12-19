@@ -261,14 +261,17 @@ class ScriptedServer:
 
 # ---- requests -------------------------------------------------------------------------------------
 
-def stream_once(base: str, model: str, messages: list, max_tokens: int, timeout: float) -> dict:
+def stream_once(base: str, model: str, messages: list, max_tokens: int, timeout: float, effort: str | None = None) -> dict:
     body = {"model": model, "messages": messages, "stream": True, "temperature": 0,
             "max_tokens": max_tokens, "stream_options": {"include_usage": True}}
+    if effort:
+        body["reasoning_effort"] = effort
     request = urllib.request.Request(
         base + "/v1/chat/completions", data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"})
     start = time.monotonic()
     stamps, text, usage, finish = [], [], None, None
+    reasoning_digest, first_content = hashlib.sha256(), None
     with urllib.request.urlopen(request, timeout=timeout) as response:
         for raw in response:
             line = raw.decode(errors="replace").strip()
@@ -281,12 +284,20 @@ def stream_once(base: str, model: str, messages: list, max_tokens: int, timeout:
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]
             for choice in chunk.get("choices", []):
-                piece = (choice.get("delta") or {}).get("content") or ""
-                if piece:
+                delta = choice.get("delta") or {}
+                piece = delta.get("content") or ""
+                reasoning = delta.get("reasoning") or delta.get("reasoning_content") or ""
+                if piece or reasoning:
                     stamps.append(time.monotonic() - start)
+                if reasoning:
+                    reasoning_digest.update(reasoning.encode())
+                if piece:
+                    if first_content is None:
+                        first_content = stamps[-1]
                     text.append(piece)
                 finish = choice.get("finish_reason") or finish
-    return {"stamps": stamps, "text": "".join(text), "usage": usage or {}, "finish_reason": finish,
+    return {"first_content_s": first_content, "reasoning_digest": reasoning_digest.hexdigest(),
+            "stamps": stamps, "text": "".join(text), "usage": usage or {}, "finish_reason": finish,
             "total_s": time.monotonic() - start}
 
 
@@ -316,6 +327,9 @@ def summarise(run: dict, reuse: dict | None) -> dict:
     accepted = usage.get("draft_tokens_accepted") or 0
     row["draft_tokens"], row["draft_tokens_accepted"] = drafted, accepted
     row["acceptance"] = round(accepted / drafted, 4) if drafted else None
+    if run["first_content_s"] is not None:
+        row["first_content_s"] = round(run["first_content_s"], 3)
+    row["reasoning_sha256"] = run["reasoning_digest"]
     row["text_sha256"] = hashlib.sha256(run["text"].encode()).hexdigest()
     return row
 
@@ -338,16 +352,16 @@ def two_turns(args, base: str, log_path: Path | None, turn1: dict, turn2: dict, 
     """Turn 1 then turn 2 on the server at `base`. Returns the rows and the turn 2 messages sent."""
     skip = 0
     if args.warmup:
-        stream_once(base, args.model, [{"role": "user", "content": "Say hello."}], 8, args.timeout)
+        stream_once(base, args.model, [{"role": "user", "content": "Say hello."}], 8, args.timeout, args.reasoning_effort)
         skip = len(REUSE_LINE.findall(log_path.read_text(errors="replace"))) if log_path and log_path.exists() else 0
     messages1 = flatten(turn1)
-    run1 = stream_once(base, args.model, messages1, args.max_tokens, args.timeout)
+    run1 = stream_once(base, args.model, messages1, args.max_tokens, args.timeout, args.reasoning_effort)
     reuse1, skip = read_reuse(log_path, skip)
     row1 = summarise(run1, reuse1)
     show("turn 1 (cold)", row1)
     second = chain_reply(turn1, turn2, run1["text"]) if args.chain_reply else turn2
     messages2 = flatten(second)
-    run2 = stream_once(base, args.model, messages2, args.max_tokens, args.timeout)
+    run2 = stream_once(base, args.model, messages2, args.max_tokens, args.timeout, args.reasoning_effort)
     reuse2, skip = read_reuse(log_path, skip)
     row2 = summarise(run2, reuse2)
     show("turn 2 (reused)", row2)
@@ -362,6 +376,7 @@ def main() -> int:
     parser.add_argument("--fixtures", type=Path, default=FIXTURES)
     parser.add_argument("--history-records", type=int, default=0,
                         help="additional archived manifests shared by both turns")
+    parser.add_argument("--reasoning-effort", choices=("low", "medium", "high", "xhigh"))
     parser.add_argument("--adaptive", action="store_true")
     parser.add_argument("--q4-kv", action="store_true")
     parser.add_argument("--w4a8", action="store_true")
@@ -419,6 +434,7 @@ def run(args, turn1: dict, turn2: dict) -> int:
     turn2 = with_history(turn2, args.history_records)
     args.out.mkdir(parents=True)
     receipt = {"schema": "muse_glimmer.agent-turn.v1", "status": "running", "model": args.model,
+               "reasoning_effort": args.reasoning_effort,
                "history_records": args.history_records, "adaptive": args.adaptive, "w4a8": args.w4a8, "q4_kv": args.q4_kv,
                "prefill": args.prefill, "draft_max": args.draft_max, "context": args.context,
                "max_tokens": args.max_tokens, "chain_reply": args.chain_reply, "rows": {}}
@@ -446,17 +462,18 @@ def run(args, turn1: dict, turn2: dict) -> int:
             server.stop()
             server = make_server(args, 1, "fresh", args.out)
             wait_ready(server.base, server.process, args.load_timeout)
-            run2 = stream_once(server.base, args.model, done["messages2"], args.max_tokens, args.timeout)
+            run2 = stream_once(server.base, args.model, done["messages2"], args.max_tokens, args.timeout, args.reasoning_effort)
             reuse, _ = read_reuse(server.log_path, 0)
             fresh = summarise(run2, reuse)
             show("turn 2 (fresh server)", fresh)
             same = run2["text"] == done["text2"]
+            reasoning_equal = fresh["reasoning_sha256"] == done["turn2"]["reasoning_sha256"]
             receipt["rows"]["turn2_fresh"] = fresh
-            receipt["fresh_compare"] = {"text_equal": same,
+            receipt["fresh_compare"] = {"text_equal": same, "reasoning_equal": reasoning_equal,
                                         "reused_tokens_turn2": done["turn2"]["reused"],
                                         "gate": "R-1 (hard, exact mode)"}
             print("R-1 served: reused turn 2 text", "EQUAL" if same else "DIFFERS", "to the fresh server's")
-            if (not same or not fresh["completion_tokens"] or not run2["text"]
+            if (not same or not reasoning_equal or not fresh["completion_tokens"] or not run2["text"]
                     or not done["turn2"]["reused"] or fresh["reused"] != 0):
                 code = 1
         receipt["status"] = "passed" if code == 0 else "reuse-check-failed"

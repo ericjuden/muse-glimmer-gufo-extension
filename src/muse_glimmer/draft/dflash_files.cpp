@@ -181,22 +181,31 @@ void CheckConfig(const DflashConfig& got, const DflashConfig& want) {
     Fail("a contraction width is not a multiple of 256 (K-quant rows)");
 }
 
-bool IsKQuant(GgmlType type) {
-  return type == GgmlType::kQ4_K || type == GgmlType::kQ6_K;
+// Unsloth's DFlash-2 Q8_0 export pads every rank to four. Never accept
+// additional non-singleton dimensions, even for an equal element count.
+template<class Dims>
+bool HasRank(const Dims& dims, std::size_t rank, bool padded) {
+  if (dims.size() == rank)
+    return true;
+  if (!padded || dims.size() != 4)
+    return false;
+  for (auto i = rank; i < dims.size(); ++i)
+    if (dims[i] != 1)
+      return false;
+  return true;
 }
 
 DflashTensor BindTensor(const core::GgufReader& reader, const std::string& name,
                         std::uint64_t in, std::uint64_t out, bool is_matrix,
-                        std::set<std::string>* seen) {
+                        bool q8, std::set<std::string>* seen) {
   const auto* info = reader.FindTensor(name);
   if (!info)
     Fail("missing tensor '" + name + "'");
   if (!seen->insert(name).second)
     Fail("tensor '" + name + "' is listed twice");
   const auto dims = info->dimensions;
-  const bool shape_ok =
-      is_matrix ? (dims.size() == 2 && dims[0] == in && dims[1] == out)
-                : (dims.size() == 1 && dims[0] == in);
+  const bool shape_ok = HasRank(dims, is_matrix ? 2 : 1, q8) && dims[0] == in &&
+                        (!is_matrix || dims[1] == out);
   if (!shape_ok) {
     std::ostringstream message;
     message << "tensor '" << name << "' has shape [";
@@ -208,10 +217,14 @@ DflashTensor BindTensor(const core::GgufReader& reader, const std::string& name,
     message << "]";
     Fail(message.str());
   }
-  if (is_matrix ? !IsKQuant(info->type) : info->type != GgmlType::kF32)
+  const bool matrix_type =
+      q8 ? info->type == GgmlType::kQ8_0
+         : info->type == GgmlType::kQ4_K || info->type == GgmlType::kQ6_K;
+  if (is_matrix ? !matrix_type : info->type != GgmlType::kF32)
     Fail("tensor '" + name + "' has type " +
          std::string(core::ToString(info->type)) +
-         (is_matrix ? ", expected Q4_K or Q6_K" : ", expected F32"));
+         (is_matrix ? (q8 ? ", expected Q8_0" : ", expected Q4_K or Q6_K")
+                    : ", expected F32"));
   if (!info->sized || info->data == nullptr)
     Fail("tensor '" + name + "' has no readable data");
   const std::size_t expected_bytes =
@@ -279,16 +292,21 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
 
     std::set<std::string> seen;
     const std::uint64_t h = c.hidden;
-    // The DFlash-2 codebooks and projections are BF16, the convolution
-    // bases are F32 [hidden, taps, 2]. Never reinterpret these as K-quants.
+    // The Q8_0 variant is confined to the DFlash-2 graph. Its 49 matrices
+    // include both selector codebooks and all convolution projections.
+    const auto* fc = reader->FindTensor("fc.weight");
+    const bool q8 = c.dflash2 && fc && fc->type == GgmlType::kQ8_0;
     const auto extra = [&](const std::string& name, std::size_t in,
                            std::size_t out, bool base = false) {
       const auto* t = reader->FindTensor(name);
-      const auto type = base ? GgmlType::kF32 : GgmlType::kBF16;
-      const auto bytes = in * out * (base ? 4 : 2);
+      const auto type =
+          base ? GgmlType::kF32 : (q8 ? GgmlType::kQ8_0 : GgmlType::kBF16);
+      const auto bytes = !base && q8 ? core::QuantizedRowBytes(type, in) * out
+                                     : in * out * (base ? 4 : 2);
       if (!t || !seen.insert(name).second || t->type != type || !t->sized ||
           !t->data || t->size_bytes != bytes ||
-          t->dimensions.size() != (base ? 3U : 2U) || t->dimensions[0] != in ||
+          !HasRank(t->dimensions, base ? 3U : 2U, q8) ||
+          t->dimensions[0] != in ||
           t->dimensions[1] != (base ? c.kTaps : out) ||
           (base && t->dimensions[2] != 2))
         Fail("missing or invalid DFlash-2 tensor '" + name + "'");
@@ -301,11 +319,11 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
       files->selector_hidden_ = extra("selector_hidden.weight", h, c.kRank);
     }
     files->fc_ =
-        BindTensor(*reader, "fc.weight", c.feature_width(), h, true, &seen);
+        BindTensor(*reader, "fc.weight", c.feature_width(), h, true, q8, &seen);
     files->enc_output_norm_ =
-        BindTensor(*reader, "enc.output_norm.weight", h, 1, false, &seen);
+        BindTensor(*reader, "enc.output_norm.weight", h, 1, false, q8, &seen);
     files->output_norm_ =
-        BindTensor(*reader, "output_norm.weight", h, 1, false, &seen);
+        BindTensor(*reader, "output_norm.weight", h, 1, false, q8, &seen);
     for (std::uint32_t b = 0; b < c.blocks; ++b) {
       const std::string p = "blk." + std::to_string(b) + ".";
       DflashBlock block;
@@ -319,27 +337,27 @@ std::unique_ptr<DflashFiles> DflashFiles::Bind(
             extra(p + "ffn_conv_proj.weight", h, c.dynamic_width());
       }
       block.attn_norm =
-          BindTensor(*reader, p + "attn_norm.weight", h, 1, false, &seen);
-      block.attn_q =
-          BindTensor(*reader, p + "attn_q.weight", h, c.q_width(), true, &seen);
+          BindTensor(*reader, p + "attn_norm.weight", h, 1, false, q8, &seen);
+      block.attn_q = BindTensor(*reader, p + "attn_q.weight", h, c.q_width(),
+                                true, q8, &seen);
       block.attn_k = BindTensor(*reader, p + "attn_k.weight", h, c.kv_width(),
-                                true, &seen);
+                                true, q8, &seen);
       block.attn_v = BindTensor(*reader, p + "attn_v.weight", h, c.kv_width(),
-                                true, &seen);
+                                true, q8, &seen);
       block.attn_output = BindTensor(*reader, p + "attn_output.weight",
-                                     c.q_width(), h, true, &seen);
+                                     c.q_width(), h, true, q8, &seen);
       block.attn_q_norm = BindTensor(*reader, p + "attn_q_norm.weight",
-                                     c.head_dim, 1, false, &seen);
+                                     c.head_dim, 1, false, q8, &seen);
       block.attn_k_norm = BindTensor(*reader, p + "attn_k_norm.weight",
-                                     c.head_dim, 1, false, &seen);
+                                     c.head_dim, 1, false, q8, &seen);
       block.ffn_norm =
-          BindTensor(*reader, p + "ffn_norm.weight", h, 1, false, &seen);
+          BindTensor(*reader, p + "ffn_norm.weight", h, 1, false, q8, &seen);
       block.ffn_gate =
-          BindTensor(*reader, p + "ffn_gate.weight", h, c.ffn, true, &seen);
+          BindTensor(*reader, p + "ffn_gate.weight", h, c.ffn, true, q8, &seen);
       block.ffn_up =
-          BindTensor(*reader, p + "ffn_up.weight", h, c.ffn, true, &seen);
+          BindTensor(*reader, p + "ffn_up.weight", h, c.ffn, true, q8, &seen);
       block.ffn_down =
-          BindTensor(*reader, p + "ffn_down.weight", c.ffn, h, true, &seen);
+          BindTensor(*reader, p + "ffn_down.weight", c.ffn, h, true, q8, &seen);
       files->blocks_.push_back(block);
     }
     // Nothing may be left over: a stray tensor is a different file.

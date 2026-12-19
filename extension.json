@@ -55,7 +55,9 @@
         "muse-glimmer-1.5-30b-int4-q4-k",
         "muse-glimmer-30b-ud-q4-k-xl",
         "muse-glimmer-30b-ud-q6-k-xl",
-        "muse-glimmer-30b-gguf"
+        "muse-glimmer-30b-gguf",
+        "muse-glimmer-1.5-30b-ud-q4-k-xl",
+        "muse-glimmer-1.5-30b-q8-0"
       ],
       "speculative": [
         "dflash2"
@@ -358,6 +360,122 @@
           "source": {
             "hf": "meta-models/Muse-Glimmer-30B",
             "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+          },
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-ud-q4-k-xl",
+      "provider": "muse_glimmer_gguf",
+      "license": "apache-2.0",
+      "description": "Unsloth Muse Glimmer 1.5 30B UD-Q4_K_XL with Q4_K_M DFlash-2 and vision projector",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+          ]
+        },
+        {
+          "role": "dflash",
+          "option": "--muse-dflash",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "mmproj",
+          "option": "--muse-mmproj",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+          ]
+        },
+        {
+          "role": "tokenizer",
+          "option": "--muse-tokenizer",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B",
+            "revision": "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa"
+          },
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-q8-0",
+      "provider": "muse_glimmer_gguf",
+      "license": "apache-2.0",
+      "description": "Unsloth Muse Glimmer 1.5 30B Q8_0 with Q8_0 DFlash-2 and vision projector",
+      "components": [
+        {
+          "role": "weights",
+          "option": "--model",
+          "install": "required",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "Muse-Glimmer-1.5-30B-Q8_0.gguf"
+          ]
+        },
+        {
+          "role": "dflash",
+          "option": "--muse-dflash",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf"
+          ]
+        },
+        {
+          "role": "mmproj",
+          "option": "--muse-mmproj",
+          "install": "default",
+          "source": {
+            "hf": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "revision": "1491ead86f7115fd71108463163dbe4382e749d1"
+          },
+          "include": [
+            "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"
+          ]
+        },
+        {
+          "role": "tokenizer",
+          "option": "--muse-tokenizer",
+          "install": "required",
+          "entry": ".",
+          "source": {
+            "hf": "meta-models/Muse-Glimmer-1.5-30B",
+            "revision": "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa"
           },
           "include": [
             "tokenizer.json",

@@ -9,8 +9,9 @@
 
 namespace muse_glimmer::w4a8 {
 
-// Shared by W4A8 and the exact FP32 target. The FP32 engine falls back
-// to the generic kernels when either check returns false.
+// Shared by W4A8 and exact FP32. The target checks the official model
+// configuration first. The DFlash-2 drafter scans its own matrices
+// separately and falls back on any unsupported shape, type or group.
 bool IsUniformCandidate(const GgufFiles& files);
 bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
                       hipStream_t stream);
@@ -22,16 +23,17 @@ public:
   static constexpr std::size_t kMaxWidth = 19968;
   static constexpr std::size_t kBytes =
       gguf_plan::kChunkRows *
-      (2 * kMaxWidth + kMaxWidth / 32 * (sizeof(int) + sizeof(float)) +
-       sizeof(float));
+      (kMaxWidth + kMaxWidth / 32 * sizeof(float) + sizeof(float));
   void Allocate(hipStream_t stream);
+  // Passing a norm weight fuses the hidden-state RMS norm into the pack.
   void Prepare(const float* in, std::size_t rows, std::size_t width,
-               hipStream_t stream);
+               hipStream_t stream, const float* norm_weight = nullptr,
+               float eps = 0.F);
   // Output capacity must cover gguf_plan::PaddedRows(rows) rows.
   void Project(const GgufDeviceTensor& w, float* out, hipStream_t stream) const;
 
 private:
-  native::DeviceBuffer packed_, sums_, scales_, panels_, panel_sums_;
+  native::DeviceBuffer packed_, sums_, scales_;
   std::size_t rows_ = 0, width_ = 0;
 };
 

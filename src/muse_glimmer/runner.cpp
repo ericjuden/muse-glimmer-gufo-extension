@@ -533,6 +533,7 @@ public:
     if (!state.slot.spec)
       return e::HipTextModelRunner::DecodeStep(value, max_tokens, sampler);
     std::lock_guard lock(execution_mutex_);
+    state.slot.spec->SetStopAtEos(state.stop_at_eos());
     auto out = state.slot.spec->Step(max_tokens, sampler, [&state] {
       return state.cancelled && state.cancelled();
     });

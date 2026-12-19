@@ -17,6 +17,7 @@
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/hip/numerics.hpp"
+#include "third_party/gufo-qwen-kernels/quant_blocks.hpp"
 
 namespace muse_glimmer::draft_ops {
 namespace {
@@ -272,12 +273,24 @@ __global__ void TopKernel(const float* logits, const int* ids, int* result) {
   }
 }
 
+// In Q8_0 each lane addresses one signed code and shares a scale with its
+// wave. Read only the selected rows, keeping both codebooks compressed.
+template<bool Q8>
+__device__ float ReadCode(const void* data, unsigned i) {
+  if constexpr (Q8) {
+    const auto& b = static_cast<const gufo_kernels::Q8_0Block*>(data)[i / 32];
+    return gufo_kernels::KqHalfToFloat(b.d) * static_cast<float>(b.qs[i % 32]);
+  }
+  return ReadBf16(static_cast<const Bf16*>(data)[i]);
+}
+
 // Greedy walk: only the selected predecessor contributes to the next row.
 // One wave per candidate computes its rank-256 interaction with the
 // predecessor and the projected hidden state, then adds the raw head score.
+template<bool Q8>
 __global__ void SelectKernel(const float* logits, const int* candidates,
-                             const float* gate, const Bf16* prev,
-                             const Bf16* next, int anchor, unsigned rows,
+                             const float* gate, const void* prev,
+                             const void* next, int anchor, unsigned rows,
                              int* result) {
   __shared__ Candidate scores[C::kTopK];
   __shared__ int predecessor;
@@ -291,9 +304,9 @@ __global__ void SelectKernel(const float* logits, const int* candidates,
     const int id = candidates[r * C::kTopK + k];
     float sum = 0;
     for (unsigned j = lane; j < C::kRank; j += kWave)
-      sum += (ReadBf16(prev[predecessor * C::kRank + j]) *
+      sum += (ReadCode<Q8>(prev, predecessor * C::kRank + j) *
               gate[r * C::kRank + j]) *
-             ReadBf16(next[id * C::kRank + j]);
+             ReadCode<Q8>(next, id * C::kRank + j);
     const float dot = WaveSum(sum);
     if (lane == 0)
       scores[k] = {logits[r * C::kVocab + id] + dot, id};
@@ -346,7 +359,7 @@ void DynamicConv(const float* x, const float* base, const float* coeff,
 
 void Select(const float* logits, const float* gate, const void* prev,
             const void* next, int anchor, unsigned rows, int* scratch,
-            int* result, hipStream_t stream) {
+            int* result, hipStream_t stream, bool q8_codebooks) {
   int* candidates = scratch + rows * kTiles * C::kTopK;
   TopKernel<<<dim3(kTiles, rows), kThreads, 0, stream>>>(logits, nullptr,
                                                          scratch);
@@ -354,9 +367,12 @@ void Select(const float* logits, const float* gate, const void* prev,
   TopKernel<<<dim3(1, rows), kThreads, 0, stream>>>(logits, scratch,
                                                     candidates);
   CheckLaunch("DFlash-2 row top-k");
-  SelectKernel<<<1, kWave * C::kTopK, 0, stream>>>(
-      logits, candidates, gate, static_cast<const Bf16*>(prev),
-      static_cast<const Bf16*>(next), anchor, rows, result);
+  if (q8_codebooks)
+    SelectKernel<true><<<1, kWave * C::kTopK, 0, stream>>>(
+        logits, candidates, gate, prev, next, anchor, rows, result);
+  else
+    SelectKernel<false><<<1, kWave * C::kTopK, 0, stream>>>(
+        logits, candidates, gate, prev, next, anchor, rows, result);
   CheckLaunch("DFlash-2 selector");
 }
 

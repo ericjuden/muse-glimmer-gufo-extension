@@ -50,7 +50,11 @@ public:
   virtual ~RowObserver() = default;
   // The taps to request on every append; TapRows::kAll is forced.
   virtual std::uint64_t WantedLayers() const = 0;
-  // Verification only. A null destination requests ordinary host taps.
+  // A null destination requests ordinary host taps. The observer may
+  // shorten a prefill chunk to fit its device scratch when lending it.
+  virtual DeviceTapBuffer BorrowPrefillTaps(Engine&, std::size_t&) {
+    return {};
+  }
   virtual DeviceTapBuffer BorrowTaps(Engine&, std::size_t) { return {}; }
   // `rows` were appended at positions first_position... with the taps asked
   // for. Called only after the engine call succeeded.

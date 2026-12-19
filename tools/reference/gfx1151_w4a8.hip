@@ -65,7 +65,7 @@ struct Run {
   Buf<Q4> dw;
   Buf<float> dx, dy, ds;
   Buf<uint32_t> x8;
-  Buf<int> sums;
+  Buf<float> sums;
   Run(Shape shape, std::ifstream& f)
       : s(shape),
         w(size_t(s.M) * s.K / 256),

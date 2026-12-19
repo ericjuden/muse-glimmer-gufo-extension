@@ -88,9 +88,10 @@ Adapted files, all by the same author:
   Q5_K, Q6_K and Q8_0 in the namespace `muse_glimmer::gufo_kernels`.
   The Q8_0 GEMV follows the batch kernel's reduction order. The extension
   adds schedules for verified uniform Muse-Glimmer 1.5 Q4_K matrices.
-  A device scan rejects the shortcut unless every block has unit scale
-  factors and one common minimum factor. The FP32 schedules preserve the
-  donor's accumulation and reduction order.
+  A device scan rejects the shortcut unless every block has one common
+  scale factor and one common minimum factor. The 16-row launch uses the
+  donor's alternating FMA operands for complete 512-column tiles and
+  otherwise falls back. It preserves accumulation and reduction order.
 - `third_party/gufo-qwen-kernels/small_batch_rows_wave64.{hpp,hip}` uses
   the same Gufo revision's `src/families/qwen/kernels/small_batch_wave64.hip`
   and the Q6_K four-row shape from `verify_gemm_27b.hip`. The Q4_K

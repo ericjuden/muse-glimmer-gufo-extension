@@ -10,6 +10,8 @@
 #include <system_error>
 #include <unordered_map>
 
+#include "muse_glimmer/gguf/components.hpp"
+
 namespace muse_glimmer {
 namespace {
 
@@ -115,6 +117,11 @@ GgufFiles FromReader(const gufo::core::GgufReader& reader,
     t.layer = layer;
     t.dims.assign(info.dimensions.begin(), info.dimensions.end());
     const auto shape = GgufShape(c, role);
+    // GGML's Q8_0 writer pads the original rank with singleton axes.
+    // Keep every logical dimension, including a real size-one axis.
+    if (c.train_context == gguf::kContext15 && t.dims.size() == 4)
+      while (t.dims.size() > shape.size() && t.dims.back() == 1)
+        t.dims.pop_back();
     if (t.dims != shape) {
       std::string got, want;
       for (const auto d : t.dims)

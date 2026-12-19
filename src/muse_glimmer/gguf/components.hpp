@@ -18,6 +18,8 @@ inline constexpr const char* kProjectorArchitecture = "clip";
 inline constexpr const char* kProjectorType = "muse-glimmer";
 inline constexpr const char* kProjectorType15 = "muse-glimmer-1.5";
 inline constexpr const char* kModelId15 = "muse-glimmer-1.5-30b-int4-q4-k";
+inline constexpr const char* kModelId15UD = "muse-glimmer-1.5-30b-ud-q4-k-xl";
+inline constexpr const char* kModelId15Q8 = "muse-glimmer-1.5-30b-q8-0";
 inline constexpr std::size_t kContext15 = 1048576;
 // Model ids of the two released unsloth files (extension.json); the id a file
 // is served under follows from its tensor types (ModelIdFor), not from its
@@ -34,8 +36,11 @@ struct QuantCensus {
   std::size_t q4_k = 0;
   std::size_t q5_k = 0;
   std::size_t q6_k = 0;
+  std::size_t q8_0 = 0;
 };
 const char* ModelIdFor(const QuantCensus& census);
+const char* ModelIdFor15(const QuantCensus& census, std::size_t tensors,
+                         std::string_view name);
 
 // What the main file's header says; no tensor data is read.
 struct ModelInfo {

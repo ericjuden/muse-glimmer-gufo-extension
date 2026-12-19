@@ -91,10 +91,11 @@ void PutStr(std::string& out, const std::string& v) {
   out += v;
 }
 
-void WriteGguf(const fs::path& path, const std::vector<Kv>& metadata) {
+void WriteGguf(const fs::path& path, const std::vector<Kv>& metadata,
+               bool q8 = false) {
   std::string out = "GGUF";
   PutU32(out, 3);
-  PutU64(out, 1);  // tensors
+  PutU64(out, q8 ? 731 : 1);  // tensors
   PutU64(out, metadata.size());
   for (const auto& kv : metadata) {
     PutStr(out, kv.key);
@@ -112,14 +113,19 @@ void WriteGguf(const fs::path& path, const std::vector<Kv>& metadata) {
       PutStr(out, kv.text);
     }
   }
-  PutStr(out, "token_embd.weight");
-  PutU32(out, 1);
-  PutU64(out, 8);
-  PutU32(out, 0);  // F32
-  PutU64(out, 0);  // offset
+  std::size_t size = 0;
+  for (int i = 0; i < (q8 ? 731 : 1); ++i) {
+    const bool quant = q8 && i < 418;
+    PutStr(out, i ? "weight." + std::to_string(i) : "token_embd.weight");
+    PutU32(out, 1);
+    PutU64(out, quant ? 32 : 8);
+    PutU32(out, quant ? 8 : 0);  // Q8_0 or F32
+    PutU64(out, size);
+    size += quant ? 64 : 32;
+  }
   while (out.size() % 32)
     out.push_back('\0');
-  out.append(32, '\1');
+  out.append(size, '\1');
   std::ofstream(path, std::ios::binary) << out;
 }
 
@@ -176,6 +182,17 @@ void TestModelIds() {
           "Q5_K file (not released): neutral id");
   Require(id(0, 0, 104) == "muse-glimmer-30b-ud-q6-k-xl", "Q6_K file is Q6");
   Require(id(0, 0, 0) == g::kModelIdOther, "no K-quant: neutral id");
+  constexpr auto name = "Muse-Glimmer-1.5-30B";
+  Require(g::ModelIdFor15({418}, 731, "Muse Glimmer 1.5 30B INT4 (Q4_K)") ==
+              g::kModelId15,
+          "Meta Q4");
+  Require(g::ModelIdFor15({418}, 731, name) == g::kModelId15UD, "Unsloth Q4");
+  Require(g::ModelIdFor15({0, 0, 0, 418}, 731, name) == g::kModelId15Q8,
+          "Unsloth Q8");
+  Require(g::ModelIdFor15({418}, 731, "unknown") == g::kModelIdOther &&
+              g::ModelIdFor15({417, 1}, 731, name) == g::kModelIdOther &&
+              g::ModelIdFor15({418}, 730, name) == g::kModelIdOther,
+          "unrecognized 1.5 file");
 }
 
 void TestDiscovery() {
@@ -200,6 +217,32 @@ void TestDiscovery() {
             "1.5 projector and neutral id for unrecognized weights");
     WriteGguf(dir.path / "main.gguf", MainMeta());
     RequireThrows(discover, "projector version", "1.5 projector with 1.0");
+  }
+  {
+    Dir dir("unsloth");
+    WriteSet(dir.path, true, false, true);
+    auto meta = MainMeta();
+    meta.push_back({"muse-glimmer.context_length", "", 1048576, 0});
+    meta.push_back({"general.name", "Muse-Glimmer-1.5-30B", {}, 0});
+    WriteGguf(dir.path / "main.gguf", meta, true);
+    fs::create_directory(dir.path / "dflash");
+    const auto nested =
+        dir.path / "dflash" / "dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf";
+    WriteGguf(nested, {{"general.architecture", "dflash", {}, 0}});
+    for (const auto* suffix : {"Q8_0.gguf", "Q4_K_M.gguf"})
+      WriteGguf(
+          dir.path / (std::string("mmproj-Muse-Glimmer-1.5-30B-") + suffix),
+          {{"general.architecture", "clip", {}, 0},
+           {"clip.vision.projector_type", "muse-glimmer-1.5", {}, 0}});
+    auto found = g::Discover({dir.path.string(), {}, {}, {}});
+    Require(
+        found.model.model_id == g::kModelId15Q8 && found.dflash == nested &&
+            found.mmproj &&
+            found.mmproj->filename() == "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+        "Q8 selects matching companions in the Unsloth repository layout");
+    auto other = dir.path / "dflash-kquant.gguf";
+    found = g::Discover({dir.path.string(), other.string(), {}, {}});
+    Require(found.dflash == other, "explicit drafter wins over nested Q8");
   }
   {  // A directory with everything beside the model.
     Dir dir("all");
@@ -1082,6 +1125,27 @@ void TestVerifyRound() {
     gguf::DrafterSource source(recording, host);
     Session session(engine, {kStopA});
     session.SetObserver(&source);
+    Prompt prompt;
+    prompt.ids.assign(151, 1);
+    session.Prefill(prompt, {});
+    Require(recording.length == 151 &&
+                recording.device_rows == (device ? 151U : 0U) &&
+                recording.appends == (device ? 3U : 1U),
+            "prefill: direct device chunks or one host transfer");
+    session.TruncateTo(91);
+    session.Prefill(prompt, {});
+    Require(recording.length == 151 &&
+                recording.device_rows == (device ? 211U : 0U),
+            "prefill: device chunks start at the reused position");
+  }
+  for (const bool device : {false, true}) {
+    ScriptEngine engine(256);
+    RecordingDrafter recording(Mode::kRight, engine);
+    recording.device_taps = device;
+    NullHost host;
+    gguf::DrafterSource source(recording, host);
+    Session session(engine, {kStopA});
+    session.SetObserver(&source);
     session.Prefill(PromptOf({1, 2, 3}), {});
     Require(recording.length == 0 && source.HeldRows() == 3,
             "seam: a short prefill is held");
@@ -1122,6 +1186,31 @@ void TestVerifyRound() {
   }
 }
 // ---- end M4 (verify) ----
+
+void TestRequestEosPolicy() {
+  ScriptEngine engine(256);
+  Session session(engine, {kStopA, kStopB});
+  ScriptDrafter drafter(Mode::kRight, engine, 16);
+  session.SetObserver(&drafter);
+  gguf::SpecDecoder decoder(session, &drafter, gguf::StepConfig{4, kVocab});
+  // Alternate a fixed-length benchmark and a normal request on one slot.
+  // Exercise both the initial sample and the first verified proposal.
+  for (std::size_t offset : {0U, 1U}) {
+    engine.script = {{3 + offset, kStopA}};
+    for (bool stop : {false, true}) {
+      decoder.Reset();
+      session.Prefill(PromptOf({1, 2, 3}), {});
+      decoder.SetStopAtEos(stop);
+      auto sampler = s::SamplerState(Config(false));
+      const auto out = decoder.Step(4, sampler, {});
+      Require(out.stop == stop && out.selections.size() == (stop ? offset : 4),
+              "request EOS policy takes effect on a reused decoder");
+      if (!stop)
+        Require(out.selections[offset].token == kStopA && out.draft_rounds == 1,
+                "ignored EOS published within a drafted step");
+    }
+  }
+}
 
 void TestVerificationReadout() {
   const auto step = [](s::SamplingConfig config, bool support, bool greedy) {
@@ -1197,6 +1286,7 @@ int main() {
     TestDraftOptions();
     TestSpeculation();
     TestVerifyRound();  // M4 (verify)
+    TestRequestEosPolicy();
     TestVerificationReadout();
     TestSessionBlocks();
   } catch (const std::exception& error) {

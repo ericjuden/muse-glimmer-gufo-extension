@@ -781,14 +781,31 @@ int Real(const fs::path& path, const char* model_dir) {
     ++types[info.type];
   const auto q4 = v15 ? Type::kQ4_1 : Type::kQ4K;
   const auto high = v15 ? Type::kQ8_0 : Type::kQ6K;
-  check.Expect(types[Type::kF32] == (v15 ? 507 : 506) && types[q4] == 200 &&
-                   types[high] == 100 && types[Type::kBF16] == 3,
-               "projector tensor type census");
+  const bool q8 = v15 && file->Find("mm.2.weight").type == Type::kQ8_0;
+  check.Expect(
+      types[Type::kF32] == (v15 ? 507 : 506) && types[q4] == (q8 ? 0 : 200) &&
+          types[high] == (q8 ? 303 : 100) && types[Type::kBF16] == (q8 ? 0 : 3),
+      "projector tensor type census");
   const auto& g = file->geometry();
   check.Expect(g.layers == 50 && g.hidden == 1536 && g.mlp == 8960 &&
                    g.heads == 16 && g.patch == 14 && g.merge == 2 &&
                    g.text_hidden == 6656 && g.projector == 4096,
                "real geometry");
+
+  if (!model_dir) {
+    // Validate the GGUF role map and exercise the final projection's
+    // storage type without loading a second checkpoint or a GPU.
+    v::MmprojWeightSource source(file);
+    const auto projection = StreamAll(source, v::VisionTensor::kProjection, 0);
+    check.Expect(projection.size() == g.text_hidden * g.projector,
+                 "projection element count");
+    check.Expect(std::all_of(projection.begin(), projection.end(),
+                             [](auto x) { return (x & 0x7f80U) != 0x7f80U; }),
+                 "finite projected weights");
+    std::cout << file->tensor_count() << " tensors, " << types[Type::kQ8_0]
+              << " Q8_0, " << projection.size() << " projection elements\n";
+    return check.Finish("muse_glimmer.mmproj_inspect");
+  }
 
   muse_glimmer::ModelFiles official(model_dir);
   check.Expect(official.config().text.max_positions == (v15 ? 1048576 : 131072),
@@ -852,7 +869,7 @@ int Real(const fs::path& path, const char* model_dir) {
         std::cout << "patch embedding: frame sum relative L2 " << sum_l2
                   << "\n";
         check.Expect(sum_l2 <= 5e-3, "patch embedding frame sum (BF16 only)");
-      } else if (v15 && kind == v::VisionTensor::kProjection) {
+      } else if (v15 && !q8 && kind == v::VisionTensor::kProjection) {
         // Meta's qat_quantization_spec.json identifies this BF16 matrix as
         // trained with the INT4 LM. Check its exact bytes against the native
         // INT4 shard (a40eef96, model.vision_projection.weight), while still
@@ -905,6 +922,8 @@ int main(int argc, char** argv) try {
   }
   if (mode == "int4" && argc == 4)
     return CompareNative(argv[2], argv[3]);
+  if (mode == "inspect" && argc == 3)
+    return Real(argv[2], nullptr);
   if (mode == "real") {
     // Test-only: the directories come from the environment.
     // The projector: argv[2] (a directory, as before), else
@@ -923,7 +942,8 @@ int main(int argc, char** argv) try {
     }
     return Real(*projector, model);
   }
-  std::cerr << "usage: muse_glimmer_mmproj_map_test synthetic | int4 "
+  std::cerr << "usage: muse_glimmer_mmproj_map_test synthetic | inspect "
+               "<projector.gguf> | int4 "
                "<projector.gguf> <vision.safetensors> | real [gguf-dir "
                "[model-dir]]\n";
   return 2;

@@ -6,27 +6,34 @@ with the SDK that matches your Gufo binary.
 
 ## Muse Glimmer 1.5
 
-Start with `muse-glimmer-1.5-30b-int4-q4-k`. Gufo installs the [official INT4
-GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa),
-its DFlash-2 drafter, the image projector and the 1.5 tokenizer. Together they
-take 19.26 GB on disk. Set `--muse-draft-max 0` for a target-only run. See
-[the DFlash-2 measurements](docs/DFLASH2.md) for draft lengths. The 1.5
-prose fixture reached 25.16 tokens/s at maximum 3. The tool prompt reached
-51.66 tokens/s at maximum 15. Both matched all 256 undrafted greedy IDs.
+See [the Strix Halo results](docs/STRIX-HALO.md) for speed, memory use,
+answer checks and draft lengths. The 1.5 GGUF profiles include the matching
+DFlash-2 assistant, image projector and tokenizer. Choose one profile per
+model directory.
 
-For a local directory containing Meta's three GGUF files, give the path to the
-separate tokenizer files from the BF16 or INT4 repository.
+| Gufo model ID | Source | When to use it |
+| --- | --- | --- |
+| `muse-glimmer-1.5-30b-int4-q4-k` | [Meta INT4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa) | Official export, also reproducible from [packed INT4](docs/INT4.md) |
+| `muse-glimmer-1.5-30b-ud-q4-k-xl` | [Unsloth INT4](docs/UNSLOTH.md) | Closer agreement with [the trained INT4 weights](docs/QAT.md) after BF16 rounding at the same size |
+| `muse-glimmer-1.5-30b-q8-0` | [Unsloth Q8_0](docs/UNSLOTH.md) | Try the 8-bit version derived from the BF16 model |
+
+For a local directory with the GGUFs, `tokenizer.json` and
+`tokenizer_config.json`, run
 
 ```sh
-gufo prompt --model /models/gguf --muse-tokenizer /models/tokenizer \
-  --muse-draft-max 3 -p "What is the capital of Australia?"
+gufo prompt --model /models/muse-glimmer-1.5-30b-int4-q4-k \
+  --muse-draft-max 8 --muse-w4a8 -p "What is the capital of Australia?"
 ```
 
-If you already have the packed INT4 safetensors, [repack them](docs/INT4.md)
-to the same GGUF files. The converter verifies each result against Meta's
-SHA-256. Both routes use the same HIP engine with FP32 activations and FP16
-KV storage. Dynamic INT8 activations and 4-bit global KV storage are outside
-this implementation.
+Use `--muse-tokenizer /models/tokenizer` if the tokenizer lives elsewhere.
+Set `--muse-draft-max 0` to disable speculation. The GGUF engine defaults
+to FP32 projection inputs and FP16 KV storage. [Two independent options](docs/W4A8.md)
+change the arithmetic and can change generated tokens.
+
+- `--muse-w4a8` quantizes each token's input to INT8 for the target
+  projections on either 1.5 INT4 profile. Omit it for Q8_0.
+- `--muse-q4-kv` packs keys and values on the 13 global layers. The
+  sliding-window layers and drafter keep FP16 storage.
 
 The separate [`muse-glimmer-1.5-30b`](docs/BF16.md) model loads all 12 BF16 shards for text
 and still images. Both providers use the 1.5 chat template and support low,
@@ -78,8 +85,8 @@ Details: [docs/QUALITY.md](docs/QUALITY.md), [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
-- **0.5.0** adds Muse Glimmer 1.5 with separate BF16 and INT4 Q4_K model ids,
-  DFlash-2, still images and the 1.5 chat template.
+- **0.5.0** adds Muse Glimmer 1.5 with Meta and Unsloth INT4, Q8_0, BF16,
+  DFlash-2, still images, the 1.5 template and optional INT8 activations.
 
 - **0.4.1** declares the neutral GGUF id for compatible local files outside
   the two released quantization profiles. The runner now calls only the

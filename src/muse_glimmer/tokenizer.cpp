@@ -144,8 +144,9 @@ Json Context(const gufo::ext::ChatRequest& request, bool generation,
     Json item = Json::object();
     item["role"] = Role(message.role);
     item["content"] = Content(message);
-    if (!message.thought.empty() &&
-        message.role == gufo::ext::ChatRole::kAssistant)
+    if (request.reasoning.preserve_thinking != false &&
+        message.role == gufo::ext::ChatRole::kAssistant &&
+        !message.thought.empty())
       item["reasoning_content"] = message.thought;
     messages.push_back(std::move(item));
   }

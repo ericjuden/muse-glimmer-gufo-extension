@@ -19,24 +19,6 @@ constexpr std::size_t kWmmaMinRows = 8;
 using I32x4 = int __attribute__((ext_vector_type(4)));
 using I32x8 = int __attribute__((ext_vector_type(8)));
 
-// One workgroup transposes 16 tokens x 256 codes for contiguous WMMA
-// loads. All 16 slots, including padding, are allocated and initialized.
-__global__ void ActivationPanels(const I32x4* __restrict__ codes,
-                                 const int* __restrict__ sums,
-                                 I32x4* __restrict__ panel,
-                                 float* __restrict__ panel_sums, int groups) {
-  const int group = blockIdx.x, tile = blockIdx.y, t = threadIdx.x;
-  const int row = t / 16, lane = t % 16;
-  __shared__ I32x4 stage[16][17];
-  stage[row][lane] = codes[((tile * 16 + row) * groups + group) * 16 + lane];
-  __syncthreads();
-  panel[(tile * groups + group) * 256 + t] = stage[lane][row];
-  if (t < 128) {
-    const int sum = sums[((tile * 16 + lane) * groups + group) * 8 + row];
-    panel_sums[(tile * groups + group) * 128 + t] = float(sum);
-  }
-}
-
 // Each workgroup produces sixteen output channels for one or two 16-token
 // tiles. Groups of eight waves cover the same eight slices of each 256-weight
 // group as dot4's lanes. Keep its four interleaved FP32 sums per slice and
@@ -66,7 +48,8 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
         continue;
       const auto& b = weights[row * groups + g];
       const I32x4 w = reinterpret_cast<const I32x4*>(b.qs)[slice];
-      const float d = float(b.d), mn = float(b.dmin) * (b.scales[4] & 63u);
+      const float d = float(b.d) * (b.scales[0] & 63u);
+      const float mn = float(b.dmin) * (b.scales[4] & 63u);
 #pragma unroll
       for (int t = 0; t < Tiles; ++t) {
         const int group = (tile + t) * groups + g;
@@ -119,29 +102,32 @@ __global__ __launch_bounds__(32 * Waves) void Wmma(
   }
 }
 
-// Q4_K encodes eight pairs of 6-bit factors across 12 bytes. Here all
-// scales must equal 1 and all minimum factors must equal the first.
+// Q4_K packs eight pairs of 6-bit factors into 12 bytes. All eight
+// pairs must agree. The scale factor can differ from one in UD-Q4_K_XL.
 __global__ void CheckGroups(const Q4* blocks, unsigned count, int* invalid) {
   const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= count)
     return;
   const auto& b = blocks[i];
-  const unsigned m = b.scales[4] & 63u;
+  const unsigned s = b.scales[0] & 63u, m = b.scales[4] & 63u;
   bool bad = !isfinite(float(b.d)) || !isfinite(float(b.dmin));
 #pragma unroll
   for (int j = 0; j < 4; ++j)
-    bad |= b.scales[j] != 1 || b.scales[j + 4] != (m | ((m & 48) << 2)) ||
-           b.scales[j + 8] != (1 | ((m & 15) << 4));
+    bad |= b.scales[j] != (s | ((s & 48) << 2)) ||
+           b.scales[j + 4] != (m | ((m & 48) << 2)) ||
+           b.scales[j + 8] != ((s & 15) | ((m & 15) << 4));
   if (__any(bad) && threadIdx.x % 32 == 0)
     atomicExch(invalid, 1);
 }
 
-void CheckShape(const GgufDeviceTensor& w) {
-  if (!w.data || w.type != QuantType::kQ4_K || !w.rows || w.rows % 16 ||
-      w.rows > 202048 ||
-      (w.cols != 4096 && w.cols != 6656 && w.cols != 19968) ||
-      w.row_bytes != w.cols / 256 * sizeof(Q4))
-    throw std::invalid_argument("Muse-Glimmer W4A8: unsupported target matrix");
+bool CanCheckGroups(const GgufDeviceTensor& w) {
+  // The drafter's feature projection is wider than the target. It uses
+  // the same scan for FP32, never the W4A8 activation workspace.
+  return w.data && w.type == QuantType::kQ4_K && w.rows && w.rows % 16 == 0 &&
+         w.rows <= 202048 &&
+         (w.cols == 4096 || w.cols == 6656 || w.cols == 19968 ||
+          w.cols == 33280) &&
+         w.row_bytes == w.cols / 256 * sizeof(Q4);
 }
 }  // namespace
 
@@ -168,11 +154,13 @@ bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
                       hipStream_t stream) {
   if (weights.empty())
     return false;
+  for (const auto& w : weights)
+    if (!CanCheckGroups(w))
+      return false;
   native::DeviceBuffer status(sizeof(int));
   auto* invalid = static_cast<int*>(status.data());
   Check(hipMemsetAsync(invalid, 0, sizeof(int), stream), "clear W4A8 status");
   for (const auto& w : weights) {
-    CheckShape(w);
     const unsigned count = static_cast<unsigned>(w.rows * (w.cols / 256));
     CheckGroups<<<(count + 255) / 256, 256, 0, stream>>>(
         static_cast<const Q4*>(w.data), count, invalid);
@@ -189,10 +177,8 @@ bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
 void Workspace::Allocate(hipStream_t stream) {
   constexpr auto elements = gguf_plan::kChunkRows * kMaxWidth;
   packed_.Resize(elements);
-  sums_.Resize(elements / 32 * sizeof(int));
+  sums_.Resize(elements / 32 * sizeof(float));
   scales_.Resize(gguf_plan::kChunkRows * sizeof(float));
-  panels_.Resize(elements);
-  panel_sums_.Resize(elements / 32 * sizeof(float));
   // Padded projection launches can read unused rows. These never feed real
   // outputs.
   for (auto* b : {&packed_, &sums_, &scales_})
@@ -201,20 +187,28 @@ void Workspace::Allocate(hipStream_t stream) {
 }
 
 void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
-                        hipStream_t stream) {
+                        hipStream_t stream, const float* norm_weight,
+                        float eps) {
   if (!packed_.data() || !in || !rows || rows > gguf_plan::kChunkRows)
     throw std::invalid_argument("Muse-Glimmer W4A8: invalid activation buffer");
-  auto launch = [&]<int K>() {
-    quant<K><<<rows, 512, 0, stream>>>(
+  if (norm_weight && (width != 6656 || !(eps > 0.F)))
+    throw std::invalid_argument(
+        "Muse-Glimmer W4A8: invalid RMS shape or epsilon");
+  auto launch = [&]<int K, int T = 512, bool Normalize = false>() {
+    quant<K, T, Normalize><<<rows, T, 0, stream>>>(
         in, static_cast<uint32_t*>(packed_.data()),
-        static_cast<int*>(sums_.data()), static_cast<float*>(scales_.data()));
+        static_cast<float*>(sums_.data()), static_cast<float*>(scales_.data()),
+        rows >= kWmmaMinRows, norm_weight, eps);
   };
   switch (width) {
     case 4096:
       launch.operator()<4096>();
       break;
     case 6656:
-      launch.operator()<6656>();
+      if (norm_weight)
+        launch.operator()<6656, 256, true>();
+      else
+        launch.operator()<6656>();
       break;
     case 19968:
       launch.operator()<19968>();
@@ -224,23 +218,14 @@ void Workspace::Prepare(const float* in, std::size_t rows, std::size_t width,
           "Muse-Glimmer W4A8: invalid activation width");
   }
   Check(hipGetLastError(), "pack W4A8 activations");
-  if (rows >= kWmmaMinRows) {
-    const auto groups = width / 256;
-    const auto tiles = gguf_plan::PaddedRows(rows) / 16;
-    ActivationPanels<<<dim3(groups, tiles), 256, 0, stream>>>(
-        static_cast<const I32x4*>(packed_.data()),
-        static_cast<const int*>(sums_.data()),
-        static_cast<I32x4*>(panels_.data()),
-        static_cast<float*>(panel_sums_.data()), static_cast<int>(groups));
-    Check(hipGetLastError(), "transpose W4A8 panels");
-  }
   rows_ = rows;
   width_ = width;
 }
 
 void Workspace::Project(const GgufDeviceTensor& w, float* out,
                         hipStream_t stream) const {
-  CheckShape(w);
+  if (!CanCheckGroups(w) || w.cols > kMaxWidth)
+    throw std::invalid_argument("Muse-Glimmer W4A8: unsupported target matrix");
   if (!out || width_ != w.cols)
     throw std::invalid_argument("Muse-Glimmer W4A8: activation shape mismatch");
   if (rows_ >= kWmmaMinRows) {
@@ -250,8 +235,8 @@ void Workspace::Project(const GgufDeviceTensor& w, float* out,
       Wmma<Tiles, Rows, waves>
           <<<dim3(w.rows / 16, count), 32 * waves, 0, stream>>>(
               static_cast<const Q4*>(w.data),
-              static_cast<const I32x4*>(panels_.data()),
-              static_cast<const float*>(panel_sums_.data()),
+              static_cast<const I32x4*>(packed_.data()),
+              static_cast<const float*>(sums_.data()),
               static_cast<const float*>(scales_.data()), out,
               static_cast<int>(w.rows), static_cast<int>(width_ / 256), first);
       Check(hipGetLastError(), "W4A8 WMMA projection");
@@ -272,7 +257,7 @@ void Workspace::Project(const GgufDeviceTensor& w, float* out,
     dot<B, R><<<w.rows / (4 * R), 128, 0, stream>>>(
         static_cast<const Q4*>(w.data),
         static_cast<const uint32_t*>(packed_.data()),
-        static_cast<const int*>(sums_.data()),
+        static_cast<const float*>(sums_.data()),
         static_cast<const float*>(scales_.data()), out,
         static_cast<int>(w.rows), static_cast<int>(w.cols));
   };

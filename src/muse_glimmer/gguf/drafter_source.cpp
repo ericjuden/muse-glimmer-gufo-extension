@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+
 namespace muse_glimmer::gguf {
 
 DrafterSource::DrafterSource(std::unique_ptr<Drafter> drafter, DraftHost* host)
@@ -23,6 +25,19 @@ std::uint64_t DrafterSource::WantedLayers() const {
   return mask;
 }
 
+DeviceTapBuffer DrafterSource::BorrowPrefillTaps(Engine& engine,
+                                                 std::size_t& rows) {
+  // A pending speculative suffix owns the scratch until committed. For
+  // prefill, consume complete chunks immediately on the drafter stream.
+  if (held_rows_ || rows <= kHoldRows)
+    return {};
+  const auto chunk = std::min(rows, gguf_plan::kChunkRows);
+  auto buffer = drafter_->BorrowTaps(engine, chunk);
+  if (buffer.data)
+    rows = chunk;
+  return buffer;
+}
+
 DeviceTapBuffer DrafterSource::BorrowTaps(Engine& engine, std::size_t rows) {
   // An append without a preceding Propose (for example Consume) must
   // preserve any unflushed block until the append succeeds.
@@ -35,9 +50,14 @@ void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
   // Rows of all five layers, [row][layer][hidden].
   const std::size_t hidden = taps.hidden, rows = taps.rows;
   if (taps.device.data) {
-    if (held_rows_ || rows > kHoldRows ||
+    if (held_rows_ || rows > gguf_plan::kChunkRows ||
         taps.device.elements != rows * 5 * hidden)
       throw std::logic_error("Muse-Glimmer invalid device taps");
+    if (rows > kHoldRows) {
+      drafter_->AppendDeviceContext(rows,
+                                    static_cast<std::uint32_t>(first_position));
+      return;
+    }
     held_device_ = true;
     held_first_ = first_position;
     held_rows_ = rows;

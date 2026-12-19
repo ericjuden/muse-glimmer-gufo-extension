@@ -271,7 +271,7 @@ MUSE_KQ_UNROLL
       std::uint8_t m = 0;
       // Muse-Glimmer 1.5 only, after scanning every block at upload.
       if constexpr (UniformQ4) {
-        sc = 1;
+        sc = blk.scales[0] & 63U;
         m = blk.scales[4] & 63U;
       } else {
         GetQKScaleMin<SharedScales>(sb32, blk.scales, sc, m);

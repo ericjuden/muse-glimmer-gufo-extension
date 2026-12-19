@@ -1,0 +1,82 @@
+{
+  "schema": "muse_glimmer.agent-turn.v1",
+  "status": "passed",
+  "model": "muse-glimmer-1.5-30b-int4-q4-k",
+  "reasoning_effort": "low",
+  "history_records": 50,
+  "adaptive": false,
+  "w4a8": true,
+  "q4_kv": false,
+  "prefill": "exact",
+  "draft_max": 8,
+  "context": 8192,
+  "max_tokens": 384,
+  "chain_reply": false,
+  "rows": {
+    "turn1": {
+      "prompt_tokens": 7414,
+      "completion_tokens": 66,
+      "finish_reason": "stop",
+      "ttft_s": 53.338,
+      "total_s": 56.454,
+      "events": 66,
+      "host_cached": 0,
+      "reused": 0,
+      "appended": 7414,
+      "tokens_per_s_after_first": 22.618,
+      "draft_tokens": 136,
+      "draft_tokens_accepted": 49,
+      "acceptance": 0.3603,
+      "first_content_s": 53.338,
+      "reasoning_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text_sha256": "d5dc3a14ec45447d435a16290bfc441dbab7a645fd0c2cce4532b9d0208dc544"
+    },
+    "turn2": {
+      "prompt_tokens": 7606,
+      "completion_tokens": 248,
+      "finish_reason": "stop",
+      "ttft_s": 1.874,
+      "total_s": 16.199,
+      "events": 248,
+      "host_cached": 0,
+      "reused": 7415,
+      "appended": 191,
+      "tokens_per_s_after_first": 17.47,
+      "draft_tokens": 504,
+      "draft_tokens_accepted": 185,
+      "acceptance": 0.3671,
+      "first_content_s": 1.874,
+      "reasoning_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text_sha256": "0161ae65e9a4e2bbc18ebd32be77e77405575bcd8d117b4f73ff27a94600bae3"
+    },
+    "turn2_fresh": {
+      "prompt_tokens": 7606,
+      "completion_tokens": 248,
+      "finish_reason": "stop",
+      "ttft_s": 55.641,
+      "total_s": 68.23,
+      "events": 248,
+      "host_cached": 0,
+      "reused": 0,
+      "appended": 7606,
+      "tokens_per_s_after_first": 19.932,
+      "draft_tokens": 504,
+      "draft_tokens_accepted": 185,
+      "acceptance": 0.3671,
+      "first_content_s": 55.641,
+      "reasoning_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "text_sha256": "0161ae65e9a4e2bbc18ebd32be77e77405575bcd8d117b4f73ff27a94600bae3"
+    }
+  },
+  "flattened_tokens_estimate": {
+    "turn1": 7331,
+    "turn2": 7527
+  },
+  "load_s": 12.2,
+  "fresh_compare": {
+    "text_equal": true,
+    "reasoning_equal": true,
+    "reused_tokens_turn2": 7415,
+    "gate": "R-1 (hard, exact mode)"
+  }
+}

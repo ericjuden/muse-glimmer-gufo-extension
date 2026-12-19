@@ -176,20 +176,23 @@ void TestReal() {
   Require((taps == std::vector<std::uint32_t>{1, 13, 25, 37, 49}),
           "target layers [2, 14, 26, 38, 50] are the taps of layers 1, 13, 25, "
           "37, 49");
-  Require(files->fc().type == GgmlType::kQ4_K && files->fc().in == 33280 &&
+  const bool q8 = c.dflash2 && files->fc().type == GgmlType::kQ8_0;
+  const auto main_type = q8 ? GgmlType::kQ8_0 : GgmlType::kQ4_K;
+  const auto extra_type = q8 ? GgmlType::kQ8_0 : GgmlType::kBF16;
+  Require(files->fc().type == main_type && files->fc().in == 33280 &&
               files->fc().out == 6656,
-          "fc.weight Q4_K 33280 -> 6656");
+          "fc.weight 33280 -> 6656");
   Require(files->enc_output_norm().type == GgmlType::kF32 &&
               files->output_norm().type == GgmlType::kF32 &&
               files->output_norm().in == 6656,
           "norm vectors");
   if (c.dflash2) {
-    Require(files->predecessor().type == GgmlType::kBF16 &&
+    Require(files->predecessor().type == extra_type &&
                 files->predecessor().in == 256 &&
                 files->predecessor().out == 202048 &&
-                files->successor().type == GgmlType::kBF16 &&
+                files->successor().type == extra_type &&
                 files->successor().bytes == files->predecessor().bytes &&
-                files->selector_hidden().type == GgmlType::kBF16 &&
+                files->selector_hidden().type == extra_type &&
                 files->selector_hidden().in == 6656 &&
                 files->selector_hidden().out == 256,
             "DFlash-2 rank and codebooks");
@@ -198,22 +201,21 @@ void TestReal() {
   }
   for (std::size_t i = 0; i < files->blocks().size(); ++i) {
     const auto& b = files->blocks()[i];
-    const auto value_type = c.dflash2 ? GgmlType::kQ4_K : GgmlType::kQ6_K;
+    const auto value_type = c.dflash2 ? main_type : GgmlType::kQ6_K;
     if (c.dflash2) {
       for (const auto* base : {&b.attn_conv_base, &b.ffn_conv_base})
         Require(base->type == GgmlType::kF32 && base->bytes == 6656 * 2 * 2 * 4,
                 "DFlash-2 input/output convolution bases");
       for (const auto* proj : {&b.attn_conv_proj, &b.ffn_conv_proj})
-        Require(proj->type == GgmlType::kBF16 && proj->in == 6656 &&
-                    proj->out == 1664,
-                "DFlash-2 convolution projection");
+        Require(
+            proj->type == extra_type && proj->in == 6656 && proj->out == 1664,
+            "DFlash-2 convolution projection");
     }
-    Require(
-        b.attn_q.type == GgmlType::kQ4_K && b.attn_k.type == GgmlType::kQ4_K &&
-            b.attn_output.type == GgmlType::kQ4_K &&
-            b.attn_v.type == value_type && b.ffn_gate.type == GgmlType::kQ4_K &&
-            b.ffn_up.type == GgmlType::kQ4_K && b.ffn_down.type == value_type,
-        "block " + std::to_string(i) + " tensor types");
+    Require(b.attn_q.type == main_type && b.attn_k.type == main_type &&
+                b.attn_output.type == main_type &&
+                b.attn_v.type == value_type && b.ffn_gate.type == main_type &&
+                b.ffn_up.type == main_type && b.ffn_down.type == value_type,
+            "block " + std::to_string(i) + " tensor types");
     Require(b.attn_q.out == 4096 && b.attn_k.out == 1024 &&
                 b.attn_v.out == 1024 && b.attn_output.in == 4096 &&
                 b.ffn_gate.out == 19968 && b.ffn_down.in == 19968 &&
@@ -221,7 +223,9 @@ void TestReal() {
             "block " + std::to_string(i) + " tensor shapes");
   }
   // Sum of the tensor sizes read independently from the released headers.
-  Require(files->tensor_bytes() == (c.dflash2 ? 1870902272ULL : 1618131968ULL),
+  Require(files->tensor_bytes() == (q8          ? 2946440192ULL
+                                    : c.dflash2 ? 1870902272ULL
+                                                : 1618131968ULL),
           "tensor bytes " + std::to_string(files->tensor_bytes()));
   std::cout << "released drafter: " << c.tensor_count << " tensors, "
             << files->tensor_bytes() << " bytes, block size " << c.block_size

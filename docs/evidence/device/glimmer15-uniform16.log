@@ -1,0 +1,7 @@
+gate/up bits equal 2.161992 ms 2.087451 ms
+down bits equal 2.319229 ms 2.230361 ms
+q/gate bits equal 0.546035 ms 0.526739 ms
+o bits equal 0.496502 ms 0.473939 ms
+k/v bits equal 0.123591 ms 0.115377 ms
+head bits equal 6.916268 ms 6.722682 ms
+Weighted projection time ratio 0.96321

@@ -11,10 +11,11 @@
 // windowed context, the target's head for the proposals).
 //
 // Muse Glimmer 1.5 adds DFlash-2 dynamic filters and a low-rank candidate
-// selector. Their BF16 weights stay on the device and use FP32 accumulation.
+// selector. Their BF16 or Q8_0 weights stay on the device and use FP32
+// accumulation.
 // See docs/DFLASH2.md for the graph and verification instructions.
 //
-// The Q4_K / Q6_K projections use the vendored Gufo K-quant kernel
+// The Q4_K / Q6_K / Q8_0 projections use the vendored Gufo K-quant kernel
 // (third_party/gufo-qwen-kernels, via gguf_ops::KQuantMatmul) on whole groups
 // of sixteen rows, or with narrow_rows at widths 4 and 8, plus 5 and 9
 // for Q4_K. A row's result is independent of the number of rows in a call.

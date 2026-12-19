@@ -8,8 +8,9 @@
 // kKQuantDistributedOutput and kCompact removed (IQ4_XS is not compiled
 // here; both are compile-time constants that are false for every format
 // kept); namespace muse_glimmer::gufo_kernels; includes. UniformQ4 selects
-// a verified constant-factor decode. Accumulation and reduction order are
-// unchanged.
+// a verified constant-factor decode. FullUniformTiles removes two tail
+// branches for 512-column tiles and uses the paired FMA schedule below.
+// Accumulation and reduction order are unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 
@@ -94,7 +95,8 @@ template<std::uint32_t WavesPerBlock, std::size_t Batch,
          std::uint32_t LogicalLanes = 32,
          bool DistributedOutput =
              kKQuantDistributedOutput<Batch, WType, HardwareWaveSize>,
-         bool FusedSwiGLU = false, bool Ragged = false, bool UniformQ4 = false>
+         bool FusedSwiGLU = false, bool Ragged = false, bool UniformQ4 = false,
+         bool FullUniformTiles = false>
 __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                            ? MinWaves * 32 / HardwareWaveSize
                                            : 1)) __global__
@@ -105,6 +107,9 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                              std::size_t wide_k,
                                              std::size_t valid_rows = 0) {
   static_assert(!UniformQ4 || WType == core::GgmlType::kQ4_K);
+  static_assert(!FullUniformTiles ||
+                (UniformQ4 && Batch == 16 && LogicalLanes == 32 &&
+                 TilesPerStage == 1 && TokensPerStep == 1));
   static_assert(TokensPerStep > 0 && Batch % TokensPerStep == 0);
   // Ragged launches stage zeros for, and never store, tokens at or beyond
   // valid_rows. Each token keeps its own partials, so real rows keep the bits
@@ -165,7 +170,8 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
 #pragma unroll
         for (Index vector = 0; vector < kVectorsPerSub; ++vector) {
           float4 value = {0.0F, 0.0F, 0.0F, 0.0F};
-          if (source_sub < num_sub && (!Ragged || token < valid_rows)) {
+          if ((FullUniformTiles || source_sub < num_sub) &&
+              (!Ragged || token < valid_rows)) {
             value = *reinterpret_cast<const float4*>(
                 x + (token * k) + (source_sub * kSubElems) + (vector * 4));
           }
@@ -190,7 +196,7 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
       for (Index tile = 0; tile < TilesPerStage; ++tile) {
         const Index slot = tile * 32 + lane;
         const Index sub = tile_base + phase * LogicalLanes + slot;
-        if (sub < num_sub) {
+        if (FullUniformTiles || sub < num_sub) {
           QuantSub16 decoded[RowsPerWave];
 #pragma unroll
           for (Index r = 0; r < RowsPerWave; ++r) {
@@ -219,11 +225,12 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
               __builtin_amdgcn_sched_barrier(0);
             }
             float dots[RowsPerWave][TokensPerStep] = {};
-            if constexpr (RowsPerWave == 4 && NarrowIndex &&
-                          ((WType == core::GgmlType::kQ5_K && Batch == 8 &&
-                            TokensPerStep == 1) ||
-                           (WType == core::GgmlType::kQ4_K && Batch == 4 &&
-                            TilesPerStage == 2 && TokensPerStep == 4))) {
+            if constexpr (FullUniformTiles ||
+                          (RowsPerWave == 4 && NarrowIndex &&
+                           ((WType == core::GgmlType::kQ5_K && Batch == 8 &&
+                             TokensPerStep == 1) ||
+                            (WType == core::GgmlType::kQ4_K && Batch == 4 &&
+                             TilesPerStage == 2 && TokensPerStep == 4)))) {
               // Convert each row's four coefficients before its dependent FMAs.
               // This schedule helps batch-eight Q5 and batch-four Q4 FFNs;
               // each output retains the scalar dot product's accumulation

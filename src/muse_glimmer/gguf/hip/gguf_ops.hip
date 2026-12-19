@@ -202,6 +202,17 @@ __global__ void RopeNormKernel(float* values, std::size_t heads,
   }
 }
 
+// [tile][KV head][8-channel group][position within tile][channel].
+// The score lanes for consecutive positions read adjacent groups of four
+// half2s. Values remain row-major as their lanes read consecutive channels.
+template<bool Draft>
+__device__ unsigned KeyOffset(unsigned position, unsigned channel) {
+  constexpr unsigned tile = Draft ? kDraftKeyTile : kTargetKeyTile;
+  constexpr unsigned width = (Draft ? 8 : 2) * 128;
+  return (position / tile) * (tile * width) + (channel / 8) * (tile * 8) +
+         (position % tile) * 8 + channel % 8;
+}
+
 // One wave per 128-channel head. The four values per lane are 32
 // channels apart. Reduce 64 and 32 apart first, then 16 through 1,
 // in exactly the same tree as HeadRmsNormKernel's double reduction.
@@ -211,7 +222,7 @@ __global__ void PrepareHeads128Kernel(float* q, const float* k, const float* v,
                                       const float* k_weight, __half* k_cache,
                                       __half* v_cache, std::size_t start,
                                       float eps, const float* cosines,
-                                      const float* sines) {
+                                      const float* sines, bool tiled_keys) {
   const unsigned lane = threadIdx.x;
   const bool key = blockIdx.y >= 32;
   const unsigned head = key ? blockIdx.y - 32 : blockIdx.y;
@@ -245,7 +256,11 @@ __global__ void PrepareHeads128Kernel(float* q, const float* k, const float* v,
     }
     if (key) {
       const auto index = (pos * 2 + head) * 128 + col;
-      k_cache[index] = __float2half_rn(normalized);
+      const auto key_index =
+          tiled_keys
+              ? KeyOffset<false>(static_cast<unsigned>(pos), head * 128 + col)
+              : index;
+      k_cache[key_index] = __float2half_rn(normalized);
       v_cache[index] = __float2half_rn(v[base + col]);
     } else {
       q[base + col] = normalized;
@@ -255,7 +270,8 @@ __global__ void PrepareHeads128Kernel(float* q, const float* k, const float* v,
 
 __global__ void WriteKvKernel(const float* k, const float* v, void* k_cache,
                               void* v_cache, std::size_t count,
-                              std::size_t offset, bool fp32) {
+                              std::size_t offset, bool fp32,
+                              unsigned tiled_width) {
   const std::size_t i =
       (static_cast<std::size_t>(blockIdx.y) * gridDim.x + blockIdx.x) *
           blockDim.x +
@@ -266,7 +282,13 @@ __global__ void WriteKvKernel(const float* k, const float* v, void* k_cache,
     static_cast<float*>(k_cache)[offset + i] = k[i];
     static_cast<float*>(v_cache)[offset + i] = v[i];
   } else {
-    static_cast<__half*>(k_cache)[offset + i] = __float2half_rn(k[i]);
+    auto key_index = offset + i;
+    if (tiled_width) {
+      const auto j = static_cast<unsigned>(key_index);
+      key_index = tiled_width == 1024 ? KeyOffset<true>(j / 1024, j % 1024)
+                                      : KeyOffset<false>(j / 256, j % 256);
+    }
+    static_cast<__half*>(k_cache)[key_index] = __float2half_rn(k[i]);
     static_cast<__half*>(v_cache)[offset + i] = __float2half_rn(v[i]);
   }
 }
@@ -434,7 +456,7 @@ __device__ __forceinline__ __half2 LoadPair(const KvGroup* cache,
   return __floats2half2_rn(((byte & 15u) + z) * d, ((byte >> 4) + z) * d);
 }
 
-template<bool Draft, class Cache>
+template<bool Draft, bool Tiled = false, class Cache>
 __global__ void Attention128Kernel(const float* q, const Cache* k,
                                    const Cache* v, float* out,
                                    std::size_t start, std::size_t window,
@@ -453,20 +475,32 @@ __global__ void Attention128Kernel(const float* q, const Cache* k,
   const unsigned head = blockIdx.y / (32 / kv_heads);
   query[t] = q[offset + t];
   query[t + 64] = q[offset + t + 64];
+  if constexpr (Tiled)
+    __syncthreads();
   float m = -INFINITY, sum = 0, acc0 = 0, acc1 = 0;
   for (std::size_t tile = first; tile <= last; tile += kTile) {
     const unsigned count = last + 1 - tile < kTile ? last + 1 - tile : kTile;
     const auto base = tile * stride + head * 64 + t;
+    if constexpr (!Tiled) {
 #pragma unroll 8
-    for (unsigned i = 0; i < count; ++i)
-      keys[i * kKeyStride + t] = LoadPair(k, base + i * stride);
-    __syncthreads();
+      for (unsigned i = 0; i < count; ++i)
+        keys[i * kKeyStride + t] = LoadPair(k, base + i * stride);
+      __syncthreads();
+    }
     float s = -INFINITY;
     if (t < count) {
       float dot = 0;
-#pragma unroll 8
+#pragma clang loop unroll_count(Tiled ? 16 : 8)
       for (unsigned d = 0; d < 64; ++d) {
-        const float2 pair = __half22float2(keys[t * kKeyStride + d]);
+        __half2 packed;
+        if constexpr (Tiled) {
+          const auto index = KeyOffset<Draft>(static_cast<unsigned>(tile) + t,
+                                              head * 128 + 2 * d);
+          packed = k[index / 2];
+        } else {
+          packed = keys[t * kKeyStride + d];
+        }
+        const float2 pair = __half22float2(packed);
         dot += query[2 * d] * pair.x;
         dot += query[2 * d + 1] * pair.y;
       }
@@ -489,8 +523,8 @@ __global__ void Attention128Kernel(const float* q, const Cache* k,
     acc0 = acc0 * alpha + weighted0;
     acc1 = acc1 * alpha + weighted1;
     m = next;
-    // The next tile writes only keys before its first barrier. Both waves
-    // have finished reading those keys by the scores barrier above.
+    // Both waves finish consuming keys before the scores barrier. The next
+    // tile cannot overwrite probabilities before its own scores barrier.
   }
   out[offset + 2 * t] = acc0 / sum;
   out[offset + 2 * t + 1] = acc1 / sum;
@@ -781,29 +815,34 @@ void PrepareHeads128(float* q, const float* k, const float* v,
                      const float* q_weight, const float* k_weight,
                      void* k_cache, void* v_cache, std::size_t rows,
                      std::size_t start, float eps, const float* cosines,
-                     const float* sines, hipStream_t stream) {
+                     const float* sines, hipStream_t stream, bool tiled_keys) {
   if (!rows)
     return;
   const dim3 grid(rows, 34);
   auto* kc = static_cast<__half*>(k_cache);
   auto* vc = static_cast<__half*>(v_cache);
   if (cosines)
-    PrepareHeads128Kernel<true><<<grid, 32, 0, stream>>>(
-        q, k, v, q_weight, k_weight, kc, vc, start, eps, cosines, sines);
+    PrepareHeads128Kernel<true>
+        <<<grid, 32, 0, stream>>>(q, k, v, q_weight, k_weight, kc, vc, start,
+                                  eps, cosines, sines, tiled_keys);
   else
-    PrepareHeads128Kernel<false><<<grid, 32, 0, stream>>>(
-        q, k, v, q_weight, k_weight, kc, vc, start, eps, nullptr, nullptr);
+    PrepareHeads128Kernel<false>
+        <<<grid, 32, 0, stream>>>(q, k, v, q_weight, k_weight, kc, vc, start,
+                                  eps, nullptr, nullptr, tiled_keys);
   CheckLaunch("target head norms, rotation and cache write");
 }
 
 void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
              std::size_t rows, std::size_t width, std::size_t start, bool fp32,
-             hipStream_t stream) {
+             hipStream_t stream, bool tiled_keys) {
   const auto count = rows * width;
   if (!count)
     return;
+  if (tiled_keys && (fp32 || (width != 256 && width != 1024)))
+    throw std::invalid_argument("Muse-Glimmer unsupported tiled key cache");
   WriteKvKernel<<<PointGrid(count), kPointThreads, 0, stream>>>(
-      k, v, k_cache, v_cache, count, start * width, fp32);
+      k, v, k_cache, v_cache, count, start * width, fp32,
+      tiled_keys ? static_cast<unsigned>(width) : 0U);
   CheckLaunch("write kv");
 }
 
@@ -826,6 +865,24 @@ void GlobalKvAttention(const float* q, const void* keys, const void* values,
       q, static_cast<const KvGroup*>(keys), static_cast<const KvGroup*>(values),
       out, start, 0, scale, 0);
   CheckLaunch("global Q4 KV attention");
+}
+
+void TiledAttention128(const float* q, const void* keys, const void* values,
+                       float* out, std::size_t rows, std::size_t start,
+                       std::size_t window, float scale, hipStream_t stream,
+                       std::optional<std::size_t> block_end) {
+  if (!rows)
+    return;
+  const dim3 grid(static_cast<unsigned>(rows), 32);
+  const auto* k = static_cast<const __half2*>(keys);
+  const auto* v = static_cast<const __half2*>(values);
+  if (block_end)
+    Attention128Kernel<true, true><<<grid, kTile, 0, stream>>>(
+        q, k, v, out, start, window, scale, *block_end);
+  else
+    Attention128Kernel<false, true>
+        <<<grid, kTile, 0, stream>>>(q, k, v, out, start, window, scale, 0);
+  CheckLaunch("tiled FP16 attention");
 }
 
 bool TryAttention128(const float* q, const void* k_cache, const void* v_cache,
@@ -975,7 +1032,7 @@ void CheckKQuantShape(QuantType type, std::size_t m, std::size_t k) {
 
 void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
                   std::size_t m, std::size_t k, std::size_t rows, bool grouped,
-                  hipStream_t stream) {
+                  hipStream_t stream, bool uniform_q4) {
   CheckKQuantShape(type, m, k);
   if (rows % gguf_plan::kGroupRows)
     throw std::invalid_argument(
@@ -985,8 +1042,12 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   while (done < rows) {
     const bool four = grouped && rows - done >= 4 * gguf_plan::kGroupRows;
     const std::size_t groups = four ? 4 : 1;
-    kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m, m,
-                                  k, stream, groups);
+    if (uniform_q4 && type == QuantType::kQ4_K)
+      kq::LaunchUniformQ4Wave64(w, x + done * k, y + done * m, m, k, stream,
+                                groups);
+    else
+      kq::LaunchKQuantSixteenWave64(kernel_type, w, x + done * k, y + done * m,
+                                    m, k, stream, groups);
     CheckLaunch("k-quant product");
     done += groups * gguf_plan::kGroupRows;
   }
@@ -1017,17 +1078,10 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow, type);
   if (width == 1)
     return Gemv(type, w, x, y, m, k, stream);
-  if (route.uniform_q4 && type == QuantType::kQ4_K && route.grouped &&
-      gguf_plan::PaddedRows(rows) == 64) {
-    CheckKQuantShape(type, m, k);
-    kq::LaunchUniformQ4Wave64(w, x, y, m, k, stream);
-    CheckLaunch("uniform Q4_K product");
-    return;
-  }
   if (width < gguf_plan::kGroupRows)
     return KQuantRows(type, w, x, y, m, k, width, stream);
   KQuantMatmul(type, w, x, y, m, k, gguf_plan::PaddedRows(rows), route.grouped,
-               stream);
+               stream, route.uniform_q4);
 }
 // ---- end M4 (verify) ----
 

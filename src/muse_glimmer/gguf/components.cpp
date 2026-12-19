@@ -169,6 +169,24 @@ const char* ModelIdFor(const QuantCensus& census) {
   return kModelIdOther;
 }
 
+// The two 1.5 Q4 releases both store 418 matrices with GGML type 12.
+// Use the embedded model name to disambiguate them even after a rename.
+// Identity here selects a display name. Integrity is checked by the lock.
+const char* ModelIdFor15(const QuantCensus& census, std::size_t tensors,
+                         std::string_view name) {
+  if (tensors != 731)
+    return kModelIdOther;
+  if (name == "Muse-Glimmer-1.5-30B") {
+    if (census.q4_k == 418)
+      return kModelId15UD;
+    if (census.q8_0 == 418)
+      return kModelId15Q8;
+  }
+  if (name == "Muse Glimmer 1.5 30B INT4 (Q4_K)" && census.q4_k == 418)
+    return kModelId15;
+  return kModelIdOther;
+}
+
 ModelInfo ReadModelInfo(const fs::path& file) {
   std::string error;
   const auto reader = Open(file, &error);
@@ -187,6 +205,9 @@ ModelInfo ReadModelInfo(const fs::path& file) {
   for (const auto& tensor : reader->GetTensors()) {
     info.tensor_bytes += tensor.size_bytes;
     switch (static_cast<std::uint32_t>(tensor.type)) {
+      case 8:
+        ++info.census.q8_0;
+        break;
       case 12:
         ++info.census.q4_k;
         break;
@@ -205,12 +226,10 @@ ModelInfo ReadModelInfo(const fs::path& file) {
       reader->GetMetadataStringArray("tokenizer.ggml.tokens").size();
   info.context_length = static_cast<std::size_t>(
       reader->GetMetadataUint64("muse-glimmer.context_length").value_or(0));
-  // 1.5 has the same architecture key as 1.0. Only Meta's uniform
-  // Q4_K layout gets the released id, never a mixed third-party quant.
   if (info.context_length == kContext15) {
-    info.model_id = info.census.q4_k == 418 && info.tensor_count == 731
-                        ? kModelId15
-                        : kModelIdOther;
+    info.model_id =
+        ModelIdFor15(info.census, info.tensor_count,
+                     reader->GetMetadataString("general.name").value_or(""));
   } else {
     info.model_id = ModelIdFor(info.census);
   }
@@ -283,16 +302,32 @@ Components Discover(const ComponentRequest& request) {
 
   Components result;
   result.model = ReadModelInfo(main);
-  if (request.dflash)
-    result.dflash =
-        RequireFile(*request.dflash, FileKind::kDrafter, "--muse-dflash");
-  else
-    result.dflash = FindBeside(directory, FileKind::kDrafter, main);
-  if (request.mmproj)
-    result.mmproj =
-        RequireFile(*request.mmproj, FileKind::kProjector, "--muse-mmproj");
-  else
-    result.mmproj = FindBeside(directory, FileKind::kProjector, main);
+  // The Unsloth repository contains multiple companion files. Prefer the
+  // published pair for a recognized target, including the nested Q8 drafter.
+  // Explicit component options always win. Keep header-based discovery for
+  // renamed files and the usual ambiguity check for other layouts.
+  const auto companion = [&](const std::optional<std::string>& option,
+                             FileKind kind, const char* flag) {
+    if (option)
+      return std::optional{RequireFile(*option, kind, flag)};
+    const bool q8 = result.model.model_id == kModelId15Q8;
+    if (q8 || result.model.model_id == kModelId15UD) {
+      const bool draft = kind == FileKind::kDrafter;
+      const std::string name = std::string(draft ? "dflash-" : "mmproj-") +
+                               "Muse-Glimmer-1.5-30B-" +
+                               (q8 ? "Q8_0.gguf" : "Q4_K_M.gguf");
+      auto file = directory / name;
+      if (draft && q8 && fs::is_regular_file(directory / "dflash" / name))
+        file = directory / "dflash" / name;
+      if (fs::is_regular_file(file))
+        return std::optional{RequireFile(file.string(), kind, flag)};
+    }
+    return FindBeside(directory, kind, main);
+  };
+  result.dflash =
+      companion(request.dflash, FileKind::kDrafter, "--muse-dflash");
+  result.mmproj =
+      companion(request.mmproj, FileKind::kProjector, "--muse-mmproj");
   if (result.mmproj && ReadHeader(*result.mmproj).projector15 !=
                            (result.model.context_length == kContext15))
     throw std::invalid_argument(

@@ -18,16 +18,53 @@ static_assert(sizeof(Q4) == 144);
 __device__ __forceinline__ int Dot4(unsigned a, unsigned b, int c) {
   return __builtin_amdgcn_sudot4(false, a, true, b, c, false);
 }
+// Match RmsNormKernel's 256 FP64 partial sums of FP32 squares. Each wave
+// repeats the same block reduction: offsets 128, 64 and 32 in registers,
+// then 16 through 1 with lane exchanges. This needs just one LDS barrier.
+template<int K>
+__device__ __forceinline__ float NormScale(const float* x, float eps) {
+  static_assert(K % 256 == 0);
+  const int t = threadIdx.x;
+  double sum = 0;
+#pragma unroll
+  for (int i = 0; i < K; i += 256)
+    sum += double(x[t + i] * x[t + i]);
+  __shared__ double scratch[256];
+  scratch[t] = sum;
+  __syncthreads();
+  double parts[8];
+#pragma unroll
+  for (int i = 0; i < 8; ++i)
+    parts[i] = scratch[(t % 32) + 32 * i];
+#pragma unroll
+  for (int offset = 4; offset; offset /= 2) {
+#pragma unroll
+    for (int j = 0; j < offset; ++j)
+      parts[j] += parts[j + offset];
+  }
+  sum = parts[0];
+#pragma unroll
+  for (int offset = 16; offset; offset /= 2)
+    sum += __shfl_xor(sum, offset);
+  return 1.0F / sqrtf(float(sum / double(K)) + eps);
+}
+
 // One workgroup computes a single token's scale. Keep input floats in
 // registers while the waves reduce max(abs(x)). Eight sums per 256 inputs
 // match the low/high nibble pairs consumed by the corresponding dot lanes.
-template<int K, int T = 512>
+template<int K, int T = 512, bool Normalize = false>
 __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
-                      int* __restrict__ sums, float* __restrict__ scales) {
+                      float* __restrict__ sums, float* __restrict__ scales,
+                      bool panel = false,
+                      const float* __restrict__ weight = nullptr,
+                      float eps = 0.F) {
   const int b = blockIdx.x, t = threadIdx.x;
   x += b * K;
-  x8 += b * K / 4;
-  sums += b * K / 32;
+  float inv = 1.F;
+  if constexpr (Normalize) {
+    static_assert(T == 256);
+    inv = NormScale<K>(x, eps);
+  }
   float m = 0;
   constexpr int n = (K + 4 * T - 1) / (4 * T);
   float4 values[n];
@@ -36,6 +73,15 @@ __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
     const int i = t + r * T;
     float4 v = (i < K / 4) ? reinterpret_cast<const float4*>(x)[i]
                            : float4{0, 0, 0, 0};
+    if constexpr (Normalize) {
+      if (i < K / 4) {
+        const auto w = reinterpret_cast<const float4*>(weight)[i];
+        v.x = (v.x * inv) * w.x;
+        v.y = (v.y * inv) * w.y;
+        v.z = (v.z * inv) * w.z;
+        v.w = (v.w * inv) * w.w;
+      }
+    }
     m = fmaxf(
         m, fmaxf(fmaxf(fabsf(v.x), fabsf(v.y)), fmaxf(fabsf(v.z), fabsf(v.w))));
     values[r] = v;
@@ -65,13 +111,20 @@ __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
         q = max(-127, min(127, q));
         code |= (unsigned(q) & 255u) << (a * 8);
       }
-      x8[i] = code;
+      // Dot4 reads row-major codes. WMMA reads a tile of 16 tokens
+      // interleaved by 16-byte packets. Write the requested layout once.
+      const int packet = ((b / 16) * (K / 16) + i / 4) * 16 + b % 16;
+      x8[panel ? packet * 4 + i % 4 : b * (K / 4) + i] = code;
       int sum = Dot4(0x01010101u, code, 0);
       sum += __shfl_xor(sum, 1);
       sum += __shfl_xor(sum, 2);
       sum += __shfl_xor(sum, 8);
-      if (!(t & 11))
-        sums[(i / 16) * 2 + (i / 4) % 2] = sum;
+      if (!(t & 11)) {
+        const int slice = (i / 16) * 2 + (i / 4) % 2;
+        const int slot = ((b / 16) * (K / 32) + slice) * 16 + b % 16;
+        // A sum of 32 INT8 codes is exactly representable in FP32.
+        sums[panel ? slot : b * (K / 32) + slice] = float(sum);
+      }
     }
   }
 }
@@ -82,7 +135,7 @@ __global__ void quant(const float* __restrict__ x, uint32_t* __restrict__ x8,
 template<int B, int R>
 __global__ __launch_bounds__(128) void dot(const Q4* __restrict__ w,
                                            const uint32_t* __restrict__ x8,
-                                           const int* __restrict__ sums,
+                                           const float* __restrict__ sums,
                                            const float* __restrict__ scales,
                                            float* __restrict__ out, int M,
                                            int K) {
@@ -97,7 +150,7 @@ __global__ __launch_bounds__(128) void dot(const Q4* __restrict__ w,
     for (int r = 0; r < R; r++) {
       auto& blk = w[(row + r) * groups + g];
       ww[r] = reinterpret_cast<const uint4*>(blk.qs)[lg];
-      d[r] = float(blk.d);
+      d[r] = float(blk.d) * (blk.scales[0] & 63u);
       mn[r] = float(blk.dmin) * (blk.scales[4] & 63u);
     }
 #pragma unroll
@@ -106,7 +159,7 @@ __global__ __launch_bounds__(128) void dot(const Q4* __restrict__ w,
       const int p = tile * 16 + (lg / 2) * 4 + lg % 2;
       const uint4 lo = reinterpret_cast<const uint4*>(x8)[p];
       const uint4 hi = reinterpret_cast<const uint4*>(x8)[p + 2];
-      const float sum = float(sums[tile * 8 + lg]);
+      const float sum = sums[tile * 8 + lg];
 #pragma unroll
       for (int r = 0; r < R; r++) {
         const uint4 a = ww[r];

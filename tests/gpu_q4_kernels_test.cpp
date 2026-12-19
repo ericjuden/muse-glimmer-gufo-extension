@@ -46,6 +46,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -348,8 +349,8 @@ Widths Matrix(const std::string& label, const GgufTensor& t,
   // K2 of the GEMV route against the same double-precision oracle (row 0).
   const std::vector<double> want_row0(want.begin(), want.begin() + m);
   const double gemv_k2 = RelL2(gemv, want_row0);
-  Expect(gemv_k2 <= kK2, label + ": GEMV K2 relative L2 " +
-                             std::to_string(gemv_k2));
+  Expect(gemv_k2 <= kK2,
+         label + ": GEMV K2 relative L2 " + std::to_string(gemv_k2));
   Expect(grouped_same, label + ": grouped bits differ from single launches");
   Expect(gemv_same, label + ": GEMV bits differ from the sixteen-row kernel");
   std::printf(
@@ -418,12 +419,14 @@ void AttentionShape(bool draft) {
   const auto values = Input(positions, width, 355);
   Device q(queries.size() * sizeof(float)), k(keys.size() * sizeof(float)),
       v(values.size() * sizeof(float)), out(64 * hidden * sizeof(float));
-  Device kc(keys.size() * 2), vc(values.size() * 2);
+  Device kc(keys.size() * 2), vc(values.size() * 2), tiled(keys.size() * 2);
   q.Put(queries.data(), queries.size() * sizeof(float));
   k.Put(keys.data(), keys.size() * sizeof(float));
   v.Put(values.data(), values.size() * sizeof(float));
   gguf_ops::WriteKv(k.f(), v.f(), kc.data(), vc.data(), positions, width, 0,
                     false, nullptr);
+  gguf_ops::WriteKv(k.f(), v.f(), tiled.data(), vc.data(), positions, width, 0,
+                    false, nullptr, true);
   const auto run = [&](std::size_t rows, std::size_t first, std::size_t window,
                        bool time) {
     const auto launch = [&](bool reference) {
@@ -449,14 +452,27 @@ void AttentionShape(bool draft) {
                                         std::to_string(first) + ", rows " +
                                         std::to_string(rows) + ", window " +
                                         std::to_string(window));
+    const auto transposed = [&] {
+      gguf_ops::TiledAttention128(
+          q.f(), tiled.data(), vc.data(), out.f(), rows, first, window,
+          1.F / std::sqrt(float(dim)), nullptr,
+          draft ? std::optional(first + rows - 1) : std::nullopt);
+    };
+    Hip(hipMemset(out.data(), 0, rows * hidden * sizeof(float)),
+        "clear output");
+    transposed();
+    Expect(SameBits(expected, out.Get<float>(rows * hidden)),
+           "tiled attention at " + std::to_string(first) + ", rows " +
+               std::to_string(rows) + ", window " + std::to_string(window));
     if (time) {
       const auto baseline = Milliseconds([&] { launch(true); });
       const auto current = Milliseconds([&] { launch(false); });
+      const auto packed = Milliseconds(transposed);
       std::printf(
           "attention rows %2zu start %4zu window %4zu: generic %.4f ms, "
-          "paired %.4f ms, %.2fx\n",
-          rows, first, window, baseline, current,
-          baseline / std::max(current, 1e-9));
+          "paired %.4f ms, tiled %.4f ms, %.2fx over paired\n",
+          rows, first, window, baseline, current, packed,
+          current / std::max(packed, 1e-9));
     }
   };
   run(1, 0, 0, false);
@@ -469,6 +485,22 @@ void AttentionShape(bool draft) {
   run(16, 4080, 2048, true);
   if (!draft)
     run(64, 4032, 0, true);
+  // Truncate a speculative block and overwrite its suffix across a key
+  // tile boundary. A shorter second append must not read the rejected tail.
+  for (const std::size_t start : {63, 2046, 4093}) {
+    const auto rows = std::min<std::size_t>(16, positions - start);
+    const auto rewrite = [&](std::size_t begin, std::size_t n,
+                             std::size_t source) {
+      for (bool packed : {false, true})
+        gguf_ops::WriteKv(k.f() + source * width, v.f() + source * width,
+                          packed ? tiled.data() : kc.data(), vc.data(), n,
+                          width, begin, false, nullptr, packed);
+    };
+    rewrite(start, rows, 128);
+    run(rows, start, 2048, false);
+    rewrite(start + 1, rows - 2, 512);
+    run(rows - 2, start + 1, 2048, false);
+  }
 }
 
 // The target adds a weighted, normalized branch to the residual twice per
@@ -516,22 +548,28 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
   for (std::size_t i = 0; i < bytes.size(); i += 144) {
     auto* b = bytes.data() + i;
     // Vary FP16 mantissas so changing the order of addition matters.
-    // Exercise every possible six-bit minimum factor.
+    // Exercise every six-bit scale and minimum factor, including the
+    // non-unit scales used by Unsloth UD-Q4_K_XL.
     b[0] = static_cast<std::uint8_t>(i / 144 * 173);
     b[1] = 0x20;
     b[2] = static_cast<std::uint8_t>(i / 144 * 23);
     b[3] = 0x14;
+    const auto factor = (i / 144 * 37 + 1) % 64;
     const auto minimum = (i / 144) % 64;
     for (int j = 0; j < 4; ++j) {
-      b[4 + j] = 1;
+      b[4 + j] = factor | ((factor & 48) << 2);
       b[8 + j] = minimum | ((minimum & 48) << 2);
-      b[12 + j] = 1 | ((minimum & 15) << 4);
+      b[12 + j] = (factor & 15) | ((minimum & 15) << 4);
     }
     for (int j = 16; j < 144; ++j) {
       seed = seed * 1664525u + 1013904223u;
       b[j] = static_cast<std::uint8_t>(seed >> 24);
     }
   }
+  // A partial K tile must fall back even if a caller requests the fast
+  // schedule. A deliberately different factor makes a missed guard visible.
+  if (k % 512)
+    bytes[4] ^= 1;
   Device weights(bytes.size()), x(n * k * sizeof(float)),
       y(n * m * sizeof(float));
   weights.Put(bytes.data(), bytes.size());
@@ -539,7 +577,7 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
   auto uniform = [&] {
     return w4a8::HasUniformGroups(std::span(&w, 1), nullptr);
   };
-  Expect(uniform(), "rejected uniform Q4_K blocks");
+  Expect(uniform() == (k % 512 == 0), "unexpected Q4_K scan result");
 
   auto values = Input(n, k, 9753);
   // One scale exactly 1, with ties on both sides of zero. Also cover
@@ -551,7 +589,7 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     values[3 * k + j] *= 12.25F;
   }
   x.Put(values.data(), values.size() * sizeof(float));
-  for (std::size_t rows : {49, 64}) {
+  for (std::size_t rows : {10, 16, 17, 32, 48, 49, 64}) {
     auto fp32 = [&](bool specialized) {
       Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
           "poison FP32 output");
@@ -562,6 +600,24 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     };
     Expect(SameBits(fp32(false), fp32(true)),
            "uniform FP32 Q4_K differs at width " + std::to_string(rows));
+  }
+  if (k % 512)
+    return;
+  if (k > w4a8::Workspace::kMaxWidth) {
+    // DFlash-2 fc consumes five concatenated hidden rows. Its weights
+    // support the exact FP32 decoder only.
+    auto other = w;
+    other.type = QuantType::kQ6_K;
+    Expect(!w4a8::HasUniformGroups(std::span(&other, 1), nullptr),
+           "accepted a non-Q4 drafter projection");
+    bool refused = false;
+    try {
+      input.Project(w, y.f(), nullptr);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    Expect(refused, "W4A8 accepted the wider drafter matrix");
+    return;
   }
   for (std::size_t r = 0; r < n; ++r) {
     auto* row = values.data() + r * k;
@@ -617,12 +673,48 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
            "W4A8 WMMA vs dot4 at token " + std::to_string(row));
   }
 
+  if (k == 6656) {
+    // Preserve the original separate norm + pack across dot4, partial
+    // panels, full panels and every chunk tail.
+    constexpr float eps = 1e-5F;
+    const auto norm_weight = Input(1, k, 4879);
+    Device scale(k * sizeof(float)), normalized(n * k * sizeof(float));
+    scale.Put(norm_weight.data(), k * sizeof(float));
+    gguf_ops::RmsNorm(x.f(), scale.f(), normalized.f(), n, k, eps, nullptr);
+    input.Prepare(normalized.f(), n, k, nullptr);
+    input.Project(w, y.f(), nullptr);
+    const auto separate = y.Get<float>(n * m);
+    for (std::size_t rows = 1; rows <= n; ++rows) {
+      Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
+          "poison fused output");
+      input.Prepare(x.f(), rows, k, nullptr, scale.f(), eps);
+      input.Project(w, y.f(), nullptr);
+      const auto fused = y.Get<float>(rows * m);
+      Expect(std::memcmp(fused.data(), separate.data(),
+                         fused.size() * sizeof(float)) == 0,
+             "W4A8 fused RMS norm differs at " + std::to_string(rows));
+    }
+  }
+
+  // The upper two bits of a factor in groups 4..7 live in the first
+  // eight bytes of scales. Reject changes to either half of a factor.
+  auto* last = bytes.data() + bytes.size() - 144;
   for (const int offset : {4, 8, 15}) {
-    auto& byte = bytes[bytes.size() - 144 + offset];
-    byte ^= 1;
+    for (const int mask : {1, 0x40}) {
+      last[offset] ^= mask;
+      weights.Put(bytes.data(), bytes.size());
+      Expect(!uniform(), "accepted nonuniform last Q4_K block");
+      last[offset] ^= mask;
+    }
+  }
+  for (const int offset : {0, 2}) {
+    const auto lo = last[offset], hi = last[offset + 1];
+    last[offset] = 0;
+    last[offset + 1] = offset == 0 ? 0x7c : 0x7e;  // +Inf or NaN
     weights.Put(bytes.data(), bytes.size());
-    Expect(!uniform(), "accepted nonuniform last Q4_K block");
-    byte ^= 1;
+    Expect(!uniform(), "accepted nonfinite last Q4_K block");
+    last[offset] = lo;
+    last[offset + 1] = hi;
   }
 }
 
@@ -645,7 +737,7 @@ int W4A8Test() {
   }
   w4a8::Workspace input;
   input.Allocate(nullptr);
-  for (const auto width : {4096, 6656, 19968})
+  for (const auto width : {768, 4096, 6656, 19968, 33280})
     W4A8Shape(input, width);
   return failures ? 1 : 0;
 }
@@ -728,7 +820,9 @@ int GlobalKvTest() {
 }
 
 void FusedHeadsTest(std::size_t rows, bool rotate) {
-  constexpr std::size_t start = 39;
+  constexpr std::size_t start = 63;
+  constexpr auto tile = gguf_ops::kTargetKeyTile;
+  const auto capacity = (start + rows + tile - 1) / tile * tile;
   constexpr float eps = 1e-5F;
   const auto queries = Input(rows, 4096, 618);
   const auto keys = Input(rows, 256, 309);
@@ -738,7 +832,7 @@ void FusedHeadsTest(std::size_t rows, bool rotate) {
   const auto cosines = Input(start + rows, 64, 483);
   const auto sines = Input(start + rows, 64, 821);
   Device q(rows * 4096 * 4), k(rows * 256 * 4), v(rows * 256 * 4), qweight(512),
-      kweight(512), kc((start + rows) * 512), vc((start + rows) * 512),
+      kweight(512), kc(capacity * 512), vc(capacity * 512),
       c(cosines.size() * 4), s(sines.size() * 4);
   v.Put(values.data(), values.size() * 4);
   qweight.Put(qw.data(), 512);
@@ -748,8 +842,8 @@ void FusedHeadsTest(std::size_t rows, bool rotate) {
   const auto reset = [&] {
     q.Put(queries.data(), queries.size() * 4);
     k.Put(keys.data(), keys.size() * 4);
-    Hip(hipMemset(kc.data(), 0xa5, (start + rows) * 512), "clear key cache");
-    Hip(hipMemset(vc.data(), 0xa5, (start + rows) * 512), "clear value cache");
+    Hip(hipMemset(kc.data(), 0xa5, capacity * 512), "clear key cache");
+    Hip(hipMemset(vc.data(), 0xa5, capacity * 512), "clear value cache");
   };
   const auto separate = [&] {
     gguf_ops::HeadRmsNorm(q.f(), qweight.f(), rows, 32, 128, 4096, eps,
@@ -770,13 +864,28 @@ void FusedHeadsTest(std::size_t rows, bool rotate) {
   reset();
   separate();
   const auto expected = q.Get<float>(queries.size());
-  const auto k0 = kc.Get<std::uint16_t>((start + rows) * 256);
-  const auto v0 = vc.Get<std::uint16_t>((start + rows) * 256);
+  const auto k0 = kc.Get<std::uint16_t>(capacity * 256);
+  const auto v0 = vc.Get<std::uint16_t>(capacity * 256);
   reset();
   fused();
   Expect(SameBits(expected, q.Get<float>(queries.size())), "fused query heads");
   Expect(k0 == kc.Get<std::uint16_t>(k0.size()), "fused keys");
   Expect(v0 == vc.Get<std::uint16_t>(v0.size()), "fused values");
+  reset();
+  gguf_ops::PrepareHeads128(q.f(), k.f(), v.f(), qweight.f(), kweight.f(),
+                            kc.data(), vc.data(), rows, start, eps,
+                            rotate ? c.f() : nullptr, rotate ? s.f() : nullptr,
+                            nullptr, true);
+  std::vector<std::uint16_t> tiled;
+  tiled.reserve(k0.size());
+  for (std::size_t base = 0; base < capacity; base += tile)
+    for (std::size_t col = 0; col < 256; col += 8)
+      for (std::size_t row = base; row < base + tile; ++row)
+        for (std::size_t j = 0; j < 8; ++j)
+          tiled.push_back(k0[row * 256 + col + j]);
+  Expect(tiled == kc.Get<std::uint16_t>(tiled.size()), "fused tiled keys");
+  Expect(v0 == vc.Get<std::uint16_t>(v0.size()), "tiled values");
+  Expect(SameBits(expected, q.Get<float>(queries.size())), "tiled queries");
   const auto before = Milliseconds(separate);
   const auto after = Milliseconds(fused);
   std::printf("heads rows %2zu rotate %d: separate %.4f ms, fused %.4f ms\n",

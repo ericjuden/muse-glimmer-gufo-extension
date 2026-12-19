@@ -1,0 +1,26 @@
+Muse-Glimmer GGUF engine: device memory claim 16.149 GB (16148928832 bytes): weights 15.673 GB, K/V cache 0.436 GB (8192 positions, binary16), RoPE tables 0.004 GB, activations 0.020 GB, head 0.013 GB, kept rows 0.002 GB
+Muse-Glimmer GGUF: device reports 130586374144 free of 137438953472 bytes before loading
+Muse-Glimmer GGUF: allocated 15673149440 device bytes for 731 tensors as stored (F32 313, Q4_K 418); uploading
+Muse-Glimmer GGUF: verified uniform 1.5 Q4_K groups
+Muse-Glimmer GGUF: uploaded 15673149440 weight bytes in 3.142192 s
+Muse-Glimmer GGUF: device reports 113807028224 bytes free after weights, caches and scratch
+Muse-Glimmer DFlash drafter: device claim 2072093696 bytes (2.072 GB): weights as stored 1870902272, binary16 K/V 168099840 for 8192 positions (20480 bytes per position), RoPE tables 4202496, activations 28889088
+Muse-Glimmer DFlash drafter: device reports 113807028224 free of 137438953472 bytes before loading
+Muse-Glimmer DFlash drafter: allocated 1870902272 device bytes for 81 tensors as stored; uploading
+Muse-Glimmer DFlash drafter: uploaded 1870902272 weight bytes in 0.485906 s
+Muse-Glimmer DFlash drafter: device reports 111655342080 bytes free after weights, K/V and scratch
+drafter: raw embedding rows, binary16 K/V, claim 2072093696 bytes, load 0.5 s; device free 111655342080 of 137438953472 bytes after both models
+route: narrow rows on, served loop, profiled
+  toolcall   max  0: 256 tokens,    7.66 tokens/s (prefill 12.68 s), rounds    0, drafted     0, accepted     0 (0.00 per round), steps  255, ids equal to max 0
+round profile: 23 rounds, 11.04 tokens per round, 360.07 ms per round (wall)
+  verify forward      289.22 ms/round  80.3%  calls    23  rows/call 16.00
+  verify head          13.13 ms/round   3.6%  calls    23  rows/call 16.00
+  propose embed         0.62 ms/round   0.2%  calls    23  rows/call 16.00
+  propose forward      37.18 ms/round  10.3%  calls    23  rows/call 16.00
+  propose head         14.31 ms/round   4.0%  calls    23  rows/call 15.00
+  context append        4.72 ms/round   1.3%  calls    22  rows/call 10.82
+  host and other        0.90 ms/round   0.2%  (sampling, tap packing, loop, gaps)
+  verify forward: projections 246.28 ms/round, attention 31.19 ms/round
+  target passes by rows: 16 x23
+  verify forward projections by launch width: 16 x9568
+  toolcall   max 15: 256 tokens,   30.31 tokens/s (prefill 13.68 s), rounds   23, drafted   345, accepted   231 (10.04 per round), steps    1, ids equal to max 0

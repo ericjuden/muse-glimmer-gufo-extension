@@ -28,6 +28,7 @@
 #include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/gguf/hip/w4a8.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
 
 namespace muse_glimmer {
@@ -86,6 +87,7 @@ struct HipDrafter::Impl {
   hipStream_t stream = nullptr;
 
   DeviceTensor fc, enc_norm, output_norm;
+  bool uniform_q4 = false;
   native::DeviceBuffer predecessor, successor, selector_hidden, draft_logits;
   std::vector<DeviceBlock> blocks;
   std::vector<native::DeviceBuffer> keys, values;  // per layer [capacity][kv]
@@ -102,6 +104,10 @@ struct HipDrafter::Impl {
   std::size_t QW() const { return c.q_width(); }
   std::size_t KW() const { return c.kv_width(); }
   std::size_t FW() const { return c.feature_width(); }
+  bool TiledKeys() const {
+    return c.head_dim == 128 && c.heads == 32 && c.kv_heads == 8 &&
+           !options.kv_fp32 && capacity % gguf_ops::kDraftKeyTile == 0;
+  }
 
   void Log(const std::string& message) const {
     if (options.log)
@@ -178,6 +184,7 @@ struct HipDrafter::Impl {
   // file's own mapping.
   void Load(const DflashFiles& files) {
     std::vector<std::pair<native::DeviceBuffer*, const DflashTensor*>> all;
+    std::vector<GgufDeviceTensor> matrices;
     const auto upload_buffer = [&](native::DeviceBuffer& buffer,
                                    const DflashTensor& source) {
       buffer.Resize(source.bytes);
@@ -193,6 +200,9 @@ struct HipDrafter::Impl {
         throw std::invalid_argument(
             "Muse-Glimmer DFlash drafter: tensor byte size mismatch");
       upload_buffer(target.buffer, source);
+      if (c.dflash2 && target.type != QuantType::kF32)
+        matrices.push_back({target.buffer.data(), target.type, target.in,
+                            target.out, RowBytes(target.type, target.in)});
     };
     if (c.dflash2) {
       upload_buffer(predecessor, files.predecessor());
@@ -250,6 +260,12 @@ struct HipDrafter::Impl {
       (void)upload->Finish(&ignored);
       throw;
     }
+    // Verify every packed group on this drafter independently of the
+    // target. This changes only the Q4 decoder, never activation precision.
+    uniform_q4 = c.dflash2 && matrices.size() == 1 + 7 * c.blocks &&
+                 w4a8::HasUniformGroups(matrices, stream);
+    if (uniform_q4)
+      Log("Muse-Glimmer DFlash-2: verified uniform Q4_K groups");
     report.load_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - begin)
             .count();
@@ -292,9 +308,9 @@ struct HipDrafter::Impl {
   void Project(const DeviceTensor& w, const float* in, float* out,
                std::size_t rows) {
     if (options.narrow_rows)  // M4: GEMV or gguf_plan::LaunchWidth
-      gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
-                             rows, gguf_ops::MatmulRoute{true, true, false},
-                             stream);
+      gguf_ops::KQuantMatmul(
+          w.type, w.buffer.data(), in, out, w.out, w.in, rows,
+          gguf_ops::MatmulRoute{true, true, false, uniform_q4}, stream);
     else
       gguf_ops::KQuantMatmul(w.type, w.buffer.data(), in, out, w.out, w.in,
                              gguf_plan::PaddedRows(rows), false, stream);
@@ -321,7 +337,7 @@ struct HipDrafter::Impl {
     draft_ops::RopeNeox(F(k), rows, c.kv_heads, c.head_dim, KW(), start,
                         F(cos_table), F(sin_table), stream);
     gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
-                      start, options.kv_fp32, stream);
+                      start, options.kv_fp32, stream, TiledKeys());
   }
 
   // [2], [3]: fc, enc.output_norm, then per layer K = wk g (k norm, RoPE at
@@ -412,7 +428,7 @@ struct HipDrafter::Impl {
       hidden_rows = 0;
       forward();
       Stage(ProfileStage::kDraftHead, n,
-            [&] { Select(head, anchor, ids_out); });
+            [&] { Select(head, engine->HasUniformQ4(), anchor, ids_out); });
       hidden_rows = n;
       return ids_out;
     }
@@ -427,29 +443,44 @@ struct HipDrafter::Impl {
   // DFlash-2 uses the target's output matrix directly. Its own GGUF
   // specifies neither logit scaling nor soft-capping. The selector adds a
   // transition score to each of the top 16 unmodified logits.
-  void Select(const GgufDeviceTensor& head, TokenId anchor,
+  void Select(const GgufDeviceTensor& head, bool uniform_head, TokenId anchor,
               std::span<TokenId> result) {
     const auto n = static_cast<unsigned>(result.size());
     if (options.narrow_rows)
-      gguf_ops::KQuantMatmul(head.type, head.data, F(branch), F(draft_logits),
-                             head.rows, head.cols, n,
-                             gguf_ops::MatmulRoute{true, true, false}, stream);
+      gguf_ops::KQuantMatmul(
+          head.type, head.data, F(branch), F(draft_logits), head.rows,
+          head.cols, n, gguf_ops::MatmulRoute{true, true, false, uniform_head},
+          stream);
     else
       gguf_ops::KQuantMatmul(head.type, head.data, F(branch), F(draft_logits),
                              head.rows, head.cols, plan::kBlockRows, false,
                              stream);
-    draft_ops::Bf16Projection(selector_hidden.data(), F(branch), F(normed), n,
-                              c.hidden, c.kRank, stream);
+    ExtraProjection(selector_hidden, F(branch), F(normed), n, c.kRank);
     auto* ids = static_cast<int*>(features.data());
     draft_ops::Select(F(draft_logits), F(normed), predecessor.data(),
-                      successor.data(), anchor, n, ids + n, ids, stream);
+                      successor.data(), anchor, n, ids + n, ids, stream,
+                      fc.type == QuantType::kQ8_0);
     Check(hipMemcpyAsync(result.data(), ids, result.size_bytes(),
                          hipMemcpyDeviceToHost, stream),
           "read DFlash-2 tokens");
     Check(hipStreamSynchronize(stream), "wait for DFlash-2 selector");
     for (const auto id : result)
       if (id < 0)
-        throw std::runtime_error("DFlash-2 selector: nonfinite candidate score");
+        throw std::runtime_error(
+            "DFlash-2 selector: nonfinite candidate score");
+  }
+
+  // The binder requires Q8_0 throughout the Q8_0 graph. Both output
+  // workspaces hold a full sixteen rows, including any padded lanes.
+  void ExtraProjection(const native::DeviceBuffer& weights, const float* input,
+                       float* out, unsigned rows, unsigned width) {
+    if (fc.type == QuantType::kQ8_0)
+      gguf_ops::KQuantMatmul(
+          QuantType::kQ8_0, weights.data(), input, out, width, c.hidden, rows,
+          gguf_ops::MatmulRoute{false, options.narrow_rows, false}, stream);
+    else
+      draft_ops::Bf16Projection(weights.data(), input, out, rows, c.hidden,
+                                width, stream);
   }
 
   // Side 0 acts on the normalized sublayer input. Side 1 acts on its
@@ -460,8 +491,7 @@ struct HipDrafter::Impl {
       return input;
     float* coeff = F(features, plan::kBlockRows * H());
     if (side == 0)
-      draft_ops::Bf16Projection(conv.projection.data(), input, coeff, rows,
-                                c.hidden, c.dynamic_width(), stream);
+      ExtraProjection(conv.projection, input, coeff, rows, c.dynamic_width());
     draft_ops::DynamicConv(input, static_cast<const float*>(conv.base.data()),
                            coeff, F(features), rows, c.hidden, side, stream);
     return F(features);
@@ -496,10 +526,15 @@ struct HipDrafter::Impl {
       // build_attn writes them; they are dropped after the draft, [6]).
       StoreKv(l, rows, position);
       // [5] context keys in the window plus the whole block.
-      draft_ops::BlockAttention(F(q), keys[l].data(), values[l].data(),
-                                F(attention), rows, position, last_key, c.heads,
-                                c.kv_heads, c.head_dim, c.sliding_window, scale,
-                                options.kv_fp32, stream);
+      if (TiledKeys())
+        gguf_ops::TiledAttention128(F(q), keys[l].data(), values[l].data(),
+                                    F(attention), rows, position,
+                                    c.sliding_window, scale, stream, last_key);
+      else
+        draft_ops::BlockAttention(
+            F(q), keys[l].data(), values[l].data(), F(attention), rows,
+            position, last_key, c.heads, c.kv_heads, c.head_dim,
+            c.sliding_window, scale, options.kv_fp32, stream);
       // x += wo . attention (no post norm, no gate).
       Project(b.attn_output, F(attention), F(branch), rows);
       gguf_ops::Add(F(fused), Convolve(b.attn_conv, F(branch), 1, rows),
@@ -556,8 +591,8 @@ DeviceTapBuffer HipDrafter::BorrowTaps(Engine& engine, std::size_t rows) {
   // so its temporary coefficients in features are dead at verification.
   const auto* target = dynamic_cast<GgufEngine*>(&engine);
   if (!impl_->options.device_taps || !impl_->c.dflash2 || !target ||
-      rows > BlockSize() || rows > plan::kChunkRows ||
-      target->config().hidden != impl_->H() ||
+      target->options().prefill != PrefillRoute::kExact ||
+      rows > plan::kChunkRows || target->config().hidden != impl_->H() ||
       impl_->c.target_layers.size() != 5)
     return {};
   return {F(impl_->features), rows * impl_->FW()};

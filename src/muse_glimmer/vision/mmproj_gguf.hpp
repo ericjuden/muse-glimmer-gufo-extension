@@ -16,6 +16,8 @@
 // Meta's 1.5 projector uses clip.vision.projector_type = muse-glimmer-1.5,
 // Q4_1 and Q8_0 in place of Q4_K and Q6_K. Both temporal slabs are present
 // (v.patch_embd.weight and v.patch_embd.weight.1), giving 810 tensors.
+// The Unsloth Q8_0 projector uses Q8_0 for all 303 linear matrices,
+// including mm.0, mm.1 and mm.2, with the same geometry and role map.
 // The learned position table uses row-major ij coordinates, already the
 // layout used by MakeVisionPlan. Width still comes first for axial RoPE.
 //

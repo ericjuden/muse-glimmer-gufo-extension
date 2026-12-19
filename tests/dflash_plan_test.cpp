@@ -46,9 +46,12 @@ int main(int argc, char** argv) {
       Require(files != nullptr, "drafter file: " + error);
       released = files->config();
       weights = files->tensor_bytes();
-      Require(
-          weights == (released.dflash2 ? 1870902272ULL : kReleasedTensorBytes),
-          "tensor bytes of the released file");
+      const bool q8 =
+          released.dflash2 && files->fc().type == gufo::core::GgmlType::kQ8_0;
+      Require(weights == (q8                 ? 2946440192ULL
+                          : released.dflash2 ? 1870902272ULL
+                                             : kReleasedTensorBytes),
+              "tensor bytes of the released file");
     }
     const auto f16 = draft_plan::PlanMemory(released, weights, 8192, false);
     Require(f16.per_position == 20480,

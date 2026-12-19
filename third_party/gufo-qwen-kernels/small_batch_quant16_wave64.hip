@@ -66,14 +66,27 @@ void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
   }
 }
 
-// A verified 1.5 target can decode one scale/minimum pair per block.
-// Use the distributed output schedule for a four-group prefill launch.
+// A verified 1.5 target or drafter can decode one scale/minimum pair per
+// block. The paired FMA schedule requires complete 32-lane x 16-value tiles.
 void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
-                           std::size_t m, std::size_t k, hipStream_t stream) {
-  SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, core::GgmlType::kQ4_K, 1, 4,
-                                     4, true, 1, 64, 32, true, false, false,
-                                     true>
-      <<<((m + 47) / 48) * 4, 256, 0, stream>>>(w, x, y, m, k);
+                           std::size_t m, std::size_t k, hipStream_t stream,
+                           std::size_t groups) {
+  assert(groups == 1 || groups == 4);
+  if (k % 512 != 0) {
+    LaunchKQuantSixteenWave64(core::GgmlType::kQ4_K, w, x, y, m, k, stream,
+                              groups);
+    return;
+  }
+  auto launch = [&]<std::size_t Groups>() {
+    SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, core::GgmlType::kQ4_K, 1, 4,
+                                       Groups, true, 1, 64, 32, true, false,
+                                       false, true, true>
+        <<<((m + 47) / 48) * Groups, 256, 0, stream>>>(w, x, y, m, k);
+  };
+  if (groups == 4)
+    launch.operator()<4>();
+  else
+    launch.operator()<1>();
 }
 
 }  // namespace muse_glimmer::gufo_kernels

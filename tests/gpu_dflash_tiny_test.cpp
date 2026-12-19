@@ -473,6 +473,34 @@ void TestDflash2Ops() {
   Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
         "read DFlash-2 selection");
   Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "DFlash-2 selector path");
+  // Repeat with signed Q8_0 codebooks, including the last lane of the
+  // very last block. Each 34-byte block has a binary16 scale and 32 codes.
+  constexpr std::size_t book_bytes = std::size_t(vocab) * (rank / 32) * 34;
+  DeviceBuffer qprev(book_bytes), qnext(book_bytes);
+  for (auto* b : {&qprev, &qnext})
+    Check(hipMemset(b->data(), 0, b->size()), "clear Q8_0 codebook");
+  const auto set_q8 = [](DeviceBuffer& book, unsigned id, unsigned col,
+                         std::int8_t code) {
+    auto* block = static_cast<std::uint8_t*>(book.data()) +
+                  (id * (rank / 32) + col / 32) * 34;
+    constexpr std::uint16_t scale = 0x3800;  // 0.5
+    Check(hipMemcpy(block, &scale, sizeof(scale), hipMemcpyHostToDevice),
+          "set Q8_0 scale");
+    Check(hipMemcpy(block + 2 + col % 32, &code, 1, hipMemcpyHostToDevice),
+          "set Q8_0 code");
+  };
+  set_q8(qprev, 7, 0, -8);
+  set_q8(qnext, vocab - 1, 0, -8);
+  set_q8(qnext, 42, 0, -16);
+  set_q8(qprev, vocab - 1, rank - 1, 2);
+  set_q8(qnext, 2, rank - 1, -8);  // Would win if decoded as unsigned.
+  set_q8(qnext, 2048, rank - 1, 2);
+  draft_ops::Select(floats(scores), floats(projected), qprev.data(),
+                    qnext.data(), 7, 2, static_cast<int*>(scratch.data()),
+                    static_cast<int*>(result.data()), nullptr, true);
+  Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
+        "read Q8_0 DFlash-2 selection");
+  Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "Q8_0 selector path");
   // Invalid even if only a losing candidate has a nonfinite score. The
   // next step still has to read a valid predecessor, never the sentinel.
   set(next, 5, 0, NAN);

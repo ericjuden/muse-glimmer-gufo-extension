@@ -46,7 +46,7 @@ public:
   virtual void AppendContext(std::span<const float> tap_rows,
                              std::uint32_t first_position) = 0;
 
-  // Optional verification shortcut. The engine can write into idle context
+  // Optional tap shortcut. The engine can write into idle context
   // scratch after Propose. AppendDeviceContext consumes a prefix of those
   // rows before the next AppendContext or Propose can reuse the scratch.
   virtual DeviceTapBuffer BorrowTaps(Engine&, std::size_t) { return {}; }

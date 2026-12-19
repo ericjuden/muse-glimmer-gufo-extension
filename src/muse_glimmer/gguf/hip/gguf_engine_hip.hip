@@ -193,8 +193,7 @@ struct GgufEngine::Impl {
         uniform_q4 = w4a8::HasUniformGroups(matrices, stream);
         if (!uniform_q4 && options.w4a8)
           throw std::invalid_argument(
-              "Muse-Glimmer W4A8 requires finite uniform Q4_K groups with "
-              "unit scale factors");
+              "Muse-Glimmer W4A8 requires finite uniform Q4_K groups");
         Log(uniform_q4 ? "Muse-Glimmer GGUF: verified uniform 1.5 Q4_K groups"
                        : "Muse-Glimmer GGUF: using generic Q4_K kernels");
       }
@@ -388,19 +387,27 @@ struct GgufEngine::Impl {
     });
   }
 
+  // In W4A8 mode the norm stage produces the shared packed input directly.
+  void InputNorm(const float* input, const float* weight, float* normalized,
+                 std::size_t rows) {
+    if (options.w4a8)
+      int8_input.Prepare(input, rows, H(), stream, weight, t.rms_eps);
+    else
+      gguf_ops::RmsNorm(input, weight, normalized, rows, H(), t.rms_eps,
+                        stream);
+  }
+
   // A projection timed as its matrix kind (the stage timers only).
   void ProjectAs(S stage, const GgufDeviceTensor& w, const float* in,
                  float* out, std::size_t rows, std::size_t padded_rows) {
     auto timed = profiler.Time(stage);
     if (options.w4a8) {
-      // K, V and the attention gate share Q's normalized input. FFN up
-      // shares the FFN gate's input. Every other projection starts anew.
-      const bool reuse = stage == S::kProductK || stage == S::kProductV ||
-                         stage == S::kProductGate || stage == S::kProductFfnUp;
+      // Q/K/V/gate and FFN gate/up consume the preceding InputNorm.
+      // Only attention output and FFN down have independent inputs.
       if (spans_on)
         options.profile->AddWidth(plan::LaunchWidth(rows, true, true, w.type));
       Timed(false, [&] {
-        if (!reuse)
+        if (stage == S::kProductAttnOut || stage == S::kProductFfnDown)
           int8_input.Prepare(in, rows, w.cols, stream);
         int8_input.Project(w, out, stream);
       });
@@ -422,8 +429,7 @@ struct GgufEngine::Impl {
     // attention, sigmoid gate, output projection.
     {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm),
-                        rows, H(), eps, stream);
+      InputNorm(F(x), m.Get(GgufRole::kAttnNorm, L).f32(), F(norm), rows);
     }
     ProjectAs(S::kProductQ, m.Get(GgufRole::kAttnQ, L), F(norm), F(q), rows,
               padded);
@@ -433,15 +439,18 @@ struct GgufEngine::Impl {
               padded);
     ProjectAs(S::kProductGate, m.Get(GgufRole::kAttnGate, L), F(norm), F(gate),
               rows, padded);
-    if (t.head_dim == 128 && t.heads == 32 && t.kv_heads == 2 &&
-        !options.kv_fp32 && !Packed(l)) {
+    const bool paired = t.head_dim == 128 && t.heads == 32 && t.kv_heads == 2 &&
+                        !options.kv_fp32 && !Packed(l);
+    const bool tiled_keys = paired && !options.emulate_llama_cpu_attention &&
+                            context % gguf_ops::kTargetKeyTile == 0;
+    if (paired) {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::PrepareHeads128(F(q), F(k), F(v),
-                                m.Get(GgufRole::kAttnQNorm, L).f32(),
-                                m.Get(GgufRole::kAttnKNorm, L).f32(),
-                                keys[l].data(), values[l].data(), rows, c.start,
-                                eps, t.UsesRope(l) ? F(cos_table) : nullptr,
-                                t.UsesRope(l) ? F(sin_table) : nullptr, stream);
+      gguf_ops::PrepareHeads128(
+          F(q), F(k), F(v), m.Get(GgufRole::kAttnQNorm, L).f32(),
+          m.Get(GgufRole::kAttnKNorm, L).f32(), keys[l].data(),
+          values[l].data(), rows, c.start, eps,
+          t.UsesRope(l) ? F(cos_table) : nullptr,
+          t.UsesRope(l) ? F(sin_table) : nullptr, stream, tiled_keys);
     } else {
       {
         auto timed = profiler.Time(S::kNorms);
@@ -473,6 +482,12 @@ struct GgufEngine::Impl {
                                       F(attention), rows, c.start, scale,
                                       stream);
         });
+      else if (tiled_keys)
+        Timed(true, [&] {
+          gguf_ops::TiledAttention128(
+              F(q), keys[l].data(), values[l].data(), F(attention), rows,
+              c.start, t.Sliding(l) ? t.window : 0, scale, stream);
+        });
       else if (options.emulate_llama_cpu_attention)
         gguf_ops::AttentionLlamaCpuF16(
             F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
@@ -501,8 +516,7 @@ struct GgufEngine::Impl {
     // :153-170 ffn_norm, SwiGLU (down(silu(gate) * up)), post norm, add.
     {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::RmsNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows,
-                        H(), eps, stream);
+      InputNorm(F(x), m.Get(GgufRole::kFfnNorm, L).f32(), F(norm), rows);
     }
     ProjectAs(S::kProductFfnGate, m.Get(GgufRole::kFfnGate, L), F(norm),
               F(mlp_gate), rows, padded);
@@ -724,20 +738,19 @@ struct GgufEngine::Impl {
   // head_out.
   void Head(const float* residual, std::size_t rows) {
     const auto& out = model->Get(GgufRole::kOutput);
-    gguf_ops::RmsNorm(residual, model->Get(GgufRole::kOutputNorm).f32(),
-                      F(head_norm), rows, H(), t.rms_eps, stream);
+    InputNorm(residual, model->Get(GgufRole::kOutputNorm).f32(), F(head_norm),
+              rows);
     if (options.emulate_q8k_activations)
       gguf_ops::Q8KRoundTrip(F(head_norm), F(head_norm), rows, H(), stream);
     if (options.w4a8) {
-      int8_input.Prepare(F(head_norm), rows, H(), stream);
       int8_input.Project(out, F(head_out), stream);
     } else if (options.gemv_decode && rows == 1)
       gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
                      out.cols, stream);
     else if (options.narrow_rows)  // M4: narrow verify head
-      gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
-                             out.rows, out.cols, rows,
-                             gguf_ops::MatmulRoute{false, true, false}, stream);
+      gguf_ops::KQuantMatmul(
+          out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
+          rows, gguf_ops::MatmulRoute{false, true, false, uniform_q4}, stream);
     else
       gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                              out.rows, out.cols, plan::kHeadRows, false,
@@ -893,7 +906,7 @@ struct GgufEngine::Impl {
         if (options.narrow_rows)  // M4: GEMV or narrow head
           gguf_ops::KQuantMatmul(
               out.type, out.data, F(head_norm), F(head_out), out.rows, out.cols,
-              n, gguf_ops::MatmulRoute{true, true, false}, stream);
+              n, gguf_ops::MatmulRoute{true, true, false, uniform_q4}, stream);
         else
           gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                                  out.rows, out.cols, plan::kHeadRows, false,
@@ -974,6 +987,9 @@ std::vector<float> GgufEngine::EmbedRows(std::span<const TokenId> ids) {
 
 std::vector<float> GgufEngine::RawEmbedRows(std::span<const TokenId> ids) {
   return impl_->EmbedRows(ids, false);
+}
+bool GgufEngine::HasUniformQ4() const {
+  return impl_->uniform_q4;
 }
 const GgufDeviceTensor& GgufEngine::DraftHead() const {
   return impl_->model->Get(GgufRole::kOutput);

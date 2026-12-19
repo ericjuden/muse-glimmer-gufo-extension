@@ -2,6 +2,11 @@
 
 ## Muse Glimmer 1.5 on gfx1151
 
+[Strix Halo report](STRIX-HALO.md) covers the follow-up runs on Gufo
+`cf78175` (API 0.3.117) with the two CLI fixes. It includes
+[Unsloth](UNSLOTH.md), [activation and cache quantization](W4A8.md)
+and [answer checks](QUALITY15.md). The initial validation follows.
+
 Tested on 2026-12-19 with a Ryzen AI Max+ 395 and Radeon 8060S. The
 extension was installed from source with Gufo `d91c00a` (API 0.3.111).
 An in-tree build with `96fe7e3` (API 0.3.116) also compiled the test targets.

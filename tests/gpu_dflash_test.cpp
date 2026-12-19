@@ -49,7 +49,7 @@
 //   --w4a8           dynamic INT8 activations on the 1.5 Q4_K target.
 //   --dump FILE      save prompt and generated IDs from --bench as safetensors.
 //   --bench-case NAME  select prose or toolcall for focused comparisons.
-//   --bench-max N    benchmark only 0 and N (1..15).
+//   --bench-max N    benchmark 0 and the requested maxima (1..15, repeatable).
 //   --tokens N       new tokens per D1 run (default 64).
 //   --d2 report      print the D2 figure without gating on it (the ladder
 //                    payload uses it for the Q6 file: D2 is a statement
@@ -137,7 +137,7 @@ struct Args {
   bool q4_kv = false;
   bool host_taps = false;
   std::string dump;
-  std::size_t bench_max = 0;
+  std::vector<std::size_t> bench_max;
   std::string bench_case;
   bool d2_gate = true;  // --d2 report: print the D2 figure without gating on it
   DraftEmbedding embedding = DraftEmbedding::kRaw;
@@ -173,9 +173,12 @@ Args Parse(int argc, char** argv) {
     } else if (arg == "--bench-max") {
       const auto n = value();
       std::size_t used = 0;
-      a.bench_max = std::stoul(n, &used);
-      if (used != n.size() || a.bench_max < 1 || a.bench_max > 15)
+      const auto limit = std::stoul(n, &used);
+      if (used != n.size() || limit < 1 || limit > 15)
         throw std::invalid_argument("--bench-max expects 1..15");
+      if (std::find(a.bench_max.begin(), a.bench_max.end(), limit) ==
+          a.bench_max.end())
+        a.bench_max.push_back(limit);
     } else if (arg == "--embed") {
       const auto v = value();
       if (v == "raw")
@@ -223,8 +226,10 @@ Args Parse(int argc, char** argv) {
       throw std::invalid_argument("unknown argument " + arg);
     }
   }
-  if ((!a.dump.empty() || a.bench_max || !a.bench_case.empty()) && !a.bench)
-    throw std::invalid_argument("--dump, --bench-case and --bench-max require --bench");
+  if ((!a.dump.empty() || !a.bench_max.empty() || !a.bench_case.empty()) &&
+      !a.bench)
+    throw std::invalid_argument(
+        "--dump, --bench-case and --bench-max require --bench");
   return a;
 }
 
@@ -495,9 +500,10 @@ int Main(int argc, char** argv) {
 
   if (args.bench) {
     testing::SafetensorsWriter writer;
-    const auto limits = args.bench_max
-                            ? std::vector<std::size_t>{0, args.bench_max}
-                            : std::vector<std::size_t>{0, 3, 4, 8, 15};
+    auto limits = args.bench_max;
+    if (limits.empty())
+      limits = {3, 4, 8, 15};
+    limits.insert(limits.begin(), 0);
     using Named = std::pair<const char*, const std::vector<std::int32_t>*>;
     for (const bool on : routes) {
       use_route(on);
