@@ -26,8 +26,10 @@ An in-tree build with `96fe7e3` (API 0.3.116) also compiled the test targets.
   exercises template rendering only.
 - Of 35 CPU tests, 34 passed. The original Jacobian lens file test skipped
   because its weights were absent. Eight targeted checks of the 1.0 tokenizer,
-  GGUF and drafter also passed. All seven selected GPU tests passed, including
-  real Q4_K kernels, prefix reuse and the DFlash-2 fixture.
+  GGUF and drafter also passed. All eight selected GPU tests passed, including
+  real Q4_K kernels, paired attention, residual fusion, prefix reuse and the
+  DFlash-2 fixture. [BF16 measurements](BF16.md) cover repeated greedy runs
+  with the same prompts used for [INT4](DFLASH2.md).
 
 ### Serving
 
@@ -41,9 +43,14 @@ reasoning effort and a synthetic 224 × 224 image. The test image produced a
 | --- | ---: | ---: | ---: | ---: |
 | 1.5 Q4_K | 4,096 | 3 | 1,569 | 18 |
 | 1.5 Q4_K | 4,096 | 0 | 1,569 | 20 |
+| 1.5 Q4_K | 4,096 | 8 | 1,569 | 20 |
+| 1.5 Q4_K | 4,096 | 15 | 1,569 | 20 |
 | 1.5 BF16 | 2,048 | off | 860 | 18 |
 
-The two Q4_K runs returned the same greedy text for the plain, tool-prompt
+The initial build covered maxima 0 and 3. The optimized build covered 8
+from network storage and 15 from local NVMe, with the tokenizer beside the
+GGUF files in the local case. The four Q4_K runs returned the same greedy text for
+the plain, tool-prompt
 and image requests. See [DFlash-2](DFLASH2.md) for the token-level comparison
 and rates. The image check verifies that a request generates text. It does
 not assess whether the caption is correct. The tests do not establish parity

@@ -56,6 +56,60 @@ against the existing CPU reference.
 
 ## Strix Halo measurements
 
+### Optimized extension
+
+For 1.5 on gfx1151 start with `--muse-draft-max 3` for prose. The tool
+fixture had much higher acceptance and benefited from the longest block,
+`--muse-draft-max 15`. The built-in default remains 4.
+
+The following [second run](evidence/device/glimmer15-optimized.log) used
+[Gufo 0.43.0](https://github.com/gufo-org/gufo/tree/96fe7e386ca04adb0ccfa3f14b4923002385e428)
+and the same host, prompts, token limit and served loop as the initial
+run below. Rates exclude prefill. Each of the eight drafted sequences
+matched all 256 IDs from its corresponding plain run. The accepted and
+proposed totals were unchanged from the initial run.
+
+| Draft maximum | Prose tokens/s | Tool prompt tokens/s | Prose prefill (s) | Tool prefill (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 12.34 | 11.60 | 1.38 | 7.24 |
+| 3 | **25.16** | 33.16 | 1.44 | 7.38 |
+| 4 | 24.32 | 38.79 | 1.44 | 7.39 |
+| 8 | 21.90 | 47.03 | 1.44 | 7.39 |
+| 15 | 18.10 | **51.66** | 1.45 | 7.40 |
+
+These are single observations. The tool fixture contains a formatted
+schema and the model generates text. It never invokes a tool.
+
+### What changed
+
+- Target and drafter attention now read pairs of FP16 values for 128-channel
+  heads. The target uses causal attention. The drafter sees the entire
+  proposal block. Both preserve the original reduction order and the
+  sliding window's left edge for each query.
+- Q4_K has [exact five- and nine-row launches](evidence/device/glimmer15-widths.log).
+  The corresponding sums of projection and head times were 70.4 and 92.5 ms.
+  The padded eight- and sixteen-row equivalents took 77.1 and 122.0 ms.
+- The target combines post-normalization and residual addition, preserving
+  the FP32 rounding point and saving 104 launches per pass. The drafter
+  keeps its output rows on the device until a diagnostic asks for them.
+
+Run `muse_glimmer_gpu_q4_kernels_test --attention` for the
+[direct bit comparisons](evidence/device/glimmer15-attention.log) and
+`muse_glimmer_gpu_q4_kernels_test` with the real GGUF for projection checks.
+The first test covers full and partial tiles, moving windows, draft
+verification widths and the two versions of post-normalization.
+
+A separate before/after comparison kept Gufo at `96fe7e3` for both builds.
+The Q4 probe ran the same 186- and 944-token inputs as the [BF16
+probe](BF16.md) using `--taps last --logits last --greedy 32`.
+Both output files, including all 52 layers' final-position residuals,
+the last logits and greedy IDs, had SHA-256
+`7d9849b65484b055a2d5c924948c340ae57ca732005294c6090c0228f0d94fcf`.
+Tool prompt prefill went from 10.492 to 7.055 seconds. Prose prefill
+went from 1.487 to 1.377 seconds.
+
+### Initial implementation
+
 The test host was a Ryzen AI Max+ 395 with Radeon 8060S (gfx1151), using
 [Gufo 0.42.0](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b)
 with extension API 0.3.111. The benchmark uses the provider's decoding loop
@@ -86,7 +140,7 @@ digests in `models.lock.json`.
 | Tool prompt | 15 | 21.96 | 11.63 | 231 / 345 | 10.04 |
 
 All eight drafted runs emitted the same 256 token IDs as their respective
-undrafted runs. The fastest measured draft maximum was 3 for prose (1.81×)
+undrafted runs. In this initial run the fastest draft maximum was 3 for prose (1.81×)
 and 8 for the tool prompt (2.72×). The tool prompt at 15 exceeded the existing
 acceptance threshold of four tokens per round. See the [benchmark log](evidence/device/glimmer15-dflash2-bench.log)
 for round counts and upload timings.

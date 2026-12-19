@@ -1,0 +1,22 @@
+Target causal attention (2 KV heads)
+attention rows  1 start  511 window    0: generic 0.2157 ms, paired 0.0339 ms, 6.37x
+attention rows  4 start  511 window    0: generic 0.6037 ms, paired 0.0369 ms, 16.34x
+attention rows  9 start  511 window    0: generic 0.9347 ms, paired 0.0965 ms, 9.69x
+attention rows 16 start  511 window    0: generic 1.5848 ms, paired 0.1195 ms, 13.26x
+attention rows  1 start 4095 window    0: generic 1.7379 ms, paired 0.2504 ms, 6.94x
+attention rows  4 start 4092 window 2048: generic 2.3591 ms, paired 0.1315 ms, 17.94x
+attention rows 16 start 4080 window 2048: generic 6.0391 ms, paired 0.4396 ms, 13.74x
+attention rows 64 start 4032 window    0: generic 61.7804 ms, paired 3.6907 ms, 16.74x
+DFlash block attention (8 KV heads)
+attention rows  1 start  511 window    0: generic 0.2319 ms, paired 0.0380 ms, 6.10x
+attention rows  4 start  511 window    0: generic 0.5969 ms, paired 0.0404 ms, 14.78x
+attention rows  9 start  511 window    0: generic 1.0837 ms, paired 0.1116 ms, 9.71x
+attention rows 16 start  511 window    0: generic 2.0000 ms, paired 0.1557 ms, 12.85x
+attention rows  1 start 4095 window    0: generic 1.7788 ms, paired 0.2703 ms, 6.58x
+attention rows  4 start 4092 window 2048: generic 2.5307 ms, paired 0.1429 ms, 17.70x
+attention rows 16 start 4080 window 2048: generic 7.1850 ms, paired 0.5094 ms, 14.10x
+post norm rows  1: separate 0.0206 ms, fused 0.0155 ms
+post norm rows  5: separate 0.0204 ms, fused 0.0159 ms
+post norm rows  9: separate 0.0203 ms, fused 0.0158 ms
+post norm rows 64: separate 0.0282 ms, fused 0.0188 ms
+attention and post norm: all outputs bit-identical

@@ -1,0 +1,26 @@
+GPU AMD Radeon 8060S Graphics gfx1151
+     q+gate B 1 q 0.00332ms R1 0.0194ms rel=1.11e-07 quant-drift=1.256e-02 R2 0.0209ms rel=1.11e-07 quant-drift=1.256e-02 R4 0.0250ms rel=1.11e-07 quant-drift=1.256e-02
+     q+gate B 4 q 0.00335ms R1 0.0275ms rel=7.27e-08 quant-drift=6.971e-03 R2 0.0313ms rel=7.27e-08 quant-drift=6.971e-03 R4 0.0388ms rel=7.27e-08 quant-drift=6.971e-03
+     q+gate B 9 q 0.01230ms R1 0.0520ms rel=8.99e-08 quant-drift=1.108e-02 R2 0.0464ms rel=8.99e-08 quant-drift=1.108e-02 R4 0.0614ms rel=8.99e-08 quant-drift=1.108e-02
+     q+gate B16 q 0.01261ms R1 0.0974ms rel=9.93e-08 quant-drift=9.193e-03 R2 0.0933ms rel=9.93e-08 quant-drift=9.193e-03 R4 0.0995ms rel=9.93e-08 quant-drift=9.193e-03
+        k+v B 1 q 0.00295ms R1 0.0031ms rel=7.11e-08 quant-drift=1.308e-02 R2 0.0034ms rel=7.11e-08 quant-drift=1.308e-02 R4 0.0039ms rel=7.11e-08 quant-drift=1.308e-02
+        k+v B 4 q 0.00302ms R1 0.0045ms rel=6.85e-08 quant-drift=6.467e-03 R2 0.0051ms rel=6.85e-08 quant-drift=6.467e-03 R4 0.0107ms rel=6.85e-08 quant-drift=6.467e-03
+        k+v B 9 q 0.00305ms R1 0.0069ms rel=9.07e-08 quant-drift=1.083e-02 R2 0.0086ms rel=9.07e-08 quant-drift=1.083e-02 R4 0.0154ms rel=9.07e-08 quant-drift=1.083e-02
+        k+v B16 q 0.00310ms R1 0.0104ms rel=8.57e-08 quant-drift=1.018e-02 R2 0.0214ms rel=8.57e-08 quant-drift=1.018e-02 R4 0.0304ms rel=8.57e-08 quant-drift=1.018e-02
+          o B 1 q 0.00303ms R1 0.0219ms rel=6.42e-08 quant-drift=9.467e-03 R2 0.0223ms rel=6.42e-08 quant-drift=9.467e-03 R4 0.0245ms rel=6.42e-08 quant-drift=9.467e-03
+          o B 4 q 0.00301ms R1 0.0260ms rel=6.72e-08 quant-drift=9.840e-03 R2 0.0290ms rel=6.72e-08 quant-drift=9.840e-03 R4 0.0333ms rel=6.72e-08 quant-drift=9.840e-03
+          o B 9 q 0.01067ms R1 0.0492ms rel=6.63e-08 quant-drift=8.874e-03 R2 0.0438ms rel=6.63e-08 quant-drift=8.874e-03 R4 0.0578ms rel=6.63e-08 quant-drift=8.874e-03
+          o B16 q 0.01084ms R1 0.0931ms rel=7.30e-08 quant-drift=8.607e-03 R2 0.0940ms rel=7.30e-08 quant-drift=8.607e-03 R4 0.0947ms rel=7.30e-08 quant-drift=8.607e-03
+ffn_up+gate B 1 q 0.00605ms R1 0.3323ms rel=9.29e-08 quant-drift=7.249e-03 R2 0.3431ms rel=9.29e-08 quant-drift=7.249e-03 R4 0.3493ms rel=9.29e-08 quant-drift=7.249e-03
+ffn_up+gate B 4 q 0.00621ms R1 0.3436ms rel=7.65e-08 quant-drift=9.465e-03 R2 0.3519ms rel=7.65e-08 quant-drift=9.465e-03 R4 0.3655ms rel=7.65e-08 quant-drift=9.465e-03
+ffn_up+gate B 9 q 0.02148ms R1 0.3638ms rel=7.57e-08 quant-drift=7.941e-03 R2 0.3762ms rel=7.57e-08 quant-drift=7.941e-03 R4 0.4368ms rel=7.57e-08 quant-drift=7.941e-03
+ffn_up+gate B16 q 0.02212ms R1 0.4878ms rel=8.17e-08 quant-drift=8.231e-03 R2 0.5434ms rel=8.17e-08 quant-drift=8.231e-03 R4 0.5249ms rel=8.17e-08 quant-drift=8.231e-03
+   ffn_down B 1 q 0.02625ms R1 0.3335ms rel=9.04e-08 quant-drift=1.200e-02 R2 0.3394ms rel=9.04e-08 quant-drift=1.200e-02 R4 0.3374ms rel=9.04e-08 quant-drift=1.200e-02
+   ffn_down B 4 q 0.02661ms R1 0.3510ms rel=8.40e-08 quant-drift=9.586e-03 R2 0.3502ms rel=8.40e-08 quant-drift=9.586e-03 R4 0.3483ms rel=8.40e-08 quant-drift=9.586e-03
+   ffn_down B 9 q 0.02809ms R1 0.3819ms rel=1.01e-07 quant-drift=8.760e-03 R2 0.3596ms rel=1.01e-07 quant-drift=8.760e-03 R4 0.4364ms rel=1.01e-07 quant-drift=8.760e-03
+   ffn_down B16 q 0.03026ms R1 0.5836ms rel=8.74e-08 quant-drift=8.958e-03 R2 0.5249ms rel=8.74e-08 quant-drift=8.958e-03 R4 0.5229ms rel=8.74e-08 quant-drift=8.958e-03
+       head B 1 q 0.00605ms R1 1.0767ms rel=6.50e-08 quant-drift=1.068e-02 R2 1.0964ms rel=6.50e-08 quant-drift=1.068e-02 R4 1.1200ms rel=6.50e-08 quant-drift=1.068e-02
+       head B 4 q 0.00617ms R1 1.1026ms rel=9.75e-08 quant-drift=9.485e-03 R2 1.1253ms rel=9.75e-08 quant-drift=9.485e-03 R4 1.1232ms rel=9.75e-08 quant-drift=9.485e-03
+       head B 9 q 0.02164ms R1 1.2418ms rel=7.22e-08 quant-drift=8.812e-03 R2 1.1927ms rel=7.22e-08 quant-drift=8.812e-03 R4 1.3912ms rel=7.22e-08 quant-drift=8.812e-03
+       head B16 q 0.02220ms R1 2.0858ms rel=8.98e-08 quant-drift=8.281e-03 R2 1.7447ms rel=8.98e-08 quant-drift=8.281e-03 R4 1.6446ms rel=8.98e-08 quant-drift=8.281e-03
+estimated projections + head (ms) at 1/4/9/16 rows: 61.504 64.782 73.904 104.705

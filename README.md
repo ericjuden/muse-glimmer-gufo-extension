@@ -10,7 +10,9 @@ Start with `muse-glimmer-1.5-30b-int4-q4-k`. Gufo installs the [official INT4
 GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/tree/916bf4e6737f6e99751310a7d4c569f21da516aa),
 its DFlash-2 drafter, the image projector and the 1.5 tokenizer. Together they
 take 19.26 GB on disk. Set `--muse-draft-max 0` for a target-only run. See
-[the DFlash-2 measurements](docs/DFLASH2.md) for other draft lengths.
+[the DFlash-2 measurements](docs/DFLASH2.md) for draft lengths. The 1.5
+prose fixture reached 25.16 tokens/s at maximum 3. The tool prompt reached
+51.66 tokens/s at maximum 15. Both matched all 256 undrafted greedy IDs.
 
 For a local directory containing Meta's three GGUF files, give the path to the
 separate tokenizer files from the BF16 or INT4 repository.
