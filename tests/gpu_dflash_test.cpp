@@ -15,8 +15,9 @@
 //                                   the capture directory of the same file
 //                                   (q4v1, q6v1: ids.<case> of the 8
 //                                   frozen prompts; draft_llama.json)
-//   GUFO_MUSE_GLIMMER_TOKENIZER     the model's tokenizer directory (encodes
-//                                   the rendered draft prompts)
+//   GUFO_MUSE_GLIMMER_TOKENIZER     directory with tokenizer.json and
+//                                   tokenizer_config.json. The main GGUF
+//                                   supplies the template and special ids.
 //   GUFO_MUSE_GLIMMER_DRAFT_PROMPTS optional: draft prompt file (default
 //                                   <Q4_REFERENCE>/draft_llama.json; its
 //                                   runs.<name>.rendered_prompt strings were
@@ -76,8 +77,9 @@
 //   --loop test|served  the loop: draft/speculation.hpp (test, default) or
 //                    the provider's own (Session, gguf::SpecDecoder,
 //                    gguf::DrafterSource; what serve runs).
-//   --adaptive       --muse-draft-adaptive: the next round drafts at most
-//                    min(max, 2 x accepted + 3).
+//   --adaptive       --muse-draft-adaptive: choose a verification prefix
+//                    from confidence on narrow 1.5 INT4. Otherwise limit
+//                    the next round to min(max, 2 x accepted + 3).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -435,8 +437,18 @@ int Main(int argc, char** argv) {
     return 77;
   }
 
-  const Tokenizer tokenizer(tok_env);
   const auto files = OpenGgufFiles(*main_file);
+  // Match the GGUF provider, including installs with only the tokenizer pair.
+  // Keep the full-directory path for legacy captures without a GGUF template.
+  const GgufTokenizerSource source{files.chat_template,
+                                   files.config.bos,
+                                   {files.config.eos, files.config.eot}};
+  const Tokenizer tokenizer = files.chat_template.empty()
+                                  ? Tokenizer(tok_env)
+                                  : Tokenizer(tok_env, source);
+  const auto draft_prompts = LoadJson(prompts_path);
+  const auto prose = DraftPrompt(draft_prompts, "prose", tokenizer);
+  const auto tool = DraftPrompt(draft_prompts, "toolcall", tokenizer);
   std::string error;
   const auto draft_files = DflashFiles::Open(draft_file, &error);
   if (!draft_files)
@@ -472,14 +484,11 @@ int Main(int argc, char** argv) {
   setup.engine = engine.get();
   setup.drafter = drafter.get();
   setup.taps = draft_files->config().TapLayers();
-  setup.stop_ids = {engine->config().eos, engine->config().eot};
+  setup.stop_ids = source.stop_ids;
   setup.valid_vocab = tokenizer.VocabularySize();
   setup.profile = profiled;
   setup.served = args.served;
   setup.adaptive = args.adaptive;
-  const auto draft_prompts = LoadJson(prompts_path);
-  const auto prose = DraftPrompt(draft_prompts, "prose", tokenizer);
-  const auto tool = DraftPrompt(draft_prompts, "toolcall", tokenizer);
 
   const auto narrow = args.narrow != Narrow::kDefault ? args.narrow
                       : args.bench                    ? Narrow::kOff
