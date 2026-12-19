@@ -18,6 +18,9 @@
 // bits of single-token appends, and Truncate then re-Append gives the bits of
 // a fresh run.
 //
+// Opt-in W4A8 replaces the 1.5 target's projection arithmetic, including
+// the target head, while retaining row invariance. See docs/W4A8.md.
+//
 // Fast prefill (GgufEngineOptions::prefill = kFast, off by default): appends
 // of at least fast_min_rows rows read the prompt in chunks of up to
 // fast_chunk_rows rows, each matrix dequantized once per chunk to BF16 and
@@ -78,6 +81,10 @@ struct GgufEngineOptions {
   // (gguf_ops::Q8KRoundTrip), to measure how much of the distance to the
   // llama.cpp CPU reference (gate Q-T5) comes from that rounding.
   bool emulate_q8k_activations = false;
+  // Dynamic per-token INT8 activation quantization at target projections.
+  // Requires the 1.5 uniform Q4_K layout. Leaves draft projections unchanged.
+  bool w4a8 = false;
+  bool q4_kv = false;  // 1.5 global layers only
   // Diagnostic only, never set by the provider: attention with the
   // arithmetic of llama.cpp's CPU flash attention on a binary16 cache
   // (gguf_ops::AttentionLlamaCpuF16). Needs the binary16 cache.
@@ -146,9 +153,10 @@ public:
   void Truncate(std::size_t n) override;
   std::vector<float> LastLogits() override;
   std::vector<float> AllLogits() override;
-  // Final norm, head, logit scale and soft-cap in FP32 (the same steps as the
-  // model's own logits), then an FP32 softmax; top k, lowest id on ties.
-  // FP32 throughout, so the lens read-out is the same (Engine's default).
+  bool TryArgmaxRows(std::span<std::int32_t> predictions,
+                     std::size_t valid_vocab) override;
+  // Same final norm, head (including W4A8 if enabled), logit scale and
+  // soft-cap as target logits. FP32 softmax, top k, lowest id on ties.
   std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float> rows,
                                                  std::size_t count,
                                                  std::size_t k) override;

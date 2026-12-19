@@ -341,7 +341,7 @@ void TestDiscovery() {
 void TestDraftOptions() {
   using Backend = gufo::ext::TextSpeculativeBackend;
   namespace g = gguf;
-  gufo::ext::TextSpeculativeConfig off;  // host: no --speculative
+  gufo::ext::TextSpeculativeConfig defaults;  // no --speculative
   const auto dflash = [](std::uint32_t max, std::uint32_t min = 1) {
     gufo::ext::TextSpeculativeConfig host;
     host.backend = Backend::kDFlash;
@@ -349,25 +349,35 @@ void TestDraftOptions() {
     host.min_draft_tokens = min;
     return host;
   };
-  Require(g::ResolveDraft(off, std::nullopt, false, true).max_tokens == 4,
+  Require(g::ResolveDraft(defaults, std::nullopt, false, true).max_tokens == 4,
           "a drafter beside the model drafts 4 by default");
-  Require(g::ResolveDraft(off, std::nullopt, false, false).max_tokens == 0,
+  Require(g::ResolveDraft(defaults, std::nullopt, false, false).max_tokens == 0,
           "no drafter: plain decoding, no error");
-  Require(g::ResolveDraft(off, 0, false, true).max_tokens == 0,
+  Require(g::ResolveDraft(defaults, 0, false, true).max_tokens == 0,
           "--muse-draft-max 0 turns drafting off");
-  Require(g::ResolveDraft(off, 0, true, false).max_tokens == 0,
+  Require(g::ResolveDraft(defaults, 0, true, false).max_tokens == 0,
           "--muse-draft-max 0 needs no drafter");
-  Require(g::ResolveDraft(off, 15, false, true).max_tokens == 15 &&
-              g::ResolveDraft(off, 1, false, true).max_tokens == 1,
+  Require(g::ResolveDraft(defaults, 15, false, true).max_tokens == 15 &&
+              g::ResolveDraft(defaults, 1, false, true).max_tokens == 1,
           "--muse-draft-max 1..15");
-  RequireThrows([&] { g::ResolveDraft(off, 16, false, true); }, "0 and 15",
+  RequireThrows([&] { g::ResolveDraft(defaults, 16, false, true); }, "0 and 15",
                 "--muse-draft-max 16");
-  RequireThrows([&] { g::ResolveDraft(off, -1, false, true); }, "0 and 15",
+  RequireThrows([&] { g::ResolveDraft(defaults, -1, false, true); }, "0 and 15",
                 "--muse-draft-max -1");
-  RequireThrows([&] { g::ResolveDraft(off, 8, false, false); }, "--muse-dflash",
-                "explicit draft length without a drafter");
-  RequireThrows([&] { g::ResolveDraft(off, std::nullopt, true, false); },
+  RequireThrows([&] { g::ResolveDraft(defaults, 8, false, false); },
+                "--muse-dflash", "explicit draft length without a drafter");
+  RequireThrows([&] { g::ResolveDraft(defaults, std::nullopt, true, false); },
                 "--muse-dflash", "explicit drafter that is missing");
+  gufo::ext::TextSpeculativeConfig disabled_host;
+  disabled_host.off = true;
+  Require(
+      g::ResolveDraft(disabled_host, std::nullopt, false, true).max_tokens == 0,
+      "--speculative off suppresses automatic drafting");
+  const auto disabled = g::ResolveDraft(disabled_host, 15, true, true);
+  Require(disabled.max_tokens == 0 && !disabled.drafter_required,
+          "--speculative off wins over a drafter path and a valid draft limit");
+  RequireThrows([&] { g::ResolveDraft(disabled_host, 16, false, true); },
+                "0 and 15", "--speculative off still checks the draft limit");
   // The host's dflash2 backend: its max_draft_tokens, clamped to 15.
   Require(g::ResolveDraft(dflash(4), std::nullopt, false, true).max_tokens == 4,
           "host backend with the provider default");
@@ -469,10 +479,24 @@ public:
   }
   std::vector<float> AllLogits() override {
     Require(valid_, "all-logits without a valid last append");
+    ++host_reads;
     std::vector<float> all;
     for (const auto& row : rows_)
       all.insert(all.end(), row.begin(), row.end());
     return all;
+  }
+  bool TryArgmaxRows(std::span<std::int32_t> ids,
+                     std::size_t valid_vocab) override {
+    Require(valid_ && rows_.size() == ids.size(), "one prediction per row");
+    ++argmax_reads;
+    if (!support_argmax)
+      return false;
+    const auto n = valid_vocab ? std::min(valid_vocab, kVocab) : kVocab;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      const auto* row = rows_[i].data();
+      ids[i] = static_cast<std::int32_t>(std::max_element(row, row + n) - row);
+    }
+    return true;
   }
   std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float>,
                                                  std::size_t,
@@ -484,6 +508,8 @@ public:
 
   std::map<std::size_t, std::int32_t> script;
   std::size_t appends = 0, rows_appended = 0, truncates = 0;
+  bool support_argmax = true;
+  std::size_t argmax_reads = 0, host_reads = 0;
 
 private:
   std::size_t limit_;
@@ -1063,6 +1089,45 @@ void TestVerifyRound() {
 }
 // ---- end M4 (verify) ----
 
+void TestVerificationReadout() {
+  const auto step = [](s::SamplingConfig config, bool support, bool greedy) {
+    ScriptEngine engine(256);
+    engine.support_argmax = support;
+    Session session(engine, {kStopA, kStopB});
+    ScriptDrafter drafter(Mode::kRight, engine, 16);
+    session.SetObserver(&drafter);
+    // The clipped prompt has a 17-way tie including both stop tokens.
+    // Always verify a block, even when the stochastic case picks one.
+    gguf::SpecDecoder decoder(session, &drafter, gguf::StepConfig{4, 17, false});
+    session.Prefill(PromptOf({1, 2, 3}), {});
+    auto sampler = s::SamplerState(config);
+    const auto out = decoder.Step(8, sampler, {});
+    Require(out.draft_rounds == 1, "readout test issued a proposal block");
+    Require(engine.argmax_reads == (greedy ? 1U : 0U),
+            "only unmodified greedy verification requests IDs");
+    Require(engine.host_reads == (greedy && support ? 0U : 1U),
+            "host logits when the sampler or engine requires them");
+    if (greedy) {
+      // The scripted preferred tokens are all outside the first 17
+      // entries, leaving a tie over the valid vocabulary.
+      Require(out.selections.size() == 2 && out.selections.back().token == 0,
+              "verification honors vocabulary clipping and lowest-ID ties");
+    }
+    for (const auto& pick : out.selections)
+      Require(pick.logprobs.has_value() == config.logprobs.has_value(),
+              "verification preserves requested logprobs");
+  };
+  step(Config(false), true, true);
+  step(Config(false), false, true);
+  step(Config(true), true, false);
+  auto penalty = Config(false);
+  penalty.repeat_penalty = 1.1F;
+  step(penalty, true, false);
+  auto logs = Config(false);
+  logs.logprobs = 2;
+  step(logs, true, false);
+}
+
 // The session's block append: engine failures reset it, order is checked.
 void TestSessionBlocks() {
   ScriptEngine engine(12);
@@ -1098,6 +1163,7 @@ int main() {
     TestDraftOptions();
     TestSpeculation();
     TestVerifyRound();  // M4 (verify)
+    TestVerificationReadout();
     TestSessionBlocks();
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gguf_session FAILED: " << error.what() << "\n";

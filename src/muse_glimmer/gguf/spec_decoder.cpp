@@ -2,6 +2,7 @@
 #include "muse_glimmer/gguf/spec_decoder.hpp"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 #include "muse_glimmer/gguf/draft_options.hpp"
@@ -105,16 +106,31 @@ StepOutput SpecDecoder::Step(std::size_t max_tokens, s::SamplerState& sampler,
     }
     const std::size_t proposals = block.size() - 1;
 
-    // 3. One engine call over the block, then one sampler draw per row.
-    const auto logits = session_.AppendBlock(block, cancelled);
+    // 3. Only unmodified greedy verification can consume IDs directly.
+    // With no constraints, budget or penalties CanSelectArgmax is
+    // independent of the token, and also checks for a pending sample.
+    std::array<std::int32_t, kMaxDraftTokens + 1> ids;
+    std::span<std::int32_t> predictions;
+    if (proposals && block.size() <= ids.size() && !working.config().logprobs &&
+        working.config().can_use_unmodified_argmax() &&
+        working.CanSelectArgmax(0))
+      predictions = std::span(ids).first(block.size());
+    const auto logits = session_.AppendBlock(block, cancelled, predictions,
+                                             config_.valid_vocab);
     const std::size_t vocab = logits.size() / block.size();
     std::size_t keep = length + 1;  // rows kept: the pending token's own
     pending_.reset();
     for (std::size_t row = 0; row <= proposals; ++row) {
-      const std::span<const float> row_logits(logits.data() + row * vocab,
-                                              vocab);
-      auto pick = SelectToken(row_logits, config_.valid_vocab, working, is_stop,
-                              config_.stop_at_eos);
+      Selection pick;
+      if (!predictions.empty() && logits.empty()) {
+        pick.token = predictions[row];
+        pick.stop = config_.stop_at_eos && is_stop(pick.token);
+      } else {
+        const std::span<const float> row_logits(logits.data() + row * vocab,
+                                                vocab);
+        pick = SelectToken(row_logits, config_.valid_vocab, working, is_stop,
+                           config_.stop_at_eos);
+      }
       if (pick.stop) {
         out.stop = true;
         out.terminal_logprobs = std::move(pick.logprobs);

@@ -9,7 +9,7 @@
 //       --out DUMP.safetensors
 //       [--taps none|last|all] [--tap-layers all|1,13,25,...]
 //       [--logits last|all] [--greedy N] [--context N]
-//       [--kv f16|f32] [--grouped 0|1] [--gemv 0|1]
+//       [--kv f16|f32|q4-global] [--grouped 0|1] [--gemv 0|1]
 //       [--replay-in EXACT.safetensors --replay-layers all|1,13,...]
 //
 // --taps all dumps the output of every layer (all 52 unless --tap-layers
@@ -23,7 +23,7 @@
 // A replay needs no --taps and runs before the ordinary forward.
 
 //       [--prefill exact|fast] [--fast-chunk N] [--fast-min-rows N]
-//       [--fast-output fp32|bf16] [--profile]
+//       [--fast-output fp32|bf16] [--profile] [--w4a8]
 //
 // --gemv 0 turns off the single-row GEMV route of one-token appends and the
 // one-row head (GgufEngineOptions::gemv_decode, on by default).
@@ -98,6 +98,7 @@ struct Arguments {
   std::size_t fast_chunk = muse_glimmer::gguf_plan::kFastChunkRows;
   std::size_t fast_min_rows = muse_glimmer::gguf_plan::kFastMinRows;
   bool profile = false;
+  bool w4a8 = false;
 };
 
 Arguments Parse(int argc, char** argv) {
@@ -106,6 +107,10 @@ Arguments Parse(int argc, char** argv) {
     const std::string flag = argv[i];
     if (flag == "--tiny") {
       a.tiny = true;
+      continue;
+    }
+    if (flag == "--w4a8") {
+      a.w4a8 = true;
       continue;
     }
     if (flag == "--profile") {
@@ -166,8 +171,8 @@ Arguments Parse(int argc, char** argv) {
     throw std::invalid_argument("--taps must be none, last or all");
   if (a.logits != "last" && a.logits != "all")
     throw std::invalid_argument("--logits must be last or all");
-  if (a.kv != "f16" && a.kv != "f32")
-    throw std::invalid_argument("--kv must be f16 or f32");
+  if (a.kv != "f16" && a.kv != "f32" && a.kv != "q4-global")
+    throw std::invalid_argument("--kv must be f16, f32 or q4-global");
   if (a.prefill != "exact" && a.prefill != "fast")
     throw std::invalid_argument("--prefill must be exact or fast");
   if (a.fast_output != "fp32" && a.fast_output != "bf16")
@@ -212,6 +217,7 @@ int Main(int argc, char** argv) {
   muse_glimmer::GgufEngineOptions options;
   options.context = a.context;
   options.kv_fp32 = a.kv == "f32";
+  options.q4_kv = a.kv == "q4-global";
   options.keep_all_rows = a.logits == "all";
   options.grouped = a.grouped;
   options.gemv_decode = a.gemv;
@@ -220,6 +226,7 @@ int Main(int argc, char** argv) {
   options.fast_min_rows = a.fast_min_rows;
   options.fast_float_output = a.fast_output == "fp32";
   options.stage_timers = a.profile;
+  options.w4a8 = a.w4a8;
   options.log = [](std::string_view line) { std::cout << line << "\n"; };
   std::printf(
       "options: kv %s, grouped %d, gemv_decode %d, prefill %s (chunk %zu, "
@@ -380,9 +387,13 @@ int Main(int argc, char** argv) {
   }
   writer.Metadata("producer", "muse_glimmer_q4_probe");
   writer.Metadata("context", std::to_string(engine->ContextLimit()));
-  writer.Metadata("kv_cache", options.kv_fp32 ? "fp32" : "binary16");
+  writer.Metadata("kv_cache", options.q4_kv     ? "q4-global"
+                              : options.kv_fp32 ? "fp32"
+                                                : "binary16");
   writer.Metadata("grouped", options.grouped ? "1" : "0");
   writer.Metadata("prefill", a.prefill);
+  if (options.w4a8)
+    writer.Metadata("activation", "w4a8");
   if (options.prefill == muse_glimmer::PrefillRoute::kFast) {
     writer.Metadata("fast_chunk_rows", std::to_string(options.fast_chunk_rows));
     writer.Metadata("fast_min_rows", std::to_string(options.fast_min_rows));

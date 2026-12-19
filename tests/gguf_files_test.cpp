@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "muse_glimmer/gguf/components.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
 #include "tests/support/gguf_builder.hpp"
@@ -272,6 +273,21 @@ void Plan() {
 
   GgufTextConfig official;
   official.sliding.assign(52, false);
+  for (std::size_t i = 0; i < 52; ++i)
+    official.sliding[i] = i % 4 != 3;
+  const auto reject_mixed = [&](bool fp32) {
+    try {
+      (void)plan::PlanMemory(official, 0, 8192, fp32, false, true);
+      Expect(false, "mixed KV accepted incompatible settings");
+    } catch (const std::invalid_argument&) {
+    }
+  };
+  reject_mixed(false);
+  official.train_context = gguf::kContext15;
+  reject_mixed(true);
+  const auto mixed = plan::PlanMemory(official, 0, 32768, false, false, true);
+  Expect(mixed.kv_cache == 44096ULL * 32768,
+         "mixed global and sliding cache allocation");
   const auto memory =
       plan::PlanMemory(official, 15'865'000'000ULL, 8192, false, false);
   Expect(memory.kv_cache == 2ULL * 52 * 8192 * 256 * 2,

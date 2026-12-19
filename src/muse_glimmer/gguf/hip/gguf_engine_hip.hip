@@ -24,6 +24,7 @@
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/gguf/hip/prefill_fast.hpp"
+#include "muse_glimmer/gguf/hip/w4a8.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
 
 namespace muse_glimmer {
@@ -74,6 +75,7 @@ struct GgufEngine::Impl {
   native::DeviceBuffer ids, overrides, x, norm, branch, q, k, v, gate,
       attention, mlp_gate, mlp_up;
   native::DeviceBuffer kept, head_in, head_norm, head_out, head_ids;
+  w4a8::Workspace int8_input;
   native::DeviceBuffer q8k_input;  // emulate_q8k_activations only
   // Fast prefill (options.prefill == kFast only): its plan, scratch and
   // hipBLASLt route, and whether the chunk being computed takes it.
@@ -95,7 +97,13 @@ struct GgufEngine::Impl {
   std::size_t H() const { return t.hidden; }
   std::size_t QW() const { return t.q_width(); }
   std::size_t KW() const { return t.kv_width(); }
-  std::size_t KvElement() const { return options.kv_fp32 ? 4 : 2; }
+  bool Packed(std::size_t layer) const {
+    return options.q4_kv && !t.Sliding(layer);
+  }
+  std::size_t CacheRowBytes(std::size_t layer) const {
+    return Packed(layer) ? plan::kGlobalKvRowBytes
+                         : KW() * (options.kv_fp32 ? 4 : 2);
+  }
   std::size_t KeepCapacity() const {
     return options.keep_all_rows ? std::max(context, plan::kKeepRows)
                                  : plan::kKeepRows;
@@ -112,7 +120,8 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer GGUF context must be 1.." +
                                   std::to_string(plan::kMaxContext));
     context = options.context;
-    if (options.emulate_llama_cpu_attention && options.kv_fp32)
+    if (options.emulate_llama_cpu_attention &&
+        (options.kv_fp32 || options.q4_kv))
       throw std::invalid_argument(
           "Muse-Glimmer GGUF: the llama.cpp attention emulation needs the "
           "binary16 cache");
@@ -130,8 +139,18 @@ struct GgufEngine::Impl {
       theta = t.RopeTheta(l);
     }
     scale = 1.0F / std::sqrt(static_cast<float>(t.head_dim));
-    report.claim = plan::PlanMemory(t, files.weight_bytes, context,
-                                    options.kv_fp32, options.keep_all_rows);
+    report.claim =
+        plan::PlanMemory(t, files.weight_bytes, context, options.kv_fp32,
+                         options.keep_all_rows, options.q4_kv);
+    if (options.w4a8) {
+      if (options.prefill == PrefillRoute::kFast ||
+          options.emulate_q8k_activations)
+        throw std::invalid_argument(
+            "Muse-Glimmer W4A8 cannot combine with fast prefill or Q8_K "
+            "emulation");
+      w4a8::RequireTarget(files);
+      report.claim.activations += w4a8::Workspace::kBytes;
+    }
     if (options.prefill == PrefillRoute::kFast) {
       if (options.emulate_q8k_activations)
         throw std::invalid_argument(
@@ -147,7 +166,8 @@ struct GgufEngine::Impl {
       Log(plan::DescribeFastPrefill(fast_plan) + "; appends of at least " +
           std::to_string(options.fast_min_rows) + " rows");
     }
-    Log(plan::DescribeMemory(report.claim, context, options.kv_fp32));
+    Log(plan::DescribeMemory(report.claim, context, options.kv_fp32,
+                             options.q4_kv));
     Check(hipMemGetInfo(&report.device_free_before, &report.device_total),
           "query Muse-Glimmer device memory");
     Log("Muse-Glimmer GGUF: device reports " +
@@ -159,15 +179,24 @@ struct GgufEngine::Impl {
     });
     try {
       model = std::make_unique<GgufDeviceModel>(files, options.log);
+      if (options.w4a8) {
+        std::vector<GgufDeviceTensor> matrices;
+        for (const auto& weight : files.tensors)
+          if (!IsVectorRole(weight.role))
+            matrices.push_back(model->Get(weight.role, weight.layer));
+        w4a8::ValidateWeights(matrices, stream);
+        int8_input.Allocate(stream);
+        Log("Muse-Glimmer GGUF: W4A8 enabled for target projections and head");
+      }
       report.resident_weight_bytes = model->ResidentBytes();
       report.load_seconds = model->upload_seconds();
       Log("Muse-Glimmer GGUF: uploaded " +
           std::to_string(report.resident_weight_bytes) + " weight bytes in " +
           std::to_string(report.load_seconds) + " s");
-      const auto cache_bytes = context * KW() * KvElement();
       keys.resize(t.layers);
       values.resize(t.layers);
       for (std::size_t l = 0; l < t.layers; ++l) {
+        const auto cache_bytes = context * CacheRowBytes(l);
         keys[l].Resize(cache_bytes);
         values[l].Resize(cache_bytes);
       }
@@ -348,6 +377,20 @@ struct GgufEngine::Impl {
   void ProjectAs(S stage, const GgufDeviceTensor& w, const float* in,
                  float* out, std::size_t rows, std::size_t padded_rows) {
     auto timed = profiler.Time(stage);
+    if (options.w4a8) {
+      // K, V and the attention gate share Q's normalized input. FFN up
+      // shares the FFN gate's input. Every other projection starts anew.
+      const bool reuse = stage == S::kProductK || stage == S::kProductV ||
+                         stage == S::kProductGate || stage == S::kProductFfnUp;
+      if (spans_on)
+        options.profile->AddWidth(plan::LaunchWidth(rows, true, true, w.type));
+      Timed(false, [&] {
+        if (!reuse)
+          int8_input.Prepare(in, rows, w.cols, stream);
+        int8_input.Project(w, out, stream);
+      });
+      return;
+    }
     Project(w, in, out, rows, padded_rows);
   }
 
@@ -388,12 +431,22 @@ struct GgufEngine::Impl {
     }
     {
       auto timed = profiler.Time(S::kKvWrite);
-      gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
-                        KW(), c.start, options.kv_fp32, stream);
+      if (Packed(l))
+        gguf_ops::WriteGlobalKv(F(k), F(v), keys[l].data(), values[l].data(),
+                                rows, c.start, stream);
+      else
+        gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
+                          KW(), c.start, options.kv_fp32, stream);
     }
     {
       auto timed = profiler.Time(S::kAttention);
-      if (options.emulate_llama_cpu_attention)
+      if (Packed(l))
+        Timed(true, [&] {
+          gguf_ops::GlobalKvAttention(F(q), keys[l].data(), values[l].data(),
+                                      F(attention), rows, c.start, scale,
+                                      stream);
+        });
+      else if (options.emulate_llama_cpu_attention)
         gguf_ops::AttentionLlamaCpuF16(
             F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
             t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
@@ -636,7 +689,10 @@ struct GgufEngine::Impl {
                       F(head_norm), rows, H(), t.rms_eps, stream);
     if (options.emulate_q8k_activations)
       gguf_ops::Q8KRoundTrip(F(head_norm), F(head_norm), rows, H(), stream);
-    if (options.gemv_decode && rows == 1)
+    if (options.w4a8) {
+      int8_input.Prepare(F(head_norm), rows, H(), stream);
+      int8_input.Project(out, F(head_out), stream);
+    } else if (options.gemv_decode && rows == 1)
       gguf_ops::Gemv(out.type, out.data, F(head_norm), F(head_out), out.rows,
                      out.cols, stream);
     else if (options.narrow_rows)  // M4: narrow verify head
@@ -673,6 +729,28 @@ struct GgufEngine::Impl {
       logits_cached = true;
     }
     return last_logits;
+  }
+
+  // Verify a full proposal block without copying a rows x vocab array to
+  // the sampler. Use exactly the same head (including softcap) as AllLogits.
+  bool TryArgmaxRows(std::span<std::int32_t> predictions,
+                     std::size_t valid_vocab) {
+    if (!rows_valid || !append_rows || kept_count != append_rows ||
+        kept_count != predictions.size() || kept_count > plan::kHeadRows)
+      return false;
+    auto timed = profiler.Time(S::kHead);
+    Stage(ProfileStage::kTargetHead, kept_count, [&] {
+      Head(F(kept), kept_count);
+      const auto width = valid_vocab ? std::min(valid_vocab, t.vocab) : t.vocab;
+      gguf_ops::ArgmaxRows(F(head_out), kept_count, t.vocab, width,
+                           static_cast<std::int32_t*>(head_ids.data()), stream);
+      Check(hipMemcpyAsync(predictions.data(), head_ids.data(),
+                           predictions.size_bytes(), hipMemcpyDeviceToHost,
+                           stream),
+            "read Muse-Glimmer verification IDs");
+      Check(hipStreamSynchronize(stream), "wait for Muse-Glimmer verification");
+    });
+    return true;
   }
 
   std::vector<float> AllLogits() {
@@ -781,7 +859,7 @@ struct GgufEngine::Impl {
           gguf_ops::KQuantMatmul(out.type, out.data, F(head_norm), F(head_out),
                                  out.rows, out.cols, plan::kHeadRows, false,
                                  stream);
-        gguf_ops::ArgmaxRows(F(head_out), n, t.vocab,
+        gguf_ops::ArgmaxRows(F(head_out), n, t.vocab, t.vocab,
                              static_cast<std::int32_t*>(head_ids.data()),
                              stream);
         Check(hipMemcpyAsync(result.data() + first, head_ids.data(), n * 4,
@@ -826,6 +904,10 @@ std::vector<float> GgufEngine::LastLogits() {
 }
 std::vector<float> GgufEngine::AllLogits() {
   return impl_->AllLogits();
+}
+bool GgufEngine::TryArgmaxRows(std::span<std::int32_t> predictions,
+                               std::size_t valid_vocab) {
+  return impl_->TryArgmaxRows(predictions, valid_vocab);
 }
 std::vector<std::vector<TopEntry>> GgufEngine::HeadReadout(
     std::span<const float> rows, std::size_t count, std::size_t k) {
@@ -880,15 +962,15 @@ std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
   return CreateGgufEngine(files, context, PrefillRoute::kExact, error);
 }
 
-std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
-                                         std::uint32_t context,
-                                         PrefillRoute prefill,
-                                         std::string* error,
-                                         std::uint64_t* fast_bytes) {
+std::unique_ptr<Engine> CreateGgufEngine(
+    const GgufFiles& files, std::uint32_t context, PrefillRoute prefill,
+    std::string* error, std::uint64_t* fast_bytes, GgufPrecision precision) {
   try {
     GgufEngineOptions options;
     options.context = context ? context : gguf_plan::kDefaultContext;
     options.prefill = prefill;
+    options.w4a8 = precision.w4a8;
+    options.q4_kv = precision.q4_kv;
     // The device memory claim goes to the server log before any allocation.
     options.log = [](std::string_view line) {
       std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),

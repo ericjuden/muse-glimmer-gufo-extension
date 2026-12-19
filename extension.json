@@ -381,7 +381,7 @@
         "muse_glimmer",
         "muse_glimmer_gguf"
       ],
-      "help": "Context tokens for Muse-Glimmer-30B (default: 8192, maximum: 32768). The key and value cache takes 52 KiB per token"
+      "help": "Context tokens for Muse-Glimmer-30B (default: 8192, maximum: 32768). The default target key and value cache takes 52 KiB per token"
     },
     {
       "name": "--muse-lens",
@@ -450,6 +450,20 @@
         "muse_glimmer_gguf"
       ],
       "help": "Most draft tokens per round, 0 to 15 (default: the host's draft tokens with --speculative dflash2, else 4 when a drafter is present). 0 turns drafting off. Use 15 for tool-calling turns, 3 to 4 for prose"
+    },
+    {
+      "name": "--muse-q4-kv",
+      "type": "boolean",
+      "commands": ["serve", "prompt", "chat", "bench"],
+      "providers": ["muse_glimmer_gguf"],
+      "help": "Experimental 4-bit key and value cache for the 13 global layers of the 1.5 GGUF target. Sliding layers and the drafter retain FP16."
+    },
+    {
+      "name": "--muse-w4a8",
+      "type": "boolean",
+      "commands": ["serve", "prompt", "chat", "bench"],
+      "providers": ["muse_glimmer_gguf"],
+      "help": "Experimental per-token INT8 activations on the 1.5 INT4 Q4_K target only. Changes model arithmetic. Off by default."
     },
     {
       "name": "--muse-draft-adaptive",

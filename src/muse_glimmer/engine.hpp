@@ -85,9 +85,15 @@ public:
   // final norm, head, output multiplier and softcap. Requires length() > 0.
   virtual std::vector<float> LastLogits() = 0;
 
-  // Tests only: logits of every row of the most recent Append, row-major,
-  // rows x vocab.
+  // Logits of every row of the most recent Append, row-major, rows x vocab.
   virtual std::vector<float> AllLogits() = 0;
+
+  // Optional greedy readout of AllLogits, restricted to the first
+  // valid_vocab entries (zero means all). Lowest index wins ties. Return
+  // false to request the ordinary host readout instead.
+  virtual bool TryArgmaxRows(std::span<std::int32_t>, std::size_t) {
+    return false;
+  }
 
   // Head read-out for external FP32 residual rows (for example a lens
   // output): final norm, head, output multiplier, softcap, softmax. `rows`

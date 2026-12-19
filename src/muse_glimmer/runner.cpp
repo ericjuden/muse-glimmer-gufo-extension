@@ -21,6 +21,7 @@
 #include "generation.hpp"
 #include "gguf/components.hpp"
 #include "gguf/draft_options.hpp"
+#include "gguf/gguf_plan.hpp"
 #include "gguf/runner_seams.hpp"
 #include "gguf/spec_decoder.hpp"
 #include "image_hook.hpp"
@@ -208,8 +209,8 @@ private:
 };
 
 struct RunnerState final : e::TextRunnerState {
-  RunnerState(MuseSlot& value, std::size_t drafter_bytes)
-      : slot(value), drafter_state_bytes(drafter_bytes) {}
+  RunnerState(MuseSlot& value, std::size_t state_bytes)
+      : slot(value), bytes_per_token(state_bytes) {}
   void Invalidate() noexcept override {
     // Nothing to discard: the next prefill reuses what still matches. A
     // pending speculative token belongs to the request that is over.
@@ -220,13 +221,12 @@ struct RunnerState final : e::TextRunnerState {
     cancelled = check;
   }
   e::TextRunnerMeasuredResources MeasuredResources() const noexcept override {
-    return {
-        .per_request_state_bytes = slot.engine_->ContextLimit() *
-                                   (kStateBytesPerToken + drafter_state_bytes),
-        .temporary_scratch_bytes = std::nullopt};
+    return {.per_request_state_bytes =
+                slot.engine_->ContextLimit() * bytes_per_token,
+            .temporary_scratch_bytes = std::nullopt};
   }
   MuseSlot& slot;
-  std::size_t drafter_state_bytes = 0;
+  std::size_t bytes_per_token = 0;
   CancellationCheck cancelled;
   std::shared_ptr<const ImageContext> image;
 };
@@ -264,7 +264,11 @@ struct RunnerSetup {
   std::size_t weight_bytes = 0;  // resident weights (and drafter) claimed
   std::size_t identity_bytes = 0;
   std::string identity_extra;
+  std::size_t target_state_bytes_per_token = kStateBytesPerToken;
   std::size_t drafter_state_bytes_per_token = 0;
+  std::size_t StateBytesPerToken() const {
+    return target_state_bytes_per_token + drafter_state_bytes_per_token;
+  }
   std::shared_ptr<const ImageHook> image_hook;
   std::string image_error;
   Speculation speculation;
@@ -311,8 +315,7 @@ public:
   }
   e::TextRunnerResourceClaim ResourceClaim() const override {
     const auto weights = setup_.weight_bytes;
-    const auto state =
-        context_ * (kStateBytesPerToken + setup_.drafter_state_bytes_per_token);
+    const auto state = context_ * setup_.StateBytesPerToken();
     // Nothing is ever captured (prefix_reuse is false, every transfer is
     // refused), so the RAM prompt cache holds nothing. With a zero claim,
     // Gufo 0.41.0 refuses the load whenever its RAM cache is on: `gufo serve
@@ -326,7 +329,7 @@ public:
             .retained_snapshot_capacity_bytes = kRamCacheFloor,
             .retained_snapshot_ceiling_bytes = kRamCacheFloor,
             .requires_device_runtime_lock = true,
-            .prompt_state_bytes_per_token = kStateBytesPerToken,
+            .prompt_state_bytes_per_token = setup_.target_state_bytes_per_token,
             .prompt_admission_budget_bytes = std::nullopt,
             .prompt_admission_available_bytes = {},
             .demand_mapped_state_bytes = std::nullopt};
@@ -433,7 +436,7 @@ public:
   std::unique_ptr<e::TextRunnerState> BindComponentState(
       c::Adapter&, c::Slot& slot) const override {
     return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot),
-                                         setup_.drafter_state_bytes_per_token);
+                                         setup_.StateBytesPerToken());
   }
   // The host calls this after every restore and after every cold start, with
   // the position it restored. Nothing is ever restored here (every transfer is
@@ -624,6 +627,14 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
     // Refuse unsupported controls before opening files or touching the device.
     if (options.enable_yarn)
       throw std::invalid_argument("Muse-Glimmer does not implement YaRN");
+    if (const auto* packed =
+            e::FindOption<bool>(options.provider_options, "--muse-q4-kv");
+        packed && *packed)
+      throw std::invalid_argument("--muse-q4-kv requires a 1.5 GGUF");
+    if (const auto* w4a8 =
+            e::FindOption<bool>(options.provider_options, "--muse-w4a8");
+        w4a8 && *w4a8)
+      throw std::invalid_argument("--muse-w4a8 requires a 1.5 INT4 GGUF");
     if (options.speculative.backend != e::TextSpeculativeBackend::kDisabled)
       throw std::invalid_argument(
           "Muse-Glimmer has no drafter in this release (no --speculative)");
@@ -695,6 +706,10 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     if (const auto* value = e::FindOption<std::int64_t>(
             options.provider_options, "--muse-draft-max"))
       draft_max = *value;
+    const auto* packed =
+        e::FindOption<bool>(options.provider_options, "--muse-q4-kv");
+    const auto* w4a8 =
+        e::FindOption<bool>(options.provider_options, "--muse-w4a8");
     const auto* adaptive =
         e::FindOption<bool>(options.provider_options, "--muse-draft-adaptive");
     const auto context = ResolveContext(muse_ctx, options.max_context);
@@ -732,7 +747,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     std::string seam_error;
     // Fast prefill failed F-1 and remains available only to the probe and tests.
     std::shared_ptr<Engine> engine(
-        gguf::MakeEngine(components, context, &seam_error));
+        gguf::MakeEngine(components, context, &seam_error,
+                         {.w4a8 = w4a8 && *w4a8, .q4_kv = packed && *packed}));
     if (!engine)
       throw std::runtime_error(seam_error.empty()
                                    ? "Muse-Glimmer engine could not be created"
@@ -740,6 +756,10 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     RunnerSetup setup;
     setup.model_id = components.model.model_id;
     setup.state_abi = "muse-glimmer-gguf-f16kv-v1";
+    if (packed && *packed) {
+      setup.state_abi = "muse-glimmer-gguf-globalq4-v1";
+      setup.target_state_bytes_per_token = gguf_plan::kMixedKvBytesPerToken;
+    }
     setup.vocabulary = components.model.vocabulary;
     setup.stop_ids = components.model.stop_ids;
     // The sampling defaults are those of the model's generation_config.json
@@ -763,6 +783,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
         static_cast<std::size_t>(components.model.tensor_bytes);
     if (components.model.context_length == gguf::kContext15)
       setup.identity_extra = "\nrelease=1.5";
+    if (w4a8 && *w4a8)
+      setup.identity_extra += "\nactivations=int8";
     if (components.dflash) {
       std::uint64_t drafter_state = 0;
       std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(

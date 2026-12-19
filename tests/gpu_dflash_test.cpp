@@ -45,6 +45,10 @@
 //                    token_embd rows llama.cpp reads (the D2 hypothesis to try
 //                    when acceptance is low; docs/HARDWARE.md).
 //   --kv f32         FP32 drafter K/V instead of binary16.
+//   --q4-kv          fractional 4-bit KV on global attention layers.
+//   --w4a8           dynamic INT8 activations on the 1.5 Q4_K target.
+//   --dump FILE      save prompt and generated IDs from --bench as safetensors.
+//   --bench-max N    benchmark only 0 and N (1..15).
 //   --tokens N       new tokens per D1 run (default 64).
 //   --d2 report      print the D2 figure without gating on it (the ladder
 //                    payload uses it for the Q6 file: D2 is a statement
@@ -127,6 +131,10 @@ struct Args {
   std::string
       ref_dir;  // --ref-dir: the llama.cpp capture of the file under test
   bool bench = false;
+  bool w4a8 = false;
+  bool q4_kv = false;
+  std::string dump;
+  std::size_t bench_max = 0;
   bool d2_gate = true;  // --d2 report: print the D2 figure without gating on it
   DraftEmbedding embedding = DraftEmbedding::kRaw;
   bool kv_fp32 = false;
@@ -148,6 +156,18 @@ Args Parse(int argc, char** argv) {
     };
     if (arg == "--bench") {
       a.bench = true;
+    } else if (arg == "--q4-kv") {
+      a.q4_kv = true;
+    } else if (arg == "--w4a8") {
+      a.w4a8 = true;
+    } else if (arg == "--dump") {
+      a.dump = value();
+    } else if (arg == "--bench-max") {
+      const auto n = value();
+      std::size_t used = 0;
+      a.bench_max = std::stoul(n, &used);
+      if (used != n.size() || a.bench_max < 1 || a.bench_max > 15)
+        throw std::invalid_argument("--bench-max expects 1..15");
     } else if (arg == "--embed") {
       const auto v = value();
       if (v == "raw")
@@ -193,6 +213,8 @@ Args Parse(int argc, char** argv) {
       throw std::invalid_argument("unknown argument " + arg);
     }
   }
+  if ((!a.dump.empty() || a.bench_max) && !a.bench)
+    throw std::invalid_argument("--dump and --bench-max require --bench");
   return a;
 }
 
@@ -411,6 +433,8 @@ int Main(int argc, char** argv) {
   GgufEngineOptions engine_options;
   engine_options.log = Log;
   engine_options.profile = profiled;
+  engine_options.w4a8 = args.w4a8;
+  engine_options.q4_kv = args.q4_kv;
   auto engine = GgufEngine::Open(files, engine_options);
   HipDrafterOptions draft_options;
   draft_options.context = engine->ContextLimit();
@@ -459,16 +483,25 @@ int Main(int argc, char** argv) {
   };
 
   if (args.bench) {
+    testing::SafetensorsWriter writer;
     using Named = std::pair<const char*, const std::vector<std::int32_t>*>;
     for (const bool on : routes) {
       use_route(on);
       for (const auto& [name, ids] :
            {Named{"prose", &prose}, Named{"toolcall", &tool}}) {
         std::vector<std::int32_t> plain;
+        const std::string key = std::string(on ? "narrow." : "wide.") + name;
+        if (!args.dump.empty())
+          writer.Ints("ids." + key, {ids->size()}, *ids);
         for (const std::size_t max :
              {std::size_t{0}, std::size_t{3}, std::size_t{4}, std::size_t{8},
               std::size_t{15}}) {
+          if (args.bench_max && max && max != args.bench_max)
+            continue;
           const auto run = Generate(setup, *ids, max, 256, true);
+          if (!args.dump.empty())
+            writer.Ints("greedy." + key + "." + std::to_string(max),
+                        {run.ids.size()}, run.ids);
           if (max == 0)
             plain = run.ids;
           Print(name, max, run, run.ids == plain, profiled);
@@ -479,6 +512,8 @@ int Main(int argc, char** argv) {
         }
       }
     }
+    if (!args.dump.empty())
+      writer.Write(args.dump);
     return failures ? 1 : 0;
   }
 

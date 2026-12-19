@@ -157,11 +157,19 @@ GGUF's own context length 131072 is not offered).
 
 | Request | Draft length |
 | --- | --- |
+| `gufo serve llm --speculative off` | 0, even with a drafter and a positive draft limit |
 | `--muse-draft-max N` | N; 0 turns drafting off and the drafter is not loaded |
 | host `--speculative dflash2` (with or without `--dflash-model`) | the host's `max_draft_tokens` (the provider declares 4), clamped to 15 |
 | nothing, drafter present | 4 (the prose setting; 15 suits tool-calling turns) |
 | nothing, no drafter | drafting off, no error |
 | N above 0 or the host's backend, no drafter | error naming `--muse-dflash` |
+
+For both 1.0 and 1.5, use `--muse-draft-max 0` to disable drafting across
+all commands. Gufo's server forwards an explicit `--speculative off` through
+`TextSpeculativeConfig::off`. At [Gufo cf78175](https://github.com/gufo-org/gufo/blob/cf78175/src/cli/dispatch/src/draft.rs#L154-L161),
+`prompt`, `chat` and `bench` collapse that flag to an empty backend, leaving
+automatic drafting enabled when a drafter is present. Component paths and
+draft limits are still validated when drafting is off.
 
 The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
 are refused. The size of one block is 16 rows: the anchor and at most 15

@@ -46,7 +46,8 @@ struct DraftSettings {
 // Rules (docs/RUNNER.md):
 //  - the host's mtp and dspark backends are refused: this model has only
 //    DFlash;
-//  - --muse-draft-max N, 0..15, wins; 0 turns drafting off;
+//  - explicit --speculative off disables even a bundled drafter;
+//  - otherwise --muse-draft-max N, 0..15, wins; 0 turns drafting off;
 //  - else with the host's dflash2 backend, its max_draft_tokens clamped to 15
 //    (the provider's declared default is 4);
 //  - else 4 when a drafter is present, and 0 when none is;
@@ -71,6 +72,9 @@ inline DraftSettings ResolveDraft(const gufo::ext::TextSpeculativeConfig& host,
                                 std::to_string(kMaxDraftTokens) + ", not " +
                                 std::to_string(*muse_draft_max));
   DraftSettings settings;
+  // kDisabled alone also means the host left drafting up to the provider.
+  if (host.off)
+    return settings;
   const bool host_wants = host.backend == Backend::kDFlash;
   std::uint32_t wanted = kDefaultDraftTokens;
   if (muse_draft_max)

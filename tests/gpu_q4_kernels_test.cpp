@@ -52,9 +52,11 @@
 #include <vector>
 
 #include "muse_glimmer/draft/hip/draft_ops.hpp"
+#include "muse_glimmer/gguf/components.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
+#include "muse_glimmer/gguf/hip/w4a8.hpp"
 #include "tests/support/muse_files_env.hpp"
 #include "third_party/gufo-qwen-kernels/ggml_dequant.hpp"
 
@@ -505,6 +507,222 @@ void PostNormTest(std::size_t rows) {
               baseline, current);
 }
 
+template<typename F>
+void ExpectInvalid(F run, const std::string& what) {
+  try {
+    run();
+    Expect(false, what);
+  } catch (const std::invalid_argument&) {
+  }
+}
+
+void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
+  constexpr std::size_t m = 16, n = 64;
+  constexpr auto type = QuantType::kQ4_K;
+  const auto stride = RowBytes(type, k);
+  std::vector<std::uint8_t> bytes(m * stride);
+  std::uint32_t seed = 42;
+  for (std::size_t i = 0; i < bytes.size(); i += 144) {
+    auto* b = bytes.data() + i;
+    // Vary FP16 mantissas so changing the order of addition matters.
+    // Exercise every possible six-bit minimum factor.
+    b[0] = static_cast<std::uint8_t>(i / 144 * 173);
+    b[1] = 0x20;
+    b[2] = static_cast<std::uint8_t>(i / 144 * 23);
+    b[3] = 0x14;
+    const auto minimum = (i / 144) % 64;
+    for (int j = 0; j < 4; ++j) {
+      b[4 + j] = 1;
+      b[8 + j] = minimum | ((minimum & 48) << 2);
+      b[12 + j] = 1 | ((minimum & 15) << 4);
+    }
+    for (int j = 16; j < 144; ++j) {
+      seed = seed * 1664525u + 1013904223u;
+      b[j] = static_cast<std::uint8_t>(seed >> 24);
+    }
+  }
+  Device weights(bytes.size()), x(n * k * sizeof(float)),
+      y(n * m * sizeof(float));
+  weights.Put(bytes.data(), bytes.size());
+  const GgufDeviceTensor w{weights.data(), type, k, m, stride};
+  auto validate = [&] { w4a8::ValidateWeights(std::span(&w, 1), nullptr); };
+  validate();
+
+  auto values = Input(n, k, 9753);
+  // One scale exactly 1, with ties on both sides of zero. Also cover
+  // a zero row, subnormal scale and widely different neighbouring rows.
+  for (std::size_t j = 0; j < k; ++j) {
+    values[j] = j == 0 ? 127.F : float(j % 250) - 124.5F;
+    values[k + j] = 0.F;
+    values[2 * k + j] *= 0x1p-19F;
+    values[3 * k + j] *= 12.25F;
+  }
+  x.Put(values.data(), values.size() * sizeof(float));
+  for (std::size_t r = 0; r < n; ++r) {
+    auto* row = values.data() + r * k;
+    float peak = 0;
+    for (std::size_t j = 0; j < k; ++j)
+      peak = std::max(peak, std::fabs(row[j]));
+    const float scale = static_cast<float>(
+        static_cast<_Float16>(std::max(peak / 127.F, 0x1p-24F)));
+    for (std::size_t j = 0; j < k; ++j)
+      row[j] =
+          scale * std::clamp(std::nearbyint(row[j] / scale), -127.F, 127.F);
+  }
+  std::vector<double> want(n * m);
+  std::vector<float> weight(k);
+  for (std::size_t o = 0; o < m; ++o) {
+    Dequantize(type, bytes.data() + o * stride, weight.data(), k);
+    for (std::size_t r = 0; r < n; ++r)
+      for (std::size_t j = 0; j < k; ++j)
+        want[r * m + o] += double(weight[j]) * values[r * k + j];
+  }
+  auto project = [&](std::size_t rows) {
+    Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)), "poison W4A8 output");
+    input.Prepare(x.f(), rows, k, nullptr);
+    input.Project(w, y.f(), nullptr);
+    return y.Get<float>(rows * m);
+  };
+  const auto all = project(n);
+  const auto error = RelL2(all, want);
+  std::printf("W4A8 K=%zu, 64 rows: oracle relative L2 %.6g\n", k, error);
+  Expect(error <= kK2, "W4A8 projection differs from quantized CPU oracle");
+  for (std::size_t r = 0; r < n; ++r) {
+    double norm = 0, diff = 0;
+    for (std::size_t j = r * m; j < (r + 1) * m; ++j) {
+      norm += want[j] * want[j];
+      diff += (all[j] - want[j]) * (all[j] - want[j]);
+    }
+    Expect(diff <= kK2 * kK2 * norm, "W4A8 row " + std::to_string(r));
+  }
+  for (std::size_t rows = 1; rows < n; ++rows) {
+    const auto tail = project(rows);
+    Expect(
+        std::memcmp(tail.data(), all.data(), tail.size() * sizeof(float)) == 0,
+        "W4A8 row invariance at " + std::to_string(rows));
+  }
+
+  // Verify every token, including the final tile, against single-row dot4.
+  for (std::size_t row = 0; row < n; ++row) {
+    input.Prepare(x.f() + row * k, 1, k, nullptr);
+    input.Project(w, y.f(), nullptr);
+    const auto single = y.Get<float>(m);
+    Expect(std::memcmp(single.data(), all.data() + row * m,
+                       m * sizeof(float)) == 0,
+           "W4A8 WMMA vs dot4 at token " + std::to_string(row));
+  }
+
+  for (const int offset : {4, 8, 15}) {
+    auto& byte = bytes[bytes.size() - 144 + offset];
+    byte ^= 1;
+    weights.Put(bytes.data(), bytes.size());
+    ExpectInvalid(validate, "accepted nonuniform last Q4_K block");
+    byte ^= 1;
+  }
+}
+
+int W4A8Test() {
+  GgufFiles files;
+  auto require = [&] { w4a8::RequireTarget(files); };
+  ExpectInvalid(require, "accepted 1.0 target");
+  files.config.train_context = gguf::kContext15;
+  for (std::size_t i = 0; i < files.config.layers; ++i)
+    files.config.sliding.push_back(i % 4 != 3);
+  files.tensors.resize(418);
+  for (auto& t : files.tensors)
+    t.type = QuantType::kQ4_K;
+  require();
+  files.tensors.back().type = QuantType::kQ5_K;
+  ExpectInvalid(require, "accepted mixed quantization");
+  int devices = 0;
+  if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
+    std::cout << "SKIP  no HIP device\n";
+    return failures ? 1 : 77;
+  }
+  w4a8::Workspace input;
+  input.Allocate(nullptr);
+  for (const auto width : {4096, 6656, 19968})
+    W4A8Shape(input, width);
+  return failures ? 1 : 0;
+}
+
+// Independent scalar pack and decode, including a partial overwrite after
+// speculative rejection. No dependence on checkpoint contents.
+int GlobalKvTest() {
+  int devices = 0;
+  if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0)
+    return 77;
+  constexpr std::size_t n = 135, width = 256, hidden = 4096;
+  auto keys = Input(n, width, 976);
+  auto values = Input(n, width, 355);
+  std::fill_n(keys.begin(), 32, 0.F);
+  std::fill_n(keys.begin() + 32, 32, -2.F);
+  std::fill_n(keys.begin() + 64, 32, 3.F);
+  std::fill_n(keys.begin() + 96, 32, 1.F);
+  keys[96] += 0x1p-22F;
+  const auto queries = Input(16, hidden, 153);
+  Device q(queries.size() * 4), k(keys.size() * 4), v(values.size() * 4),
+      out(16 * hidden * 4);
+  Device kc(n * 160), vc(n * 160), kr(n * width * 2), vr(n * width * 2);
+  q.Put(queries.data(), queries.size() * 4);
+  const auto write = [&](std::size_t start, std::size_t rows) {
+    k.Put(keys.data() + start * width, rows * width * 4);
+    v.Put(values.data() + start * width, rows * width * 4);
+    gguf_ops::WriteGlobalKv(k.f(), v.f(), kc.data(), vc.data(), rows, start,
+                            nullptr);
+  };
+  write(0, n);
+  std::fill_n(values.begin() + 123 * width, 2 * width, -0.75F);
+  write(123, 2);
+  const auto decode = [&](const std::vector<float>& x, Device& packed,
+                          Device& ref) {
+    std::vector<_Float16> result(x.size());
+    std::vector<unsigned char> bytes(n * 160, 0);
+    for (std::size_t i = 0; i < x.size(); i += 32) {
+      auto [minimum, maximum] =
+          std::minmax_element(x.begin() + i, x.begin() + i + 32);
+      float lo = *minimum, hi = *maximum;
+      _Float16 d = static_cast<_Float16>(
+          std::max((hi > lo ? hi - lo : std::abs(hi)) / 15.F, 0x1p-24F));
+      _Float16 z = static_cast<_Float16>(lo / float(d));
+      if (!std::isfinite(float(z))) {
+        d = static_cast<_Float16>(std::max(std::abs(lo) * 0x1p-15F, 0x1p-24F));
+        z = static_cast<_Float16>(lo / float(d));
+      }
+      auto* block = bytes.data() + i / 32 * 20;
+      std::memcpy(block, &d, 2);
+      std::memcpy(block + 2, &z, 2);
+      for (int j = 0; j < 32; ++j) {
+        const int code = std::clamp(
+            int(std::nearbyint(x[i + j] / float(d) - float(z))), 0, 15);
+        block[4 + j / 2] |= static_cast<unsigned char>(code << (4 * (j % 2)));
+        result[i + j] =
+            static_cast<_Float16>((float(code) + float(z)) * float(d));
+      }
+    }
+    Expect(packed.Get<unsigned char>(bytes.size()) == bytes,
+           "Q4 KV packed bytes");
+    ref.Put(result.data(), result.size() * 2);
+  };
+  decode(keys, kc, kr);
+  decode(values, vc, vr);
+  const float scale = 1.F / std::sqrt(128.F);
+  for (const std::size_t rows : {1, 4, 16}) {
+    for (const std::size_t first : {0, 27, 119}) {
+      gguf_ops::AttentionGeneric(q.f(), kr.data(), vr.data(), out.f(), rows,
+                                 first, 32, 2, 128, 0, scale, false, nullptr);
+      const auto expected = out.Get<float>(rows * hidden);
+      Hip(hipMemset(out.data(), 0, rows * hidden * 4), "clear Q4 KV output");
+      gguf_ops::GlobalKvAttention(q.f(), kc.data(), vc.data(), out.f(), rows,
+                                  first, scale, nullptr);
+      Expect(SameBits(expected, out.Get<float>(rows * hidden)),
+             "Q4 KV attention at " + std::to_string(first));
+    }
+  }
+  std::cout << "muse_glimmer.gpu.q4_kv: " << failures << " failures\n";
+  return failures ? 1 : 0;
+}
+
 int AttentionTest() {
   int devices = 0;
   if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
@@ -556,8 +774,9 @@ int Main() {
     for (std::size_t i = 0; i < 6; ++i)
       pass[i] += widths.ms[i] * static_cast<double>(tensors[key]);
   }
-  std::cout << "classes: " << classes.size() + 2
-            << " (type, shape) matrix classes plus output.weight and token_embd\n";
+  std::cout
+      << "classes: " << classes.size() + 2
+      << " (type, shape) matrix classes plus output.weight and token_embd\n";
   const auto& head = files.Find(GgufRole::kOutput);
   Matrix("output.weight rows 1000..1063", head, Read(input, head, 1000, 64),
          64);
@@ -586,8 +805,13 @@ int main(int argc, char** argv) {
   try {
     if (argc == 2 && std::strcmp(argv[1], "--attention") == 0)
       return AttentionTest();
+    if (argc == 2 && std::strcmp(argv[1], "--w4a8") == 0)
+      return W4A8Test();
+    if (argc == 2 && std::strcmp(argv[1], "--q4-kv") == 0)
+      return GlobalKvTest();
     if (argc != 1)
-      throw std::invalid_argument("usage: gpu_q4_kernels_test [--attention]");
+      throw std::invalid_argument(
+          "usage: gpu_q4_kernels_test [--attention|--w4a8|--q4-kv]");
     return Main();
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.gpu.q4_kernels: " << error.what() << "\n";

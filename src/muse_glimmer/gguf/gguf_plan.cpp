@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <stdexcept>
 
+#include "muse_glimmer/gguf/components.hpp"
+
 namespace muse_glimmer::gguf_plan {
 
 std::vector<Chunk> SplitAppend(std::size_t length, std::size_t count,
@@ -50,12 +52,21 @@ std::vector<Chunk> SplitFastAppend(std::size_t length, std::size_t count,
 }
 
 MemoryPlan PlanMemory(const GgufTextConfig& c, std::uint64_t weight_bytes,
-                      std::size_t context, bool kv_fp32, bool keep_all_rows) {
+                      std::size_t context, bool kv_fp32, bool keep_all_rows,
+                      bool q4_kv) {
   MemoryPlan plan;
   const std::uint64_t f = 4;
   const std::uint64_t kv_element = kv_fp32 ? 4 : 2;
   plan.weights = weight_bytes;
-  plan.kv_cache = 2ULL * c.layers * context * c.kv_width() * kv_element;
+  if (q4_kv) {
+    RequireOfficialConfig(c);
+    if (c.train_context != gguf::kContext15)
+      throw std::invalid_argument("Q4 global KV requires Muse Glimmer 1.5");
+    if (kv_fp32)
+      throw std::invalid_argument("Q4 global KV requires binary16 local KV");
+  }
+  plan.kv_cache = q4_kv ? kMixedKvBytesPerToken * context
+                        : 2ULL * c.layers * context * c.kv_width() * kv_element;
   plan.rope_tables = 2ULL * context * (c.head_dim / 2) * f;
   const std::uint64_t r = kChunkRows;
   // x, norm, branch (hidden); q, gate, attention (q width); k, v (kv
@@ -73,7 +84,7 @@ MemoryPlan PlanMemory(const GgufTextConfig& c, std::uint64_t weight_bytes,
 }
 
 std::string DescribeMemory(const MemoryPlan& p, std::size_t context,
-                           bool kv_fp32) {
+                           bool kv_fp32, bool q4_kv) {
   const auto gb = [](std::uint64_t bytes) {
     char text[32];
     std::snprintf(text, sizeof text, "%.3f GB",
@@ -84,9 +95,12 @@ std::string DescribeMemory(const MemoryPlan& p, std::size_t context,
          " (" + std::to_string(p.Total()) + " bytes): weights " +
          gb(p.weights) + ", K/V cache " + gb(p.kv_cache) + " (" +
          std::to_string(context) + " positions, " +
-         (kv_fp32 ? "FP32" : "binary16") + "), RoPE tables " +
-         gb(p.rope_tables) + ", activations " + gb(p.activations) + ", head " +
-         gb(p.head) + ", kept rows " + gb(p.kept_rows) +
+         (q4_kv     ? "Q4 global, binary16 sliding"
+          : kv_fp32 ? "FP32"
+                    : "binary16") +
+         "), RoPE tables " + gb(p.rope_tables) + ", activations " +
+         gb(p.activations) + ", head " + gb(p.head) + ", kept rows " +
+         gb(p.kept_rows) +
          (p.fast_prefill ? ", fast prefill " + gb(p.fast_prefill) : "");
 }
 

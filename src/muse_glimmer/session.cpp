@@ -148,7 +148,9 @@ void Session::Advance(std::int32_t token, const CancelCheck& cancelled) {
 }
 
 std::vector<float> Session::AppendBlock(std::span<const std::int32_t> ids,
-                                        const CancelCheck& cancelled) {
+                                        const CancelCheck& cancelled,
+                                        std::span<std::int32_t> predictions,
+                                        std::size_t valid_vocab) {
   if (history_.empty())
     throw std::logic_error("Muse-Glimmer block append without a prompt");
   if (ids.empty())
@@ -167,7 +169,9 @@ std::vector<float> Session::AppendBlock(std::span<const std::int32_t> ids,
     if (observer_)
       options.taps = {observer_->WantedLayers(), TapRows::kAll};
     engine_.Append(ids, options, observer_ ? &taps : nullptr);
-    logits = engine_.AllLogits();
+    if (predictions.size() != ids.size() ||
+        !engine_.TryArgmaxRows(predictions, valid_vocab))
+      logits = engine_.AllLogits();
     if (observer_)
       observer_->OnRows(history_.size(), taps);
   } catch (...) {

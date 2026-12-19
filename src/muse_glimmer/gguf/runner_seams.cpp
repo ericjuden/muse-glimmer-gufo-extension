@@ -19,10 +19,12 @@
 namespace muse_glimmer::gguf {
 
 std::unique_ptr<Engine> MakeEngine(const Components& components,
-                                   std::size_t context, std::string* error) {
+                                   std::size_t context, std::string* error,
+                                   GgufPrecision precision) {
   try {
     const auto files = OpenGgufFiles(components.model.path);
-    return CreateGgufEngine(files, static_cast<std::uint32_t>(context), error);
+    return CreateGgufEngine(files, static_cast<std::uint32_t>(context),
+                            PrefillRoute::kExact, error, nullptr, precision);
   } catch (const std::exception& failure) {
     if (error)
       *error = failure.what();

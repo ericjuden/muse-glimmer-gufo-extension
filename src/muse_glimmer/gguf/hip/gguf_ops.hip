@@ -326,9 +326,63 @@ __device__ float ReduceTile(const float* values, unsigned lane) {
   return __shfl(x, 0, 32);
 }
 
-template<bool Draft>
-__global__ void Attention128Kernel(const float* q, const __half2* k,
-                                   const __half2* v, float* out,
+// One 32-channel group per wave. The offset is measured in units of the
+// rounded FP16 scale. This is Meta's fractional representation, not the
+// signed zero point used by some integer formats.
+struct KvGroup {
+  __half scale, offset;
+  unsigned char pairs[16];
+};
+static_assert(sizeof(KvGroup) == gguf_plan::kKvGroupBytes);
+
+__global__ void PackGlobalKv(const float* k, const float* v, KvGroup* keys,
+                             KvGroup* values, std::size_t start) {
+  const unsigned lane = threadIdx.x % 32;
+  const unsigned group = blockIdx.x * 8 + threadIdx.x / 32;
+  const float x = (blockIdx.y ? v : k)[group * 32 + lane];
+  float low = x, high = x;
+#pragma unroll
+  for (int step = 16; step > 0; step >>= 1) {
+    low = fminf(low, __shfl_xor(low, step, 32));
+    high = fmaxf(high, __shfl_xor(high, step, 32));
+  }
+  const float span = high > low ? high - low : fabsf(high);
+  __half d = __float2half_rn(fmaxf(span / 15.F, 0x1p-24F));
+  __half z = __float2half_rn(low / __half2float(d));
+  // A nearly constant, nonzero row can exceed the FP16 offset range.
+  // Widen the scale only if the usual offset cannot be represented.
+  if (!isfinite(__half2float(z))) {
+    d = __float2half_rn(fmaxf(fabsf(low) * 0x1p-15F, 0x1p-24F));
+    z = __float2half_rn(low / __half2float(d));
+  }
+  auto& out = (blockIdx.y ? values : keys)[start * 8 + group];
+  const int code = __float2int_rn(x / __half2float(d) - __half2float(z));
+  const int nibble = min(15, max(0, code));
+  const int other = __shfl_xor(nibble, 1, 32);
+  if (!lane) {
+    out.scale = d;
+    out.offset = z;
+  }
+  if (!(lane & 1))
+    out.pairs[lane / 2] = static_cast<unsigned char>(nibble | (other << 4));
+}
+
+__device__ __forceinline__ __half2 LoadPair(const __half2* cache,
+                                            std::size_t index) {
+  return cache[index];
+}
+
+__device__ __forceinline__ __half2 LoadPair(const KvGroup* cache,
+                                            std::size_t index) {
+  const auto& group = cache[index / 16];
+  const unsigned byte = group.pairs[index % 16];
+  const float d = __half2float(group.scale), z = __half2float(group.offset);
+  return __floats2half2_rn(((byte & 15u) + z) * d, ((byte >> 4) + z) * d);
+}
+
+template<bool Draft, class Cache>
+__global__ void Attention128Kernel(const float* q, const Cache* k,
+                                   const Cache* v, float* out,
                                    std::size_t start, std::size_t window,
                                    float scale, std::size_t block_end) {
   extern __shared__ float storage[];
@@ -351,7 +405,7 @@ __global__ void Attention128Kernel(const float* q, const __half2* k,
     const auto base = tile * stride + head * 64 + t;
 #pragma unroll 8
     for (unsigned i = 0; i < count; ++i)
-      keys[i * kKeyStride + t] = k[base + i * stride];
+      keys[i * kKeyStride + t] = LoadPair(k, base + i * stride);
     __syncthreads();
     float s = -INFINITY;
     if (t < count) {
@@ -374,7 +428,7 @@ __global__ void Attention128Kernel(const float* q, const __half2* k,
     float weighted0 = 0, weighted1 = 0;
 #pragma unroll 8
     for (unsigned i = 0; i < count; ++i) {
-      const float2 pair = __half22float2(v[base + i * stride]);
+      const float2 pair = __half22float2(LoadPair(v, base + i * stride));
       weighted0 += probabilities[i] * pair.x;
       weighted1 += probabilities[i] * pair.y;
     }
@@ -508,16 +562,18 @@ __global__ void SoftmaxRowsKernel(float* values, std::size_t width) {
     x[i] = x[i] * inverse;
 }
 
-__global__ void ArgmaxRowsKernel(const float* values, std::size_t width,
-                                 std::int32_t* out) {
+__global__ void ArgmaxRowsKernel(const float* values, std::size_t stride,
+                                 std::size_t width, std::int32_t* out) {
   __shared__ float best_value[kRowThreads];
   __shared__ std::int32_t best_index[kRowThreads];
-  const float* x = values + blockIdx.x * width;
+  const float* x = values + blockIdx.x * stride;
   const unsigned t = threadIdx.x;
   float value = -INFINITY;
   std::int32_t index = -1;
   for (std::size_t i = t; i < width; i += blockDim.x) {
-    if (index < 0 || x[i] > value) {
+    // Match the host's strict comparison even if a logit is NaN. A NaN
+    // at index zero stays the winner; later NaNs never replace a value.
+    if (i == 0 || x[i] > value || (index < 0 && x[i] == value)) {
       value = x[i];
       index = static_cast<std::int32_t>(i);
     }
@@ -674,6 +730,27 @@ void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
   CheckLaunch("write kv");
 }
 
+void WriteGlobalKv(const float* k, const float* v, void* keys, void* values,
+                   std::size_t rows, std::size_t start, hipStream_t stream) {
+  if (!rows)
+    return;
+  PackGlobalKv<<<dim3(rows, 2), 256, 0, stream>>>(
+      k, v, static_cast<KvGroup*>(keys), static_cast<KvGroup*>(values), start);
+  CheckLaunch("pack global Q4 KV");
+}
+
+void GlobalKvAttention(const float* q, const void* keys, const void* values,
+                       float* out, std::size_t rows, std::size_t start,
+                       float scale, hipStream_t stream) {
+  if (!rows)
+    return;
+  constexpr auto bytes = kTile * kKeyStride * sizeof(__half2);
+  Attention128Kernel<false><<<dim3(rows, 32), kTile, bytes, stream>>>(
+      q, static_cast<const KvGroup*>(keys), static_cast<const KvGroup*>(values),
+      out, start, 0, scale, 0);
+  CheckLaunch("global Q4 KV attention");
+}
+
 bool TryAttention128(const float* q, const void* k_cache, const void* v_cache,
                      float* out, std::size_t rows, std::size_t start,
                      std::size_t window, float scale, hipStream_t stream,
@@ -795,11 +872,12 @@ void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
   CheckLaunch("softmax");
 }
 
-void ArgmaxRows(const float* values, std::size_t rows, std::size_t width,
-                std::int32_t* out, hipStream_t stream) {
+void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
+                std::size_t width, std::int32_t* out, hipStream_t stream) {
   if (!rows)
     return;
-  ArgmaxRowsKernel<<<rows, kRowThreads, 0, stream>>>(values, width, out);
+  ArgmaxRowsKernel<<<rows, kRowThreads, 0, stream>>>(values, stride, width,
+                                                     out);
   CheckLaunch("argmax");
 }
 

@@ -75,6 +75,14 @@ void Attention(const float* q, const void* k_cache, const void* v_cache,
                std::size_t q_heads, std::size_t kv_heads, std::size_t dim,
                std::size_t window, float scale, bool fp32, hipStream_t stream);
 
+// Fractional Q4 KV on global attention layers of the 1.5 target only.
+// Fixed geometry: two KV heads of 128 and 32 query heads.
+void WriteGlobalKv(const float* k, const float* v, void* keys, void* values,
+                   std::size_t rows, std::size_t start, hipStream_t stream);
+void GlobalKvAttention(const float* q, const void* keys, const void* values,
+                       float* out, std::size_t rows, std::size_t start,
+                       float scale, hipStream_t stream);
+
 // Shared paired FP16 path for 32 query heads of width 128. A block end
 // selects the eight-KV-head DFlash graph, otherwise use the two-KV-head
 // causal target. Return false for unaligned caches.
@@ -118,9 +126,9 @@ void Softcap(float* values, std::size_t count, float scale, float cap,
 // Row softmax in place: exp(x - max) * (1 / sum).
 void SoftmaxRows(float* values, std::size_t rows, std::size_t width,
                  hipStream_t stream);
-// Row argmax, lowest index on ties.
-void ArgmaxRows(const float* values, std::size_t rows, std::size_t width,
-                std::int32_t* out, hipStream_t stream);
+// Argmax over the first width columns per row, lowest index on ties.
+void ArgmaxRows(const float* values, std::size_t rows, std::size_t stride,
+                std::size_t width, std::int32_t* out, hipStream_t stream);
 
 // y [rows][m] = x [rows][k] x w^T for a stored block matrix w [m][k], through
 // the vendored sixteen-row kernel: `rows` must be a multiple of 16. With

@@ -140,6 +140,24 @@ void Case(const std::string& label, GgufEngine& engine, const Shape& shape,
 
 void Scenarios(const std::string& tag, GgufEngine& engine, const Shape& shape,
                std::size_t valid_vocab) {
+  // Compare the device readout directly against strict host selection on
+  // the same post-softcap logits. A short prefix also catches stride errors.
+  for (const std::size_t n : {4, 5, 9, 16}) {
+    engine.Reset();
+    engine.Append(Ids(shape, 0, n), {}, nullptr);
+    const auto all = engine.AllLogits();
+    const auto width = all.size() / n;
+    std::vector<std::int32_t> predictions(n);
+    for (const auto limit : {valid_vocab, std::size_t{17}, std::size_t{0}}) {
+      const auto count = limit ? std::min(limit, width) : width;
+      Expect(engine.TryArgmaxRows(predictions, limit), tag + ": readout");
+      for (std::size_t r = 0; r < n; ++r) {
+        const auto* row = all.data() + r * width;
+        const auto id = std::max_element(row, row + count) - row;
+        Expect(predictions[r] == id, tag + ": verification argmax");
+      }
+    }
+  }
   const auto suffix = Ids(shape, 100000, shape.suffix);
   const auto join = [](std::vector<std::int32_t> a,
                        const std::vector<std::int32_t>& b) {

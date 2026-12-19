@@ -17,6 +17,7 @@
 
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/gguf/components.hpp"
+#include "muse_glimmer/gguf/gguf_engine.hpp"
 #include "muse_glimmer/gguf/spec_decoder.hpp"
 
 namespace muse_glimmer::gguf {
@@ -25,7 +26,8 @@ namespace muse_glimmer::gguf {
 // and `*error` set when there is none or the device cannot hold the model.
 // Never a CPU engine.
 std::unique_ptr<Engine> MakeEngine(const Components& components,
-                                   std::size_t context, std::string* error);
+                                   std::size_t context, std::string* error,
+                                   GgufPrecision precision = {});
 // The drafter for `components.dflash`, bound to `engine` (which implements the
 // seam's DraftHost). `*device_bytes` receives the bytes the drafter claims
 // (weights plus its K/V for `context` positions). Null and `*error` set when

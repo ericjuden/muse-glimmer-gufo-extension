@@ -14,6 +14,11 @@
 
 namespace muse_glimmer {
 
+struct GgufPrecision {
+  bool w4a8 = false;
+  bool q4_kv = false;  // 1.5 global layers only
+};
+
 struct GgufFiles;  // gguf_files.hpp
 
 // DraftHost and TokenId: gguf/draft_host.hpp (shared with the CPU reference).
@@ -37,7 +42,8 @@ std::unique_ptr<Engine> CreateGgufEngine(const GgufFiles& files,
                                          std::uint32_t context,
                                          PrefillRoute prefill,
                                          std::string* error,
-                                         std::uint64_t* fast_bytes = nullptr);
+                                         std::uint64_t* fast_bytes = nullptr,
+                                         GgufPrecision precision = {});
 
 // The DraftHost side of an engine CreateGgufEngine returned (null for an
 // engine that is not a DraftHost).

@@ -93,9 +93,13 @@ public:
   // engine's vocabulary, row-major). Needs a prefilled history; the frontier
   // flag after the call belongs to the last row. Throws ContextLimitError when
   // the block does not fit and CancelledError when cancelled; any other
-  // engine failure resets the session.
+  // engine failure resets the session. A greedy verifier may supply one
+  // prediction slot per row. An empty return then means the engine filled
+  // those slots directly. Otherwise use the returned logits as usual.
   std::vector<float> AppendBlock(std::span<const std::int32_t> ids,
-                                 const CancelCheck& cancelled);
+                                 const CancelCheck& cancelled,
+                                 std::span<std::int32_t> predictions = {},
+                                 std::size_t valid_vocab = 0);
   // Keeps the first n history positions (n <= Length()). The frontier is lost:
   // the next AppendBlock or Prefill rebuilds it.
   void TruncateTo(std::size_t n);

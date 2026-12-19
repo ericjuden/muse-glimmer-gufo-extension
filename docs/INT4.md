@@ -20,7 +20,7 @@ gufo prompt --model /models/gguf --muse-tokenizer /models/int4 -p "Hello"
 
 Each command gets only the corresponding GGUF header from Hugging Face using a bounded HTTP range. Together the three headers are 26.25 MB. They supply the original tokenizer metadata, template, tensor order and dimensions. For offline use, pass `--headers DIR` containing the corresponding official GGUF files or just their header prefixes under the same filenames. The script checks header hashes before interpreting the data. It writes a temporary file in the output directory and publishes the result only when its SHA-256 matches Meta’s full GGUF file. Existing files are never overwritten.
 
-The conversion preserves the trained 4-bit codes and per-256 scales. It packs fractional offsets into the Q4_K minimum fields using Meta’s different target and assistant conventions. It also converts rotary row order where needed and folds the target’s normalization constants into FP32 vectors. The output follows the GGUF engine’s arithmetic. This route does not implement the [training recipe’s](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4/blob/a40eef960bfbb0afd41ced4ba1fc168f46d968bf/qat_quantization_spec.json) per-token INT8 activations or 4-bit global KV cache.
+The conversion preserves the trained 4-bit codes and per-256 scales. It packs fractional offsets into the Q4_K minimum fields using Meta’s different target and assistant conventions. It also converts rotary row order where needed and folds the target’s normalization constants into FP32 vectors. By default the GGUF engine uses FP32 projection inputs. The [W4A8 option](W4A8.md) enables the training recipe’s per-token INT8 projection inputs for the 1.5 target. Both modes default to binary16 KV. The independent [global Q4 cache](W4A8.md#global-kv-cache) option reduces the target cache allocation.
 
 Run `python3 -I tools/test_convert_int4.py` for offline synthetic tests. Replace `--output /models/gguf` with `--verify-only` for a full conversion and SHA-256 check without storing a second copy.
 
@@ -75,8 +75,7 @@ sampling, the drafter or other serving costs.
 
 The largest relative L2 distance to the quantized oracle was 1.11e-7.
 Against unquantized inputs, distances ranged from 0.00647 to 0.01308.
-Enabling this path in the provider would change model arithmetic. It needs
-full-sequence quality, prefix reuse and speculative verification tests
-across prefill, decode and verification widths. The global 4-bit KV recipe
-is a separate change. Use [the served-loop measurements](DFLASH2.md)
-for actual token rates.
+These projection errors alone cannot establish generation quality or token
+rates. See [the opt-in provider path](W4A8.md) for its activation boundaries,
+validation and limitations. The [served-loop measurements](DFLASH2.md)
+cover full generation on the configurations listed there.

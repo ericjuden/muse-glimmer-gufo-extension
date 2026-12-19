@@ -32,7 +32,9 @@ Where the numbers come from:
     so the figure is the same as bench_decode.py's.
   * draft counters: usage.draft_tokens and usage.draft_tokens_accepted.
 
-The provider always uses exact prefill. `--draft-max N` is `--muse-draft-max`.
+Use --history-records to extend the fixed fixture with archived manifests.
+The server log supplies the actual token counts. --adaptive, --q4-kv and --w4a8
+select the corresponding provider options when launching Gufo.
 
 `--fresh-compare` (R-1 served): after turn 1 and turn 2 on one server it stops
 the server, starts a new one with the same settings, sends turn 2 directly
@@ -111,6 +113,25 @@ def load_turns(directory: Path) -> tuple[dict, dict]:
     return turns[0], turns[1]
 
 
+def with_history(turn: dict, count: int) -> dict:
+    """Add the same earlier archived records to both turns without altering the task."""
+    if not count:
+        return turn
+    if count < 0 or count > 1000:
+        raise ValueError("--history-records must be between 0 and 1000")
+    messages = list(turn["messages"])
+    if messages[0]["role"] != "system":
+        raise ValueError("the history fixture needs an initial system message")
+    records = [
+        f"Archive KF-{10000 + i}: basket BSK-{(17 * i) % 93:02d}, envelope ENV-{(7 * i) % 61:02d}, "
+        f"{i % 6 + 2} seats, {i % 23 + 31} minutes, manifest closed."
+        for i in range(count)
+    ]
+    text = messages[0]["content"] + "\n\nArchived flights from 2029, for reference only.\n" + "\n".join(records)
+    messages[0] = {**messages[0], "content": text}
+    return {**turn, "messages": messages}
+
+
 def chain_reply(turn1: dict, turn2: dict, reply: str) -> dict:
     """Turn 2 with the model's own answer in place of the fixture's assistant tool call."""
     n1 = len(turn1["messages"])
@@ -155,6 +176,12 @@ class GufoServer:
                    "--served-model-name", args.model, "--host", LOOPBACK, "--port", str(port),
                    "--sessions", "1", "--cache-ram-bytes", "off", "--muse-ctx", str(args.context),
                    "--muse-draft-max", str(args.draft_max)]
+        if args.adaptive:
+            command.append("--muse-draft-adaptive")
+        if args.q4_kv:
+            command.append("--muse-q4-kv")
+        if args.w4a8:
+            command.append("--muse-w4a8")
         if args.draft_model:
             command += ["--muse-dflash", str(args.draft_model)]
         if args.tokenizer_dir:
@@ -333,6 +360,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="output directory (must not exist)")
     parser.add_argument("--fixtures", type=Path, default=FIXTURES)
+    parser.add_argument("--history-records", type=int, default=0,
+                        help="additional archived manifests shared by both turns")
+    parser.add_argument("--adaptive", action="store_true")
+    parser.add_argument("--q4-kv", action="store_true")
+    parser.add_argument("--w4a8", action="store_true")
     parser.add_argument("--prefill", choices=("exact",), default="exact")
     parser.add_argument("--draft-max", type=int, default=15, help="--muse-draft-max, 0 to 15")
     parser.add_argument("--max-tokens", type=int, default=128)
@@ -368,6 +400,8 @@ def main() -> int:
         raise SystemExit("--draft-max is 0 to 15")
     turn1, turn2 = load_turns(args.fixtures)
     if args.base_url:
+        if args.adaptive or args.w4a8 or args.q4_kv:
+            parser.error("--adaptive, --q4-kv and --w4a8 require a server started by this tool")
         host = args.base_url.split("//", 1)[-1].split(":")[0].split("/")[0]
         if host not in (LOOPBACK, "localhost", "[::1]"):
             raise SystemExit("loopback only")
@@ -381,8 +415,11 @@ def main() -> int:
 
 
 def run(args, turn1: dict, turn2: dict) -> int:
+    turn1 = with_history(turn1, args.history_records)
+    turn2 = with_history(turn2, args.history_records)
     args.out.mkdir(parents=True)
     receipt = {"schema": "muse_glimmer.agent-turn.v1", "status": "running", "model": args.model,
+               "history_records": args.history_records, "adaptive": args.adaptive, "w4a8": args.w4a8, "q4_kv": args.q4_kv,
                "prefill": args.prefill, "draft_max": args.draft_max, "context": args.context,
                "max_tokens": args.max_tokens, "chain_reply": args.chain_reply, "rows": {}}
     if args.tokenizer_json:
@@ -419,9 +456,10 @@ def run(args, turn1: dict, turn2: dict) -> int:
                                         "reused_tokens_turn2": done["turn2"]["reused"],
                                         "gate": "R-1 (hard, exact mode)"}
             print("R-1 served: reused turn 2 text", "EQUAL" if same else "DIFFERS", "to the fresh server's")
-            if not same:
+            if (not same or not fresh["completion_tokens"] or not run2["text"]
+                    or not done["turn2"]["reused"] or fresh["reused"] != 0):
                 code = 1
-        receipt["status"] = "passed" if code == 0 else "texts-differ"
+        receipt["status"] = "passed" if code == 0 else "reuse-check-failed"
     except (urllib.error.URLError, OSError, SystemExit) as failure:
         receipt["status"] = "failed"
         receipt["failure"] = str(failure)

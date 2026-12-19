@@ -26,6 +26,13 @@ inline constexpr std::size_t kKeepRows = 64;
 // on its position and the window).
 inline constexpr std::size_t kAttentionTile = 64;
 
+// The 1.5 target has two 128-channel KV heads. A group of 32 packed
+// channels uses two binary16 parameters and 16 bytes of nibbles.
+inline constexpr std::size_t kKvGroupBytes = 20;
+inline constexpr std::size_t kGlobalKvRowBytes = 2 * 128 / 32 * kKvGroupBytes;
+inline constexpr std::size_t kMixedKvBytesPerToken =
+    2 * (13 * kGlobalKvRowBytes + 39 * 2 * 128 * sizeof(std::uint16_t));
+
 inline constexpr std::size_t kDefaultContext = 8192;
 inline constexpr std::size_t kMaxContext = 32768;
 
@@ -119,9 +126,10 @@ struct MemoryPlan {
 };
 
 MemoryPlan PlanMemory(const GgufTextConfig& config, std::uint64_t weight_bytes,
-                      std::size_t context, bool kv_fp32, bool keep_all_rows);
+                      std::size_t context, bool kv_fp32, bool keep_all_rows,
+                      bool q4_kv = false);
 std::string DescribeMemory(const MemoryPlan& plan, std::size_t context,
-                           bool kv_fp32);
+                           bool kv_fp32, bool q4_kv = false);
 
 // Bytes of one chunk of every intermediate at `rows` rows (PlanMemory's
 // activations at kChunkRows).
