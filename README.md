@@ -1,7 +1,7 @@
 # muse_glimmer
 
 Gufo extension for Meta Muse Glimmer 1.5 and 1.0 on Strix Halo (HIP, gfx1151).
-Version 0.5.0 targets extension APIs 0.3.111 through 0.3.116. Build the module
+Version 0.5.0 targets extension APIs 0.3.111 through 0.3.117. Build the module
 with the SDK that matches your Gufo binary.
 
 ## Muse Glimmer 1.5
@@ -316,7 +316,7 @@ build itself then needs no network.
 
 ## Build requirements
 
-- A Linux Gufo SDK for APIs 0.3.111 through 0.3.116. Use 0.4.0 for Gufo 0.41.0.
+- A Linux Gufo SDK for APIs 0.3.111 through 0.3.117. Use 0.4.0 for Gufo 0.41.0.
 - ROCm with HIP, **hipBLAS and hipBLASLt** CMake packages (`hip`, `roc::hipblas`,
   `roc::hipblaslt`); configure stops with a message naming a missing one.
 - **Rust 1.88 or newer** (`cargo`, `rustc`): the tokenizer (Hugging Face
@@ -460,12 +460,13 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 
 ## Gufo compatibility
 
-The 0.5.0 manifest accepts `>= 0.3.111, < 0.3.117`. Gufo is
+The 0.5.0 manifest accepts `>= 0.3.111, < 0.3.118`. Gufo is
 included only through `<gufo/ext/...>`. One header is outside the promised API,
 listed in [docs/HEADERS.md](docs/HEADERS.md).
 
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
+| main | cf78175 | 0.3.117 | 2026-12-19 | In-tree build of both HIP probes and the DFlash-2 benchmark |
 | 0.43.0 | 96fe7e3 | 0.3.116 | 2026-12-19 | 0.5.0 in-tree build and [CPU and GPU tests](docs/STATUS.md) |
 | 0.42.0 | d91c00a | 0.3.111 | 2026-12-19 | 0.5.0 SDK installation and [HTTP checks](docs/STATUS.md) with 1.5 BF16 and Q4_K |
 | 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | 0.4.0 SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |

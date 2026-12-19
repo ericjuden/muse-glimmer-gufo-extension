@@ -1,6 +1,6 @@
 # Source provenance
 
-Extension 0.5.0 uses Gufo extension APIs 0.3.111 through 0.3.116 via
+Extension 0.5.0 uses Gufo extension APIs 0.3.111 through 0.3.117 via
 `<gufo/ext/...>` headers. See the [tested revisions](README.md#gufo-compatibility).
 
 Adapted files, all by the same author:
