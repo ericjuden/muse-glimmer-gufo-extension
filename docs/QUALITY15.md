@@ -76,11 +76,13 @@ Each order has three correct keys at each letter per topic.
 | Meta INT4 + W4A8 + global Q4 KV | 5 / 8 | 5 / 6 | 10 / 14 | 8 | 11 |
 | Unsloth Q8_0 | 7 / 6 | 6 / 5 | 13 / 11 | 9 | 11 |
 | Unsloth UD-Q4_K_XL | 5 / 8 | 5 / 7 | 10 / 15 | 8 | 9 |
+| Unsloth UD-Q4_K_XL + W4A8 | 5 / 8 | 4 / 7 | 9 / 15 | 7 | 8 |
 
 The unrestricted top token was always A–D and there were no tied choice
-maxima. With 12 correct B keys per 48 prompts, the five modes chose B
-25, 25, 23, 18 and 25 times in table order. Meta INT4 matched UD on all
-48 choices, Q8_0 on 36 and both W4A8 modes on 44 each.
+maxima. With 12 correct B keys per 48 prompts, the six modes chose B
+25, 25, 23, 18, 25 and 23 times in table order. With FP32 inputs, Meta
+INT4 matched UD on all 48 choices. Meta INT4 matched Q8_0 on 36 and
+both Meta W4A8 modes on 44 each.
 
 Q8_0 got three more correct answers than Meta INT4 in the original order
 and four fewer in the rotated order. Reordering often changed the answer.
@@ -94,7 +96,7 @@ The default path uses FP32 projection inputs and binary16 KV storage.
 experiment also packs global KV entries to four bits and keeps binary16
 KV storage for sliding-window attention. The initial UD run used FP32
 projection inputs and generic Q4_K kernels. In a separate follow-up, we
-ran the eight short answers on UD with W4A8 after adding support for its
+ran both suites on UD with W4A8 after adding support for its
 uniform scales and tiling the 416 layer matrices. That run used the same
 input files, checked by SHA-256, and the same 192-token budget. These
 [checkpoints differ](QAT.md) in more than bit width, so the results
@@ -127,10 +129,8 @@ probe=(stdbuf -oL muse_glimmer_q4_probe --context 8192 --taps none)
 capture_answers() {
     local mode=$1 model=$2
     shift 2
-    if [[ $mode != udw4a8 ]]; then
-        "${probe[@]}" --gguf "$model" "$@" --greedy 1 \
-            --ids-file "$work/ids.safetensors" --out "$work/$mode.safetensors"
-    fi
+    "${probe[@]}" --gguf "$model" "$@" --greedy 1 \
+        --ids-file "$work/ids.safetensors" --out "$work/$mode.safetensors"
     "${probe[@]}" --gguf "$model" "$@" --greedy 192 \
         --ids-file "$work/free.safetensors" --out "$work/$mode-free.safetensors"
     if [[ $mode != w4a8kv ]]; then
@@ -144,7 +144,7 @@ capture_answers w4a8kv "$GGUF" --w4a8 --kv q4-global
 capture_answers q8 "$Q8"
 capture_answers ud "$UD"
 capture_answers udw4a8 "$UD" --w4a8
-"${quality[@]}" score --runs q4 w4a8 w4a8kv q8 ud
+"${quality[@]}" score --runs q4 w4a8 w4a8kv q8 ud udw4a8
 "${quality[@]}" score --free --runs q4-free w4a8-free w4a8kv-free q8-free ud-free udw4a8-free
 "${quality[@]}" score --extra --runs q4-extra w4a8-extra q8-extra ud-extra udw4a8-extra
 ```

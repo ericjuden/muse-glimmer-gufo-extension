@@ -10,35 +10,94 @@ the patched host. All new GPU work runs inside the existing extension.
 
 ## Prefill and decode measure different work
 
-On a lightly loaded Strix Halo, `gufo bench` processed **351 tokens/s**
-at 2,048 input tokens and **310 tokens/s** at 8,192 with W4A8 enabled.
-Those are input rates for new prompts. Output rates depend on how
-many proposals the target accepts. A fast formatted completion does
-not predict the speed of an open-ended paragraph.
+On a lightly loaded Strix Halo, the official Meta INT4 pair with W4A8
+processed **353 new tokens/s at 2K** and **312 at 8K**. The two W4A8
+runs were within 1% at all three lengths. Decode depends on how
+many proposals the target accepts. A fast formatted completion says
+little about the speed of an open-ended paragraph.
 
-| New input tokens | FP32 inputs | Approx. time | W4A8 | Approx. time |
-| ---: | ---: | ---: | ---: | ---: |
-| 512 | 157.6 t/s | 3.25 s | 367.4 t/s | 1.39 s |
-| 2,048 | 152.0 t/s | 13.47 s | 351.5 t/s | 5.83 s |
-| 8,192 | 142.7 t/s | 57.42 s | 310.4 t/s | 26.39 s |
+| New tokens | Meta W4A8, fixed 8 | Time | Unsloth W4A8, adaptive 15 | Time | Unsloth FP32 inputs, adaptive 15 | Time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 365.0 t/s | 1.40 s | 367.4 t/s | 1.39 s | 157.6 t/s | 3.25 s |
+| 2,048 | 352.8 t/s | 5.80 s | 351.5 t/s | 5.83 s | 152.0 t/s | 13.47 s |
+| 8,192 | 311.5 t/s | 26.30 s | 310.4 t/s | 26.39 s | 142.7 t/s | 57.42 s |
 
-These are single observations on [the paired FFN build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/14df2a4911ce2db292b2b3eab4ea920a8935e266)
-(`pp18`). The [prefill CSV](evidence/device/glimmer15-prefill.csv) includes
-both sweeps. On [the preceding build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/d89d91546eff36261fbf12a0dc8d670135eb66cc)
+These are single observations on [the paired FFN build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/14df2a4911ce2db292b2b3eab4ea920a8935e266).
+The [prefill CSV](evidence/device/glimmer15-prefill.csv) records the
+official pair as `ppmeta` and the Unsloth pair as `pp18`.
+On [the preceding build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/d89d91546eff36261fbf12a0dc8d670135eb66cc)
 (`pp16`) the 512-token W4A8 run reached 367.8 t/s. CPU-intensive jobs
 then started on this shared APU. The unchanged W4A8 path measured 194.8
 and 173.9 t/s at 2K and 8K. At 8K the median sampled GPU clock was
-1,208 MHz in the busy run and 2,403 MHz in the quieter run. Both
+1,208 MHz in the busy run and 2,403 MHz in the quieter run. All
 sweeps used the same balanced ACPI profile and automatic GPU clock
 management on Linux 7.4.0-rc6. We did not change power limits.
 
 Times in this table are prompt length divided by reported throughput.
-The CSV also gives the surrounding cache acquire and release timestamps
+The CSV also gives the surrounding cache acquire and teardown timestamps
 from the Gufo log. Host busy percentage is estimated from the surrounding
 five-second `/proc/stat` samples, counting idle and I/O wait as inactive.
 GPU clocks are the median of samples inside that log interval with
 at least 80% GPU activity. Short tests sometimes have no such samples.
 These samples describe concurrent load. We did not measure power or memory bandwidth.
+
+## Which settings to start with
+
+For speed on the measured workloads, start with the official INT4 file
+and the matching DFlash-2 assistant. One set of files supports both modes.
+Use `--muse-w4a8 --muse-draft-max 8` for fast prompt processing. Try
+`--muse-draft-adaptive --muse-draft-max 15` without W4A8 for highly
+predictable continuations. If you have Unsloth’s INT4 pair, the same
+kernels apply. Changing input precision can change the generated text.
+
+These [paired FFN build](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/14df2a4911ce2db292b2b3eab4ea920a8935e266)
+runs used the same [two fixtures](../tools/reference/prompts_draft.json)
+and 256 generated tokens each. The second table gives the undrafted
+rate followed by the drafted rate and the number of proposals accepted
+out of those verified. The sampler still selects each token on the target.
+
+| File, inputs, DFlash-2 maximum | Prose prefill (186 tokens) | Prose decode | Formatted prefill (944 tokens) | Formatted decode |
+| --- | ---: | ---: | ---: | ---: |
+| Unsloth INT4, FP32, adaptive 15 | 1.27 s | 31.29 t/s | 6.36 s | 74.18 t/s |
+| Meta INT4, FP32, adaptive 15 | 1.27 s | 31.29 t/s | 6.28 s | 75.25 t/s |
+| Unsloth INT4, W4A8, fixed 8 | 0.51 s | 28.13 t/s | 2.58 s | 44.48 t/s |
+| Meta INT4, W4A8, fixed 8 | 0.51 s | 49.05 t/s | 2.58 s | 43.74 t/s |
+
+| Run | Prose t/s, alone → drafted | Accepted | Rounds | Formatted t/s, alone → drafted | Accepted | Rounds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ud18` | 13.96 → 31.29 | 174/420 | 80 | 13.75 → 74.18 | 230/306 | 24 |
+| `m18` | 13.94 → 31.29 | 174/420 | 80 | 13.75 → 75.25 | 230/306 | 24 |
+| `ud18w` | 14.41 → 28.13 | 151/827 | 104 | 14.33 → 44.48 | 192/499 | 63 |
+| `m18w` | 14.41 → 49.05 | 195/463 | 60 | 14.34 → 43.74 | 191/510 | 64 |
+
+With FP32 inputs the two files produced identical token IDs and
+verification counts. With W4A8 the two targets alone ran at virtually
+the same speed. Both generated sequences differed across exports.
+On prose, the 60 versus 104 rounds explain why the same GPU kernels
+delivered different throughput. On the formatted request Meta's
+FP32-input mode had the highest decode rate. Including prefill, Meta
+W4A8 at maximum 8 took approximately 8.43 s and FP32 inputs at adaptive
+15 took 9.68 s. These estimates add prefill and 256 divided by decode
+rate. They exclude loading, tokenization and HTTP.
+
+### Does a smaller draft help?
+
+We repeated the two prompts with W4A8. A cap of seven lets the anchor
+and proposals fit in eight rows. On prose it took 66 verification rounds
+instead of 60. The extra rounds outweighed the smaller blocks.
+
+| Run | File and maximum | Prose t/s | Formatted t/s |
+| --- | --- | ---: | ---: |
+| `m18h` | Meta fixed 7 | 45.73 | 44.23 |
+| `m18h` | Meta fixed 8 | 48.56 | 43.54 |
+| `m18wa` | Meta adaptive 8 | 49.58 | 44.22 |
+| `m18wa` | Meta adaptive 15 | 48.52 | 45.84 |
+| `ud18wa` | Unsloth adaptive 8 | 28.62 | 44.40 |
+| `ud18wa` | Unsloth adaptive 15 | 26.81 | 46.70 |
+
+The 49.58 t/s result came from a single prompt. The two fixed-8
+observations on the same prose were 49.05 and 48.56 t/s. A larger
+sample would be needed to distinguish a small gain from run variation.
 
 ## Which files to install
 
@@ -70,7 +129,8 @@ quantizes the target’s projection inputs to INT8.
 Each measurement starts a new process with one synthetic prompt.
 A repeated prompt in the same process can reuse a prefix. Check that
 the provider logged exactly one prefill, with zero reuse and the
-requested number of new tokens.
+requested number of new tokens. The CSV preserves run order. The example
+groups runs by prompt length.
 
 ```bash
 set -euo pipefail
@@ -81,7 +141,7 @@ for n in 512 2048 8192; do
     if [[ $mode == w4a8 ]]; then flags+=(--muse-w4a8); fi
     log="$logs/$mode-$n.log"
     gufo bench --model "${MODEL:?}/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \
-      --muse-tokenizer "$MODEL" --muse-ctx 16384 \
+      --muse-ctx 16384 \
       --muse-draft-max 15 --muse-draft-adaptive "${flags[@]}" \
       -p "$n" -r 1 2>&1 | tee "$log"
     test "$(grep -c 'muse_glimmer: prefill ' "$log")" = 1
@@ -89,6 +149,12 @@ for n in 512 2048 8192; do
   done
 done
 ```
+
+For the official pair, point `MODEL` at the Meta directory and use
+`Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` with
+`--muse-w4a8 --muse-draft-max 8` in place of the adaptive and mode
+flags. Use the directory containing both tokenizer JSON files for
+`--muse-tokenizer`, or omit the option for automatic discovery.
 
 Read the `pp` row in tokens per second. Gufo divides the prompt count
 by its prefill time. These lengths fill whole 64-token chunks. The
@@ -170,7 +236,7 @@ the rounded rates and times.
 
 The quieter pair split the two decode wins by less than one percent.
 That is too close to recommend downloading different weights for speed.
-**UD-Q4_K_XL is the tuning target** because it reconstructs more of
+**UD-Q4_K_XL was the initial tuning target** because it reconstructs more of
 the trained INT4 values after BF16 rounding at the same size. Meta
 remains the control. Its official files are reproducible from the
 packed checkpoint and its sampled target FP32 relative L2 error is
@@ -282,8 +348,74 @@ verification rounds. It was left out.
 
 ## Additional prompts over HTTP
 
-After choosing the policy, we ran four [other prompts](../tools/reference/prompts_holdout.json)
-through a local `gufo serve llm` with UD-Q4_K_XL and FP32 inputs. We
+### Both INT4 pairs with W4A8
+
+We gave each model the same [four prompts](../tools/reference/prompts_holdout.json)
+on a quiet machine. Each setting used a separate local server, one warm-up,
+one session, low reasoning effort, greedy decoding, 8K context and a
+384-token limit. Each request reused 149 template tokens. The first
+number is the target alone and the second uses its DFlash-2 assistant
+at a fixed maximum of eight proposals.
+
+| Task | Meta tokens | Meta decode t/s | Meta drafted time | UD tokens | UD decode t/s | UD drafted time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Explanation | 201 | 14.26 → 38.06 | 5.38 s | 198 | 14.25 → 37.50 | 5.38 s |
+| Python | 208 | 14.21 → 82.46 | 2.69 s | 175 | 14.17 → 55.82 | 3.30 s |
+| JSON extraction | 219 | 14.22 → 88.58 | 2.65 s | 163 | 14.16 → 84.07 | 2.12 s |
+| Translation | 200 | 14.20 → 43.72 | 4.75 s | 184 | 14.18 → 47.55 | 4.05 s |
+| Combined | 828 | 14.22 → 55.76 | 15.47 s | 720 | 14.19 → 50.62 | 14.84 s |
+
+Combined throughput divides total completion tokens by summed host
+decode time. Drafted time sums the client timings, including prompt
+processing and streaming. Without drafting the requests took 58.29 s
+for [Meta](evidence/device/glimmer15-holdout-meta-w4a8.json) and 50.80 s
+for [Unsloth](evidence/device/glimmer15-holdout-ud-w4a8.json).
+Meta decoded faster overall. Unsloth generated 108 fewer tokens and
+finished 0.63 s sooner. Every request stopped normally with a nonempty
+answer. Within each export, drafting preserved answer and reasoning
+hashes, completion counts and finish reasons. We did not grade the
+answers. These four observations cannot predict a typical chat rate.
+
+### Repeatability on the final binary
+
+We repeated the drafted requests twice after the [tokenizer lookup
+fix](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/198c58d521311f6853d42aad87cb7938164d1531).
+Each repeat used a new server per export. We ran Unsloth first in
+round two and Meta first in rounds one and three. Repeat the commands
+below with `--draft-maxes 8` and a new output directory for each round.
+The table above shows round one. The links below contain the two repeats.
+
+| Pair | Round 2 | Round 3 | Median combined t/s across all three | Median time |
+| --- | ---: | ---: | ---: | ---: |
+| Meta | [55.76](evidence/device/glimmer15-holdout-meta-w4a8-2.json) | [55.72](evidence/device/glimmer15-holdout-meta-w4a8-3.json) | 55.76 | 15.473 s |
+| Unsloth | [50.74](evidence/device/glimmer15-holdout-ud-w4a8-2.json) | [50.59](evidence/device/glimmer15-holdout-ud-w4a8-3.json) | 50.62 | 14.841 s |
+
+All 24 drafted replies matched their export’s undrafted control on
+answer and reasoning hashes, prompt and completion counts, and stop
+reason. The four Meta task medians were 38.07, 82.38, 88.61 and
+43.72 t/s in table order. Repeats measure timing variation on the
+same requests. They add no new tasks to the sample.
+
+Set `META` and `UD` to the corresponding model directories, each with
+its matching assistant and tokenizer. The driver uses the model ID as
+the served name, so keep each ID paired with the right directory.
+Use an empty `$EMPTY` for the linked build and a fresh output directory.
+
+```bash
+run_pair() {
+  python3 -I tools/bench_decode.py --gufo-bin "$B/gufo" \
+    --extensions-dir "$EMPTY" --model-dir "$1" --model "$2" \
+    --draft-maxes 0,8 --w4a8 --reasoning-effort low --max-tokens 384 \
+    --prompts tools/reference/prompts_holdout.json --out "$OUT/$2"
+}
+run_pair "$META" muse-glimmer-1.5-30b-int4-q4-k
+run_pair "$UD" muse-glimmer-1.5-30b-ud-q4-k-xl
+```
+
+### Earlier Unsloth run with competing jobs
+
+An earlier run used the same [four prompts](../tools/reference/prompts_holdout.json)
+with a local `gufo serve llm`, UD-Q4_K_XL and FP32 inputs. We
 used low effort, greedy selection, one session and at most 384 generated
 tokens. A warm-up request left 149 shared template tokens in each
 prompt. A fresh server was started for each setting. In this
@@ -308,7 +440,7 @@ more than one token.
 
 ```sh
 python3 -I tools/bench_decode.py --gufo-bin "$B/gufo" \
-  --extensions-dir "$EMPTY" --model-dir "$MODEL" \
+  --extensions-dir "$EMPTY" --model-dir "$UD" \
   --model muse-glimmer-1.5-30b-ud-q4-k-xl --draft-maxes 0,15 \
   --reasoning-effort low --max-tokens 384 --adaptive \
   --prompts tools/reference/prompts_holdout.json --out "$OUT"

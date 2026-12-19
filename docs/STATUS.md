@@ -25,6 +25,17 @@ In each process the valid requests followed four HTTP 400 responses for
 unsupported tools, a reasoning token budget, malformed image data and an
 image prompt exceeding the context. No model reload was needed.
 
+We also installed the [tokenizer discovery fix](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/198c58d521311f6853d42aad87cb7938164d1531)
+from source into a clean Gufo 0.3.111 SDK store. All four 1.5 profiles
+appeared. Its adaptive HTTP run produced a byte-identical copy of the
+0.3.117 adaptive receipt above. On the linked 0.3.117 build, the
+32 selected CPU tests passed again. GPU prompts with the official
+INT4 folder and an Unsloth GGUF in a simulated install layout both
+returned the correct arithmetic answer with the assistant loaded.
+The latter used a nested `tokenizer/` and no companion overrides.
+This exercised file discovery without downloading a second copy
+through the Gufo model installer.
+
 Repeat with `--draft-max 0` and `--draft-max 15` on different free ports,
 using a fresh output directory for each run.
 
