@@ -56,9 +56,16 @@ digests of the prompt and output IDs as contiguous little-endian int32
 arrays. It also records rounds, proposals and accepted tokens. The
 CSV uses decimal seconds, tokens per second and integer counts.
 
+To check the results, redirect each command's stdout and stderr to a
+`.log` beside its `.safetensors` file with the same base name. Run
+`python3 -I tools/reference/draft_table.py plain.log int8.log > runs.csv`
+with NumPy and safetensors installed. The [script](../tools/reference/draft_table.py)
+checks the token arrays against the undrafted controls, rejects different
+prompts across runs and writes the same columns as the published table.
+
 ## Comparing the two INT4 pairs
 
-The [answer checks](QUALITY15.md) found identical generated IDs through
+With FP32 inputs, the [answer checks](QUALITY15.md) found identical generated IDs through
 end of turn on eight free responses. DFlash-2 made the same number of
 proposals and accepted the same number at every tested maximum on the
 two speed prompts. This includes the formatted request at maximum 15,
@@ -88,6 +95,48 @@ the trained INT4 values after BF16 rounding at the same size. Meta
 remains the control. Its official files are reproducible from the
 packed checkpoint and its sampled target FP32 relative L2 error is
 lower before rounding. Both exports pass the same uniform-block check.
+
+## When INT8 activations change the ranking
+
+The [installed-tokenizer benchmark](https://github.com/mecattaf/muse-glimmer-gufo-extension/commit/7560681e1ab5138398c6bfee44d8c1a9997ca263)
+reads the chat template from the target GGUF. The prompt hashes match
+the earlier tests. The following comparison keeps the draft maximum at
+8 on both prompts. The first two rates in each row are the controls
+without DFlash-2 and the last two are the drafted rates in tokens/s.
+
+| File, W4A8 enabled | Prose alone | Tool alone | Prose drafted | Tool drafted |
+| --- | ---: | ---: | ---: | ---: |
+| Unsloth (`udint8`) | 13.76 | 13.27 | 25.66 | 40.74 |
+| Meta (`metaint8`) | 13.83 | 13.28 | 44.59 | 40.12 |
+
+**Meta wins this prose comparison.** Its drafter and target accepted
+195 of 463 proposed tokens over 60 rounds, compared with Unsloth's
+151 of 827 over 104 rounds. The undrafted targets took similar time,
+and the tool prompt took 64 vs 63 rounds. The two targets generated
+different answers on both prompts with W4A8 enabled. Each matched its
+own undrafted control. This is a reason to measure draft acceptance on
+your own workloads before changing files.
+
+## Q8 with DFlash-2
+
+On the same benchmark build the Q8_0 pair (`q8fp`) reached its best
+observed decode rate on both prompts at maximum 7. Both short CPU
+compilations and tests shared the machine during this sweep. Repeat
+within your deployment environment before treating small gaps as stable.
+
+| Maximum | Prose tokens/s | Tool tokens/s |
+| ---: | ---: | ---: |
+| 0 | 7.51 | 7.06 |
+| 3 | 17.72 | 20.72 |
+| 4 | 18.98 | 23.35 |
+| 7 | 19.92 | 27.66 |
+| 8 | 17.32 | 24.51 |
+| 15 | 18.84 | 25.76 |
+
+The control and every drafted width produced the same IDs per prompt.
+Q8 required 50 rounds on the tool prompt at maximum 15, versus 23 for
+either INT4 file with FP32 inputs. We found no quality win on the small
+[answer set](QUALITY15.md) to offset the slower decode or larger allocation.
 
 ## What changed during tuning
 
