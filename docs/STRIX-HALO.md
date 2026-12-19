@@ -29,11 +29,17 @@ The [answer checks](QUALITY15.md) test the target without speculation.
 
 ## Method
 
-The [DFlash-2 benchmark](DFLASH2.md) invokes Gufo's serving loop with
+The [DFlash-2 benchmark](DFLASH2.md) invokes the extension's serving
+code (`Session` and `SpecDecoder`) directly with
 two [fixed prompts](../tools/reference/prompts_draft.json), greedy
 sampling, an empty prefix and a cap of 256 output tokens. Prose has
 186 prompt tokens. The formatted tool request has 944. No tool runs.
-Decode timing excludes loading, HTTP and prefill. The benchmark checks
+The decode rate divides all generated IDs by the time from the first
+selection through final device synchronization. Loading, tokenization,
+the HTTP scheduler and prefill are outside that interval. Prefill counts
+already-tokenized input through the end of `Session::Prefill` and a
+device synchronization. DFlash-2 can defer processing the final short
+block until the first draft. The benchmark checks
 each drafted token sequence against the same target running without
 drafting. Different weights, activations or cache formats may change
 the output and the fraction of proposals accepted.
@@ -170,18 +176,81 @@ from 31.19 to 11.57 ms per verification round. The tool response took
 Profiling itself adds synchronization. See [the kernel measurements](DFLASH2.md)
 for individual timings and numerical tests.
 
+### Adaptive draft verification
+
+The [adaptive policy](DFLASH2.md#adaptive-verification) allows a high
+draft maximum while doing less target work on uncertain proposals. These
+are single runs of the served loop with FP32 inputs. Both INT4 files
+use the same optimized Q4_K kernels. In each row the target agreed with
+its undrafted control. The last two columns include the matching prompt
+processing time for the respective decode run.
+
+| Run | Profile | Prose tokens/s | Tool tokens/s | Prose prefill | Tool prefill |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `u7a` | UD, adaptive maximum 15 | 29.97 | 72.80 | 1.28 s | 6.42 s |
+| `u9a` | UD, grouped projections and device gather, adaptive 15 | 30.85 | 74.77 | 1.28 s | 6.34 s |
+| `m9a` | Meta, same build under contention | 18.43 | 42.49 | 2.37 s | 11.93 s |
+
+In `u9a` the target accepted 174 proposals in 80 rounds on prose and
+230 in 24 rounds on formatted text. The Meta run agreed on these counts
+and both output ID hashes. The different times reflect heavy concurrent
+work on this shared APU. They cannot establish a file advantage.
+In the [CSV](evidence/device/glimmer15-strix.csv), `u7` and `u9` use the
+same respective UD builds without adaptive verification. `u78` uses INT8
+activations and fixed widths on the first of those builds. Host load
+increased mid-run during both `u78` and `u9`. Two further runs on the grouped and fused build, `udfinal` and
+`metafinal`, preserved every output ID and acceptance count. UD reached
+30.94 tokens/s on prose before concurrent jobs started and 40.18 on
+the formatted request after they began. Meta reached 19.38 and 44.60
+during the overlap. An additional policy using
+recent acceptance history did not deliver a consistent reduction in
+verification rounds. It was left out.
+
 ## Reusing an agent conversation
 
 With the Meta INT4 target, INT8 projection inputs, low reasoning effort
-and maximum 8, a second turn reused 7,415 of 7,606 tokens. Time to first
-token was 1.874 seconds, compared with 55.641 seconds for an independent
+and maximum 8, a second turn reused 7,415 of 7,606 tokens. The first streamed output
+arrived after 1.874 seconds, compared with 55.641 seconds for an independent
 fresh server. Both produced the same 248-token completion. The separate reasoning
-field was empty in both responses. The [receipt](evidence/device/glimmer15-context8192.json)
+field was empty in both responses. This test preceded the new channel
+parser, so the first event can contain a protocol marker. The [receipt](evidence/device/glimmer15-context8192.json)
 records both responses as hashes. The fixture uses 50 synthetic history
 records with [the two-turn driver](../tools/agent_turn.py). To reproduce
 the test, set `--history-records 50 --reasoning-effort low --draft-max 8`
 and `--w4a8 --max-tokens 384 --context 8192 --fresh-compare`. The provider
 limit is 32,768 positions.
+
+### Larger caches with Unsloth INT4
+
+Here the model was already loaded. Each row shows **the same second
+request** after a fresh server start and after processing the first
+turn. The clients used loopback HTTP, greedy sampling, low effort,
+W4A8, FP16 KV, DFlash-2 maximum 8 and a 384-token limit. The two
+[fixtures](../tests/fixtures/agent) prescribe the history for turn 2.
+In each case just 191 tokens were new. The model's first streamed output
+can be reasoning. The first answer is the first nonempty content event.
+
+| Cache | Prompt | Reused | Fresh first output | Reused first output | Fresh first answer | Reused first answer | Fresh total | Reused total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [16,384](evidence/device/glimmer15-context16384.json) | 15,726 | 15,535 | 107.773 s | 1.027 s | 111.092 s | 4.319 s | 115.920 s | 7.842 s |
+| [32,768](evidence/device/glimmer15-context32768.json) | 31,966 | 31,775 | 160.022 s | 1.315 s | 166.464 s | 5.273 s | 173.691 s | 9.760 s |
+
+Both server pairs returned matching text and reasoning hashes, completion
+counts (241 and 235 tokens respectively) and stop reasons for turn 2.
+The 32K first turn stopped after 77 reasoning and protocol tokens with
+no visible answer. The saved hashes cannot establish why. Turn 2 uses
+fixed history, so this measures prefix reuse and says nothing about the
+quality of the first reply. Use `--chain-reply` to test a real dependency.
+Version 2 of the driver warns when the first reply is empty and fails
+that case in chained mode.
+
+For 16K and 32K use the flags above with the Unsloth model ID and
+`--history-records 340 --context 16384` or
+`--history-records 920 --context 32768`. These are single runs on a
+shared host. Concurrent workloads changed between requests. The v1
+receipts' event-based decode estimates can be skewed by the way
+speculative tokens are grouped into events. For decode rates use the
+synchronized benchmark or the host timings in v2 receipts.
 
 ## Other runtimes
 

@@ -1,0 +1,81 @@
+{
+  "schema": "muse_glimmer.agent-turn.v1",
+  "status": "passed",
+  "model": "muse-glimmer-1.5-30b-ud-q4-k-xl",
+  "reasoning_effort": "low",
+  "history_records": 920,
+  "adaptive": false,
+  "w4a8": true,
+  "q4_kv": false,
+  "prefill": "exact",
+  "draft_max": 8,
+  "context": 32768,
+  "max_tokens": 384,
+  "chain_reply": false,
+  "rows": {
+    "turn1": {
+      "prompt_tokens": 31774,
+      "completion_tokens": 77,
+      "finish_reason": "stop",
+      "ttft_s": 136.584,
+      "total_s": 139.35,
+      "events": 63,
+      "host_cached": 0,
+      "reused": 0,
+      "appended": 31774,
+      "tokens_per_s_after_first": 28.846,
+      "draft_tokens": 176,
+      "draft_tokens_accepted": 55,
+      "acceptance": 0.3125,
+      "reasoning_sha256": "9ac66643775bbb6c92486944e86fd246ffb05e36726014880ee3d6517099cf96",
+      "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "turn2": {
+      "prompt_tokens": 31966,
+      "completion_tokens": 235,
+      "finish_reason": "stop",
+      "ttft_s": 1.315,
+      "total_s": 9.76,
+      "events": 226,
+      "host_cached": 0,
+      "reused": 31775,
+      "appended": 191,
+      "tokens_per_s_after_first": 28.149,
+      "draft_tokens": 520,
+      "draft_tokens_accepted": 170,
+      "acceptance": 0.3269,
+      "first_content_s": 5.273,
+      "reasoning_sha256": "783f8c21a111d6b75f15651960b4c7e85965141b2e1f476d71e7e73d64e80cda",
+      "text_sha256": "b138ba08627975d75641f8b20cae15843d17b8b414dcd08c3bd054769f59c0d8"
+    },
+    "turn2_fresh": {
+      "prompt_tokens": 31966,
+      "completion_tokens": 235,
+      "finish_reason": "stop",
+      "ttft_s": 160.022,
+      "total_s": 173.691,
+      "events": 226,
+      "host_cached": 0,
+      "reused": 0,
+      "appended": 31966,
+      "tokens_per_s_after_first": 17.387,
+      "draft_tokens": 520,
+      "draft_tokens_accepted": 170,
+      "acceptance": 0.3269,
+      "first_content_s": 166.464,
+      "reasoning_sha256": "783f8c21a111d6b75f15651960b4c7e85965141b2e1f476d71e7e73d64e80cda",
+      "text_sha256": "b138ba08627975d75641f8b20cae15843d17b8b414dcd08c3bd054769f59c0d8"
+    }
+  },
+  "flattened_tokens_estimate": {
+    "turn1": 31691,
+    "turn2": 31887
+  },
+  "load_s": 6.01,
+  "fresh_compare": {
+    "text_equal": true,
+    "reasoning_equal": true,
+    "reused_tokens_turn2": 31775,
+    "gate": "R-1 (hard, exact mode)"
+  }
+}

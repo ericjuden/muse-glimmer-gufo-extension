@@ -199,7 +199,8 @@ the post-softcap logits for partial vocabularies, ties and nonfinite values.
 The `--w4a8` test includes the uniform FP32 decoder and the 33,280-column
 drafter feature projection. Only the FP32 route supports that width.
 
-The benchmark runs the serving loop directly, bypassing HTTP. It renders
+With `--loop served` the benchmark runs the provider's `Session` and
+`SpecDecoder` directly, bypassing the Gufo scheduler and HTTP. It renders
 the [frozen prompts](../tools/reference/prompts_draft.json) with the 1.5
 tokenizer, the GGUF's embedded template and the fixture date. Only
 `tokenizer.json` and `tokenizer_config.json` are needed in the tokenizer
