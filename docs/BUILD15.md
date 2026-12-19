@@ -15,9 +15,15 @@ gufo extension install .
 ```
 
 The [install instructions](../README.md#install) cover downloading weights separately.
-We tested this route on Gufo [0.42.0](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b).
+We tested this route on Gufo [d91c00a](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b).
 
-## Build the benchmark host with both CLI patches
+Gufo [v0.43.0](https://github.com/gufo-org/gufo/releases/tag/v0.43.0) provides API 0.3.111.
+For both CLI fixes and the benchmark improvement, build Gufo at
+[`e9410e0c`](https://github.com/gufo-org/gufo/commit/e9410e0c75839786e7c9e194cc5f345b473b94ec).
+In the commands below, replace the fetch, checkout and cherry-pick steps with
+`git checkout --detach e9410e0c75839786e7c9e194cc5f345b473b94ec`.
+
+## Reproduce the original benchmark build
 
 The [Strix Halo runs](STRIX-HALO.md) used Gufo API 0.3.117 with two
 changes in Gufo itself. [#2190](https://github.com/gufo-org/gufo/pull/2190)

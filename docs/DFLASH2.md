@@ -385,7 +385,7 @@ went from 1.487 to 1.377 seconds.
 ### Initial implementation
 
 The test host was a Ryzen AI Max+ 395 with Radeon 8060S (gfx1151), using
-[Gufo 0.42.0](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b)
+[Gufo d91c00a](https://github.com/gufo-org/gufo/tree/d91c00ae729c62c8a00d3efc0d1f4a5663368c9b)
 with extension API 0.3.111. Each cell represents one run.
 
 The measured target allocated 16,148,928,832 bytes by its memory plan.

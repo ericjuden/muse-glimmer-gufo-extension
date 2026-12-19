@@ -5,9 +5,8 @@ the [current build](BUILD15.md), [review guide](REVIEW15.md) and
 [serving regressions](STATUS.md#serving-regressions). The 0.5.0
 [manifest](../extension.json) requires Gufo API `>= 0.3.111, < 0.3.118`.
 
-Keep 0.5.0 in draft until Gufo [#2190](https://github.com/gufo-org/gufo/pull/2190)
-and [#2191](https://github.com/gufo-org/gufo/pull/2191) land or equivalent
-behavior is verified upstream. [#2195](https://github.com/gufo-org/gufo/pull/2195)
+Gufo [#2190](https://github.com/gufo-org/gufo/pull/2190)
+and [#2191](https://github.com/gufo-org/gufo/pull/2191) merged on December 19, 2026. [#2195](https://github.com/gufo-org/gufo/pull/2195)
 only affects benchmark setup. Before tagging, confirm the supported API
 range on the merged host, install the exact candidate into a clean store,
 and repeat the CLI and serving checks. Update the release target and

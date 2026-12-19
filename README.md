@@ -324,7 +324,7 @@ not idle-host figures.
 
 ## Install
 
-For a host with both pending Gufo CLI fixes, see the [1.5 build
+For a host with both merged Gufo CLI fixes, see the [1.5 build
 instructions](docs/BUILD15.md). Skip extension installation when using
 that in-tree binary. Otherwise install from this checkout with the
 matching SDK. Choose only the model profiles you need.
@@ -500,8 +500,8 @@ listed in [docs/HEADERS.md](docs/HEADERS.md).
 | Gufo | Commit | API | Date | Result |
 | --- | --- | --- | --- | --- |
 | main | cf78175 | 0.3.117 | 2026-12-19 | In-tree build of both HIP probes and the DFlash-2 benchmark |
-| 0.43.0 | 96fe7e3 | 0.3.116 | 2026-12-19 | 0.5.0 in-tree build and [CPU and GPU tests](docs/STATUS.md) |
-| 0.42.0 | d91c00a | 0.3.111 | 2026-12-19 | 0.5.0 SDK installation and [HTTP checks](docs/STATUS.md) with 1.5 BF16 and Q4_K |
+| development | 96fe7e3 | 0.3.116 | 2026-12-19 | 0.5.0 in-tree build and [CPU and GPU tests](docs/STATUS.md) |
+| development | d91c00a | 0.3.111 | 2026-12-19 | 0.5.0 SDK installation and [HTTP checks](docs/STATUS.md) with 1.5 BF16 and Q4_K |
 | 0.41.0 | 06aea4c2 | 0.3.76 | 2026-12-13 | 0.4.0 SDK-route install; device gates, `gufo serve llm` and `gufo prompt` measured for BF16 and for the quantized model with the drafter (docs/QUALITY.md); lens gate L1 and `gufo serve decision` measured (docs/LENS.md) |
 
 ## Tests
