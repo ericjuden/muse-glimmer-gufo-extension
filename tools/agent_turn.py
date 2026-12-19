@@ -4,11 +4,10 @@
 Own work (MIT). A tool-calling agent sends the same long prefix (system prompt,
 tool schemas, earlier turns) with every request. This script sends the two
 synthetic turns of tests/fixtures/agent to a running `gufo serve llm` (or
-starts one) and reports, per turn: time to first token, prompt tokens read,
-prompt tokens the provider reused from the previous request, decode tokens per
-second after the first token and the draft counters.
+starts one) and reports the server TTFT, first visible stream event, first
+answer content, reused and appended positions, decode rate and draft counters.
 
-  turn 1  cold: the first request of the server (a long prompt, nothing kept)
+  turn 1  initial request (a warmup or previous request can leave a prefix)
   turn 2  turn 1 plus the assistant's tool call and a tool result: the
           provider keeps the shared prefix (Session::Prefill) and reads only
           the rest
@@ -20,16 +19,17 @@ the schemas go into the system text, a tool call becomes an assistant
 flattening is per message, so turn 2 starts with exactly turn 1's text.
 
 Where the numbers come from:
-  * time to first token: first content event of the stream, from the request.
-  * prompt tokens read: usage.prompt_tokens (what the host counted).
+  * first_output_event_s includes reasoning. first_content_s starts with
+    answer content. Both are measured from the client's request.
+  * host_ttft_ms is Gufo's time to the first token before stream parsing.
+  * prompt_tokens counts the whole prompt. appended measures new work.
   * reused: the provider's one log line per request, `muse_glimmer: prefill
     prompt_tokens=N reused=R appended=A`, read from the server log (the
     script's own server log, or --server-log FILE); the host has no field for
     it (usage.prompt_tokens_details.cached_tokens stays 0 and is reported as
     `host_cached`).
-  * decode tokens/s: (completion tokens - 1) over the time between the first
-    and the last content event; drafting publishes several tokens per event,
-    so the figure is the same as bench_decode.py's.
+  * decode_tokens_per_s uses Gufo's full decode time. A DFlash step can
+    publish many tokens together, independently of event boundaries.
   * draft counters: usage.draft_tokens and usage.draft_tokens_accepted.
 
 Use --history-records to extend the fixed fixture with archived manifests.
@@ -38,13 +38,16 @@ select the corresponding provider options when launching Gufo.
 
 `--fresh-compare` (R-1 served): after turn 1 and turn 2 on one server it stops
 the server, starts a new one with the same settings, sends turn 2 directly
-and compares the generated text with the reused turn 2. A mismatch exits 1.
+and compares the content and reasoning hashes, token counts and finish
+reason with the reused turn 2. A mismatch exits 1.
+The default turn 2 uses a fixed fixture. If turn 1 had no answer, the
+receipt flags that and still tests turn 2 prefix reuse. has_answer means
+the content channel contained non-whitespace text.
 
 `--chain-reply` replaces the fixture's fixed assistant tool call in turn 2
-by the text the model answered in turn 1 (what a real agent does); the shared
-prefix then also covers the generated tokens.
+by the answer content from turn 1. Separate reasoning is never replayed.
 
-    agent_turn.py --base-url http://127.0.0.1:8748 --out OUT [--draft-max 15]
+    agent_turn.py --base-url http://127.0.0.1:8748 --out OUT [--server-log FILE]
     agent_turn.py --gufo-bin GUFO --extensions-dir DIR --model-dir DIR \\
         --out OUT --prefill exact --draft-max 15 --fresh-compare
     agent_turn.py --selftest      # scripted local server, no model, no gufo
@@ -56,9 +59,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
-import re
+import runpy
 import signal
 import socket
 import subprocess
@@ -74,7 +78,10 @@ MODEL = "muse-glimmer-30b-ud-q4-k-xl"
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8760
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "agent"
-REUSE_LINE = re.compile(r"muse_glimmer: prefill prompt_tokens=(\d+) reused=(\d+) appended=(\d+)")
+
+# Use the same stream parser and metric definitions, including under python -I.
+bench = runpy.run_path(str(Path(__file__).with_name("bench_decode.py")))
+stream_once, summarise = bench["stream_once"], bench["summarise"]
 
 TOOL_INSTRUCTIONS = (
     "\n\n# Tools\n\nYou may call one tool at a time. The tools are described by the JSON "
@@ -230,26 +237,32 @@ class ScriptedHandler(BaseHTTPRequestHandler):
         while common < min(len(history), len(words) - 1) and history[common] == words[common]:
             common += 1
         digest = hashlib.sha256(" ".join(words).encode()).hexdigest()
-        reply = [f"w{digest[i:i + 3]}" for i in range(0, 3 * body.get("max_tokens", 16), 3)][:body.get("max_tokens", 16)]
+        reply = [f"w{digest[i % 64]}" for i in range(body["max_tokens"])]
         with open(state["log"], "a") as log:
             log.write(f"muse_glimmer: prefill prompt_tokens={len(words)} reused={common} appended={len(words) - common}\n")
         state["history"] = words + reply[:-1]
         usage = {"prompt_tokens": len(words), "completion_tokens": len(reply),
                  "prompt_tokens_details": {"cached_tokens": 0},
+                 "gufo": {"decode_ms": 10 * len(reply), "ttft_ms": 5, "draft_rounds": 3},
                  "draft_tokens": 3 * len(reply), "draft_tokens_accepted": len(reply)}
-        events = [json.dumps({"choices": [{"delta": {"content": f"{t} "}}]}) for t in reply]
-        events.append(json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": usage}))
+        # A reasoning-only first turn, or several tokens in one content event.
+        omit = state["omit_initial_answer"] and not history
+        events = [json.dumps({"choices": [{"delta": {"reasoning": " ".join(reply) if omit else reply[0]}}]})]
+        if not omit:
+            events.append(json.dumps({"choices": [{"delta": {"content": " ".join(reply[1:])}}]}))
+        events += [json.dumps({"choices": [{"delta": {}, "finish_reason": "stop" if omit else "length"}]}),
+                  json.dumps({"choices": [], "usage": usage})]
         payload = "".join(f"data: {e}\n\n" for e in events) + "data: [DONE]\n\n"
         time.sleep(0.01 * (len(words) - common) / 100)
         self._send(200, payload.encode(), "text/event-stream")
 
 
 class ScriptedServer:
-    def __init__(self, port: int, tag: str, out: Path, diverge: bool = False):
+    def __init__(self, port: int, tag: str, out: Path, omit_initial_answer: bool = False):
         self.log_path = out / f"server-{tag}.log"
         self.log_path.write_text("")
         self.httpd = ThreadingHTTPServer((LOOPBACK, port), ScriptedHandler)
-        self.httpd.state = {"history": [], "log": str(self.log_path), "diverge": diverge}
+        self.httpd.state = {"history": [], "log": str(self.log_path), "omit_initial_answer": omit_initial_answer}
         self.process = None
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://{LOOPBACK}:{port}"
@@ -261,82 +274,11 @@ class ScriptedServer:
 
 # ---- requests -------------------------------------------------------------------------------------
 
-def stream_once(base: str, model: str, messages: list, max_tokens: int, timeout: float, effort: str | None = None) -> dict:
-    body = {"model": model, "messages": messages, "stream": True, "temperature": 0,
-            "max_tokens": max_tokens, "stream_options": {"include_usage": True}}
-    if effort:
-        body["reasoning_effort"] = effort
-    request = urllib.request.Request(
-        base + "/v1/chat/completions", data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"})
-    start = time.monotonic()
-    stamps, text, usage, finish = [], [], None, None
-    reasoning_digest, first_content = hashlib.sha256(), None
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        for raw in response:
-            line = raw.decode(errors="replace").strip()
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if payload == "[DONE]":
-                break
-            chunk = json.loads(payload)
-            if isinstance(chunk.get("usage"), dict):
-                usage = chunk["usage"]
-            for choice in chunk.get("choices", []):
-                delta = choice.get("delta") or {}
-                piece = delta.get("content") or ""
-                reasoning = delta.get("reasoning") or delta.get("reasoning_content") or ""
-                if piece or reasoning:
-                    stamps.append(time.monotonic() - start)
-                if reasoning:
-                    reasoning_digest.update(reasoning.encode())
-                if piece:
-                    if first_content is None:
-                        first_content = stamps[-1]
-                    text.append(piece)
-                finish = choice.get("finish_reason") or finish
-    return {"first_content_s": first_content, "reasoning_digest": reasoning_digest.hexdigest(),
-            "stamps": stamps, "text": "".join(text), "usage": usage or {}, "finish_reason": finish,
-            "total_s": time.monotonic() - start}
-
-
-def read_reuse(log_path: Path | None, skip: int) -> tuple[dict | None, int]:
-    """The reuse line of the next request in the server log (lines after the first `skip`)."""
-    if log_path is None or not log_path.exists():
-        return None, skip
-    lines = REUSE_LINE.findall(log_path.read_text(errors="replace"))
-    if len(lines) <= skip:
-        return None, skip
-    prompt, reused, appended = (int(v) for v in lines[skip])
-    return {"prompt_tokens": prompt, "reused": reused, "appended": appended}, skip + 1
-
-
-def summarise(run: dict, reuse: dict | None) -> dict:
-    usage = run["usage"]
-    tokens = usage.get("completion_tokens") or 0
-    stamps = run["stamps"]
-    row = {"prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": tokens,
-           "finish_reason": run["finish_reason"], "ttft_s": round(stamps[0], 3) if stamps else None,
-           "total_s": round(run["total_s"], 3), "events": len(stamps),
-           "host_cached": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-           "reused": reuse["reused"] if reuse else None, "appended": reuse["appended"] if reuse else None}
-    if len(stamps) >= 2 and stamps[-1] > stamps[0] and tokens > 1:
-        row["tokens_per_s_after_first"] = round((tokens - 1) / (stamps[-1] - stamps[0]), 3)
-    drafted = usage.get("draft_tokens") or 0
-    accepted = usage.get("draft_tokens_accepted") or 0
-    row["draft_tokens"], row["draft_tokens_accepted"] = drafted, accepted
-    row["acceptance"] = round(accepted / drafted, 4) if drafted else None
-    if run["first_content_s"] is not None:
-        row["first_content_s"] = round(run["first_content_s"], 3)
-    row["reasoning_sha256"] = run["reasoning_digest"]
-    row["text_sha256"] = hashlib.sha256(run["text"].encode()).hexdigest()
-    return row
-
-
 def show(label: str, row: dict) -> None:
-    print(f"{label:<22} prompt {row['prompt_tokens']!s:>6} reused {row['reused']!s:>6}  ttft {row['ttft_s']!s:>8} s  "
-          f"decode {row.get('tokens_per_s_after_first', 'n/a')!s:>8} tok/s  "
+    print(f"{label:<22} prompt {row['prompt_tokens']!s:>6} reused {row['reused']!s:>6}  "
+          f"first event {row['first_output_event_s']} s  first content {row['first_content_s']} s  "
+          f"has_answer={row['has_answer']}  "
+          f"decode {row['decode_tokens_per_s']!s:>8} tok/s  "
           f"drafted {row['draft_tokens']:>5} accepted {row['draft_tokens_accepted']:>5}")
 
 
@@ -344,30 +286,39 @@ def show(label: str, row: dict) -> None:
 
 def make_server(args, index: int, tag: str, out: Path):
     if args.selftest:
-        return ScriptedServer(args.port + index, tag, out)
+        return ScriptedServer(args.port + index, tag, out, omit_initial_answer=(index == 0 and not args.chain_reply))
     return GufoServer(args, args.port + index, tag, out)
 
 
-def two_turns(args, base: str, log_path: Path | None, turn1: dict, turn2: dict, receipt: dict) -> dict:
-    """Turn 1 then turn 2 on the server at `base`. Returns the rows and the turn 2 messages sent."""
-    skip = 0
+def two_turns(args, base: str, log_path: Path | None, turn1: dict, turn2: dict, receipt: dict) -> list:
+    """Record each turn on completion and return the exact second prompt."""
     if args.warmup:
         stream_once(base, args.model, [{"role": "user", "content": "Say hello."}], 8, args.timeout, args.reasoning_effort)
-        skip = len(REUSE_LINE.findall(log_path.read_text(errors="replace"))) if log_path and log_path.exists() else 0
     messages1 = flatten(turn1)
-    run1 = stream_once(base, args.model, messages1, args.max_tokens, args.timeout, args.reasoning_effort)
-    reuse1, skip = read_reuse(log_path, skip)
-    row1 = summarise(run1, reuse1)
-    show("turn 1 (cold)", row1)
+    run1 = stream_once(base, args.model, messages1, args.max_tokens, args.timeout, args.reasoning_effort, log_path)
+    row1 = receipt["rows"]["turn1"] = summarise(run1)
+    show("turn 1", row1)
+    if not row1["has_answer"]:
+        if args.chain_reply:
+            raise ValueError("--chain-reply needs answer content from turn 1")
+        receipt["warning"] = "Turn 1 had no answer. Turn 2 tests prefix reuse with the fixed fixture."
+        print(receipt["warning"])
     second = chain_reply(turn1, turn2, run1["text"]) if args.chain_reply else turn2
     messages2 = flatten(second)
-    run2 = stream_once(base, args.model, messages2, args.max_tokens, args.timeout, args.reasoning_effort)
-    reuse2, skip = read_reuse(log_path, skip)
-    row2 = summarise(run2, reuse2)
-    show("turn 2 (reused)", row2)
+    run2 = stream_once(base, args.model, messages2, args.max_tokens, args.timeout, args.reasoning_effort, log_path)
+    row2 = receipt["rows"]["turn2"] = summarise(run2)
+    show("turn 2", row2)
     if row2["reused"] is None:
         print("  (no `muse_glimmer: prefill` line in the server log: reuse not measured)")
-    return {"turn1": row1, "turn2": row2, "messages2": messages2, "text2": run2["text"]}
+    return messages2
+
+
+def compare_outputs(reused: dict, fresh: dict) -> dict:
+    return {"text_equal": reused["text_sha256"] == fresh["text_sha256"],
+            "reasoning_equal": reused["reasoning_sha256"] == fresh["reasoning_sha256"],
+            "prompt_tokens_equal": reused["prompt_tokens"] == fresh["prompt_tokens"],
+            "completion_tokens_equal": reused["completion_tokens"] == fresh["completion_tokens"],
+            "finish_reason_equal": reused["finish_reason"] == fresh["finish_reason"]}
 
 
 def main() -> int:
@@ -384,7 +335,7 @@ def main() -> int:
     parser.add_argument("--draft-max", type=int, default=15, help="--muse-draft-max, 0 to 15")
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--fresh-compare", action="store_true",
-                        help="restart the server for turn 2 and compare the generated text")
+                        help="restart for turn 2 and compare both output channels, counts and finish")
     parser.add_argument("--chain-reply", action="store_true", help="turn 2 carries the model's turn 1 answer")
     parser.add_argument("--warmup", action="store_true", help="a short request before turn 1")
     parser.add_argument("--tokenizer-json", type=Path,
@@ -411,6 +362,10 @@ def main() -> int:
         raise SystemExit("--out is required")
     if args.out.exists():
         raise SystemExit("--out must not exist")
+    if args.max_tokens < 1:
+        parser.error("--max-tokens must be positive")
+    if args.server_log and not args.base_url:
+        parser.error("--server-log requires --base-url")
     if not 0 <= args.draft_max <= 15:
         raise SystemExit("--draft-max is 0 to 15")
     turn1, turn2 = load_turns(args.fixtures)
@@ -433,16 +388,12 @@ def run(args, turn1: dict, turn2: dict) -> int:
     turn1 = with_history(turn1, args.history_records)
     turn2 = with_history(turn2, args.history_records)
     args.out.mkdir(parents=True)
-    receipt = {"schema": "muse_glimmer.agent-turn.v1", "status": "running", "model": args.model,
-               "reasoning_effort": args.reasoning_effort,
-               "history_records": args.history_records, "adaptive": args.adaptive, "w4a8": args.w4a8, "q4_kv": args.q4_kv,
-               "prefill": args.prefill, "draft_max": args.draft_max, "context": args.context,
+    receipt = {"schema": "muse_glimmer.agent-turn.v2", "status": "running", "model": args.model,
+               "reasoning_effort": args.reasoning_effort, "history_records": args.history_records,
+               "warmup": args.warmup,
                "max_tokens": args.max_tokens, "chain_reply": args.chain_reply, "rows": {}}
-    if args.tokenizer_json:
-        receipt["flattened_tokens_estimate"] = {
-            "turn1": count_tokens(args.tokenizer_json, flatten(turn1)),
-            "turn2": count_tokens(args.tokenizer_json, flatten(turn2))}
-        print("flattened prompt tokens (estimate):", receipt["flattened_tokens_estimate"])
+    for setting in ("adaptive", "w4a8", "q4_kv", "prefill", "draft_max", "context"):
+        receipt[setting] = None if args.base_url else getattr(args, setting)
 
     def save():
         (args.out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -455,29 +406,33 @@ def run(args, turn1: dict, turn2: dict) -> int:
             server = make_server(args, 0, "reused", args.out)
             base, log_path = server.base, server.log_path
         receipt["load_s"] = round(wait_ready(base, server.process if server else None, args.load_timeout), 2)
-        done = two_turns(args, base, log_path, turn1, turn2, receipt)
-        receipt["rows"] = {"turn1": done["turn1"], "turn2": done["turn2"]}
+        messages2 = two_turns(args, base, log_path, turn1, turn2, receipt)
+        if args.tokenizer_json:
+            receipt["flattened_tokens_estimate"] = {
+                "turn1": count_tokens(args.tokenizer_json, flatten(turn1)),
+                "turn2": count_tokens(args.tokenizer_json, messages2)}
+            print("flattened prompt tokens (estimate):", receipt["flattened_tokens_estimate"])
         save()
         if args.fresh_compare:
             server.stop()
             server = make_server(args, 1, "fresh", args.out)
             wait_ready(server.base, server.process, args.load_timeout)
-            run2 = stream_once(server.base, args.model, done["messages2"], args.max_tokens, args.timeout, args.reasoning_effort)
-            reuse, _ = read_reuse(server.log_path, 0)
-            fresh = summarise(run2, reuse)
+            run2 = stream_once(server.base, args.model, messages2, args.max_tokens,
+                               args.timeout, args.reasoning_effort, server.log_path)
+            fresh = summarise(run2)
             show("turn 2 (fresh server)", fresh)
-            same = run2["text"] == done["text2"]
-            reasoning_equal = fresh["reasoning_sha256"] == done["turn2"]["reasoning_sha256"]
+            reused = receipt["rows"]["turn2"]
+            checks = compare_outputs(reused, fresh)
             receipt["rows"]["turn2_fresh"] = fresh
-            receipt["fresh_compare"] = {"text_equal": same, "reasoning_equal": reasoning_equal,
-                                        "reused_tokens_turn2": done["turn2"]["reused"],
+            receipt["fresh_compare"] = {**checks,
+                                        "reused_tokens_turn2": reused["reused"],
                                         "gate": "R-1 (hard, exact mode)"}
-            print("R-1 served: reused turn 2 text", "EQUAL" if same else "DIFFERS", "to the fresh server's")
-            if (not same or not reasoning_equal or not fresh["completion_tokens"] or not run2["text"]
-                    or not done["turn2"]["reused"] or fresh["reused"] != 0):
+            print("R-1 served turn 2 outputs, counts and finish", "MATCH" if all(checks.values()) else "DIFFER")
+            if (not all(checks.values()) or not fresh["has_answer"]
+                    or not reused["reused"] or fresh["reused"] != 0):
                 code = 1
         receipt["status"] = "passed" if code == 0 else "reuse-check-failed"
-    except (urllib.error.URLError, OSError, SystemExit) as failure:
+    except (http.client.HTTPException, urllib.error.URLError, OSError, SystemExit, ValueError, ImportError) as failure:
         receipt["status"] = "failed"
         receipt["failure"] = str(failure)
         code = 1
@@ -499,6 +454,7 @@ def selftest(args) -> int:
     args.base_url = None
     for chain in (False, True):
         args.chain_reply = chain
+        args.warmup = chain
         with tempfile.TemporaryDirectory() as scratch:
             args.out = Path(scratch) / "out"
             args.load_timeout = 30
@@ -508,6 +464,18 @@ def selftest(args) -> int:
             receipt = json.loads((args.out / "receipt.json").read_text())
             r2 = receipt["rows"]["turn2"]
             r1 = receipt["rows"]["turn1"]
+            if r1["has_answer"] != chain or not r2["has_answer"] or ("warning" in receipt) == chain:
+                print("selftest: FAILED (answer flags)")
+                return 1
+            if not (r2["completion_tokens"] == 24 and r2["events"] == 2 and r2["draft_rounds"] == 3
+                    and r2["host_ttft_ms"] == 5 and r2["decode_tokens_per_s"] == 100
+                    and r2["first_output_event_s"] <= r2["first_content_s"]):
+                print("selftest: FAILED (batched events or host timing)")
+                return 1
+            for key, changed in (("finish_reason", "stop"), ("completion_tokens", 23), ("reasoning_sha256", "")):
+                if all(compare_outputs(r2, {**r2, key: changed}).values()):
+                    print("selftest: FAILED (missed mismatch)", key)
+                    return 1
             if not (r1["reused"] == 0 and r2["reused"] and r2["reused"] > 0.5 * r2["prompt_tokens"]
                     and receipt["fresh_compare"]["text_equal"] and receipt["rows"]["turn2_fresh"]["reused"] == 0):
                 print("selftest: FAILED (reuse figures)", r1["reused"], r2["reused"])

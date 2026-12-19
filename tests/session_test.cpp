@@ -17,6 +17,7 @@
 #include "muse_glimmer/config.hpp"
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
+#include "muse_glimmer/recipient.hpp"
 #include "muse_glimmer/runner_options.hpp"
 
 namespace {
@@ -427,6 +428,44 @@ void TestSelection() {
   }
 }
 
+void TestRecipientPrefix() {
+  // Tokenizer pieces from the 1.5 req-multiturn fixture. Ordinary
+  // selection previews and then advances. A draft step commits directly.
+  for (const bool preview : {false, true}) {
+    RecipientPrefix prefix(true);
+    const auto feed = [&](std::string_view piece) {
+      if (!preview)
+        return prefix.Push(piece);
+      auto out = prefix.Preview(piece);
+      Require(out == prefix.Preview(piece), "selection is repeatable");
+      Require(out == prefix.Push(piece), "selection matches advance");
+      return out;
+    };
+    Require(feed(" to").empty() && feed("=user").empty() &&
+                prefix.held() == " to=user",
+            "a truncated header can still be published");
+    Require(feed("<|message|>").empty() && prefix.held().empty() &&
+                feed("Hello!") == "Hello!",
+            "a direct answer starts at its first content byte");
+    Require(feed(" to=user<|message|>") == " to=user<|message|>",
+            "later headers in content are literal");
+    prefix = RecipientPrefix(true);
+    Require(feed(" to").empty() && feed("=self").empty() &&
+                feed("<|message|>") == RecipientPrefix::kSelf &&
+                feed(RecipientPrefix::kClose) == RecipientPrefix::kClose,
+            "the host sees the complete reasoning delimiters");
+    prefix = RecipientPrefix(true);
+    Require(feed(" to").empty() && feed("day") == " today",
+            "a mismatched prefix retains its space");
+    prefix = RecipientPrefix(true);
+    Require(feed("to=user<|message|> hello") == " hello",
+            "a piece spanning the header preserves content whitespace");
+    prefix = RecipientPrefix();
+    Require(feed(" to=self<|message|>") == " to=self<|message|>",
+            "raw prompts and 1.0 bypass recipient parsing");
+  }
+}
+
 void TestOptions() {
   Require(ResolveContext(std::nullopt, 0) == 8192, "default context 8192");
   Require(ResolveContext(std::nullopt, 4096) == 4096, "host context request");
@@ -462,6 +501,7 @@ int main() {
     TestLimits();
     TestRows();
     TestSelection();
+    TestRecipientPrefix();
     TestOptions();
   } catch (const std::exception& error) {
     std::cerr << "muse_glimmer.session FAILED: " << error.what() << "\n";

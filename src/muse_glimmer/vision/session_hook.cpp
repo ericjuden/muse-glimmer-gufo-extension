@@ -53,8 +53,9 @@ public:
                }) {}
 
   Prompt Prepare(const gufo::ext::ChatRequest& request,
-                 std::span<const std::int32_t> rendered) const override {
-    return inner_.Prepare(request, rendered);
+                 std::span<const std::int32_t> rendered,
+                 std::size_t context) const override {
+    return inner_.Prepare(request, rendered, context);
   }
 
 private:

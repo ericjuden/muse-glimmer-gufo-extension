@@ -26,6 +26,7 @@
 #include "gguf/spec_decoder.hpp"
 #include "image_hook.hpp"
 #include "model_files.hpp"
+#include "recipient.hpp"
 #include "runner_options.hpp"
 #include "session.hpp"
 #include "tokenizer.hpp"
@@ -68,9 +69,11 @@ std::vector<Token> CheckedTokens(const std::vector<std::int32_t>& ids,
   return result;
 }
 
-// Image rows travelling with one prompt (built by the image hook).
-struct ImageContext final : e::TextPromptContext {
+// A text-only 1.5 chat needs the recipient reader too. Raw prompts have
+// no context and always emit the unmodified token pieces.
+struct ChatContext final : e::TextPromptContext {
   std::vector<PromptRow> rows;
+  bool TokenizationIndependent() const override { return rows.empty(); }
 };
 
 // The one execution slot. The engine holds the KV state; the host cache sees
@@ -113,7 +116,6 @@ public:
   Session session;
   std::unique_ptr<gguf::SpecDecoder> spec;
   std::size_t prompt_tokens = 0;
-  std::shared_ptr<const ImageContext> image;
 
 private:
   std::atomic<int>& live_;
@@ -228,7 +230,8 @@ struct RunnerState final : e::TextRunnerState {
   MuseSlot& slot;
   std::size_t bytes_per_token = 0;
   CancellationCheck cancelled;
-  std::shared_ptr<const ImageContext> image;
+  std::shared_ptr<const ChatContext> chat;
+  RecipientPrefix recipient;
 };
 RunnerState& State(e::TextRunnerState& state) {
   return dynamic_cast<RunnerState&>(state);
@@ -257,6 +260,7 @@ std::uint64_t Digest(const std::vector<PromptRow>& rows) {
 // cache adapter, scheduling) is shared and unchanged.
 struct RunnerSetup {
   std::string model_id;
+  bool muse15 = false;
   std::string state_abi;
   std::size_t vocabulary = 0;  // engine vocabulary rows
   std::vector<std::int32_t> stop_ids;
@@ -347,6 +351,25 @@ public:
                         static_cast<std::int32_t>(id)) != stop_ids_.end()};
         });
   }
+  // Normalize the opening space in RecipientPrefix for both host parsers.
+  // Include the complete recipient switch so the assistant header stays
+  // out of the user's answer. Preserve the 1.0 output contract.
+  ReasoningMarkup ReasoningDelimiters() const override {
+    if (setup_.muse15)
+      return {std::string(RecipientPrefix::kSelf),
+              std::string(RecipientPrefix::kClose)};
+    return e::HipTextModelRunner::ReasoningDelimiters();
+  }
+  std::optional<ReasoningMarkup> ReasoningGrammarMarkers(
+      const e::ChatRequest& request) const override {
+    if (!setup_.muse15)
+      return e::HipTextModelRunner::ReasoningGrammarMarkers(request);
+    // The grammar consumes raw token pieces, including the space in " to".
+    auto markers = ReasoningDelimiters();
+    markers.open.insert(0, 1, ' ');
+    return markers;
+  }
+
   std::uint32_t VocabularySize() const override {
     return tokenizer_->VocabularySize();
   }
@@ -375,7 +398,9 @@ public:
                     [](const auto& m) { return !m.images.empty(); });
     if (!has_images) {
       auto tokens = RenderAndTokenize(request);
-      return e::TextPreparedPrompt{std::move(*tokens), {}};
+      return e::TextPreparedPrompt{
+          std::move(*tokens),
+          setup_.muse15 ? std::make_shared<ChatContext>() : nullptr};
     }
     if (!image_hook_)
       throw std::invalid_argument(
@@ -383,9 +408,9 @@ public:
                                : image_error_);
     const auto rendered =
         tokenizer_->Encode(tokenizer_->RenderChat(request), false);
-    auto prompt = image_hook_->Prepare(request, rendered);
+    auto prompt = image_hook_->Prepare(request, rendered, context_);
     auto tokens = Fit(CheckedTokens(prompt.ids, vocabulary_));
-    auto context = std::make_shared<ImageContext>();
+    auto context = std::make_shared<ChatContext>();
     context->rows = std::move(prompt.rows);
     const auto digest = Digest(context->rows);
     for (unsigned i = 0; i < 8; ++i)
@@ -407,13 +432,13 @@ public:
       e::TextRunnerState& state,
       std::shared_ptr<const e::TextPromptContext> context) const override {
     if (!context) {
-      State(state).image.reset();
+      State(state).chat.reset();
       return;
     }
-    auto image = std::dynamic_pointer_cast<const ImageContext>(context);
-    if (!image)
+    auto chat = std::dynamic_pointer_cast<const ChatContext>(context);
+    if (!chat)
       throw std::invalid_argument("not a Muse-Glimmer prompt context");
-    State(state).image = std::move(image);
+    State(state).chat = std::move(chat);
   }
   std::string Decode(std::span<const Token> tokens) const override {
     return tokenizer_->Decode(
@@ -471,8 +496,8 @@ public:
           "context");
     Prompt request;
     request.ids = CheckedIds(prompt, vocabulary_);
-    if (state.image) {
-      request.rows = state.image->rows;
+    if (state.chat) {
+      request.rows = state.chat->rows;
       for (const auto& row : request.rows)
         if (row.index >= prompt.size())
           throw std::invalid_argument("Muse-Glimmer image row outside prompt");
@@ -483,6 +508,7 @@ public:
     };
     if (state.slot.spec)
       state.slot.spec->Reset();  // a new prompt: no pending token survives
+    state.recipient = RecipientPrefix(setup_.muse15 && state.chat);
     const auto stats = state.slot.session.Prefill(request, cancelled);
     state.slot.prompt_tokens = prompt.size();
     // The public runner interface (TextPrefillStep, the usage block) has no
@@ -508,8 +534,9 @@ public:
         value.stop_at_eos());
     return {.stop = pick.stop,
             .token = static_cast<Token>(pick.token),
-            .piece =
-                pick.stop ? std::string{} : tokenizer_->Pieces().at(pick.token),
+            .piece = pick.stop ? std::string{}
+                               : state.recipient.Preview(
+                                     tokenizer_->Pieces().at(pick.token)),
             .logprobs = pick.logprobs};
   }
   void Advance(e::TextRunnerState& value, Token token) const override {
@@ -521,6 +548,15 @@ public:
     state.slot.session.Advance(static_cast<std::int32_t>(token), [&state] {
       return state.cancelled && state.cancelled();
     });
+    if (state.recipient.pending())
+      (void)state.recipient.Push(tokenizer_->Pieces().at(token));
+  }
+  std::string HeldText(const e::TextRunnerState& value,
+                       std::optional<Token> unadvanced) const override {
+    auto prefix = State(value).recipient;
+    if (prefix.pending() && unadvanced)
+      (void)prefix.Push(tokenizer_->Pieces().at(*unadvanced));
+    return prefix.held();
   }
 
   // Speculative decoding (GGUF provider with a drafter): the host calls this
@@ -544,15 +580,22 @@ public:
     step.draft_tokens = out.draft_tokens;
     step.draft_accepted_tokens = out.draft_accepted_tokens;
     for (auto& pick : out.selections)
-      step.selections.push_back({.stop = false,
-                                 .token = static_cast<Token>(pick.token),
-                                 .piece = tokenizer_->Pieces().at(pick.token),
-                                 .logprobs = std::move(pick.logprobs)});
+      step.selections.push_back(
+          {.stop = false,
+           .token = static_cast<Token>(pick.token),
+           .piece = state.recipient.Push(tokenizer_->Pieces().at(pick.token)),
+           .logprobs = std::move(pick.logprobs)});
     return step;
   }
 
 private:
   void RefuseUnsupported(const e::ChatRequest& request) const {
+    // Gufo budgets require a single opener token. The first token " to"
+    // is shared by reasoning and direct answers.
+    if (setup_.muse15 && request.reasoning.budget_tokens)
+      throw std::invalid_argument(
+          "Muse-Glimmer 1.5 does not support a reasoning token budget. "
+          "Use reasoning_effort to set the reasoning level.");
     if (!request.tools.empty())
       throw std::invalid_argument(
           "Muse-Glimmer does not support tool calling in this release");
@@ -659,8 +702,8 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
                                    ? "Muse-Glimmer engine could not be created"
                                    : engine_error);
     RunnerSetup setup;
-    setup.model_id = files->config().text.IsV15() ? "muse-glimmer-1.5-30b"
-                                                  : "muse-glimmer-30b";
+    setup.muse15 = files->config().text.IsV15();
+    setup.model_id = setup.muse15 ? "muse-glimmer-1.5-30b" : "muse-glimmer-30b";
     setup.state_abi = kStateAbi;
     setup.vocabulary = files->config().text.vocab;
     for (const auto id : files->generation().eos)
@@ -669,7 +712,7 @@ std::shared_ptr<e::TextModelRunner> CreateRunner(
     setup.weight_bytes = Bf16WeightBytes(*files);
     setup.identity_bytes = files->total_tensor_bytes();
     // Both BF16 releases have exactly the same inventory and byte count.
-    if (files->config().text.IsV15())
+    if (setup.muse15)
       setup.identity_extra = "\nrelease=1.5";
     auto tokenizer = std::make_unique<Tokenizer>(options.model_path);
     std::string image_error;
@@ -725,6 +768,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
         options.speculative.backend == e::TextSpeculativeBackend::kDFlash &&
         !options.speculative.draft_model_path.empty())
       request.dflash = options.speculative.draft_model_path;
+    request.discover_dflash =
+        gguf::RequestedDraftTokens(options.speculative, draft_max) != 0;
     auto components = gguf::Discover(request);
     if (context > components.model.context_length &&
         components.model.context_length != 0)
@@ -733,8 +778,6 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     const auto draft = gguf::ResolveDraft(options.speculative, draft_max,
                                           request.dflash.has_value(),
                                           components.dflash.has_value());
-    if (draft.max_tokens == 0)
-      components.dflash.reset();
 
     auto tokenizer = std::make_unique<Tokenizer>(
         components.tokenizer_dir,
@@ -782,7 +825,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
         static_cast<std::size_t>(components.model.tensor_bytes);
     setup.identity_bytes =
         static_cast<std::size_t>(components.model.tensor_bytes);
-    if (components.model.context_length == gguf::kContext15)
+    setup.muse15 = components.model.context_length == gguf::kContext15;
+    if (setup.muse15)
       setup.identity_extra = "\nrelease=1.5";
     if (w4a8 && *w4a8)
       setup.identity_extra += "\nactivations=int8";

@@ -36,9 +36,18 @@ change the arithmetic and can change generated tokens.
   sliding-window layers and drafter keep FP16 storage.
 
 The separate [`muse-glimmer-1.5-30b`](docs/BF16.md) model loads all 12 BF16 shards for text
-and still images. Both providers use the 1.5 chat template and support low,
-medium, high and xhigh reasoning effort. The default comes from the template
-(xhigh). The model's training context is 1,048,576 positions. The extension
+and still images. Both providers use the 1.5 chat template with low,
+medium, high and xhigh reasoning effort. The default is xhigh. On Gufo
+without [#2190](https://github.com/gufo-org/gufo/pull/2190), `prompt` and
+`chat` forward `--think off` (low effort) but omit the value of
+`--reasoning-effort`. Use the HTTP API to select a specific effort on
+these builds. For 1.5 chat completions Gufo separates
+[reasoning and answer text](docs/RUNNER.md#template-and-reasoning-control).
+Raw prompts and terminal output can show the model's channel markers.
+Use reasoning effort to guide the model. A separate reasoning token
+budget is unsupported on 1.5.
+
+The model's training context is 1,048,576 positions. The extension
 allocates 8,192 by default and supports up to 32,768. Video and native API
 tool calls remain unsupported. The Jacobian lens is specific to 1.0.
 
@@ -351,8 +360,10 @@ Use the same Cargo home for the fetch and the offline build.
 
 ## Use
 
-The GGUF loader identifies 1.5 by the training context and selects the INT4
-id for the uniform Q4_K layout. For 1.0, files containing
+The GGUF loader identifies 1.5 by the training context. For the 731-tensor
+exports it uses the embedded `general.name` and the types of the 418
+matrices to distinguish Meta INT4, Unsloth UD-Q4_K_XL and Unsloth Q8_0.
+Renaming the file preserves its served ID. For 1.0, files containing
 Q4_K use the Q4 id. Files containing Q6_K and neither Q4_K nor Q5_K use the
 Q6 id. Other compatible local files use `muse-glimmer-30b-gguf`. This is a
 served id only. It has no downloadable weights or separate quality claim.
@@ -459,8 +470,7 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   release. The cache costs 52 KiB per token.
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
 - **No tools.** Requests with tools, tool messages or tool calls are refused.
-- **Reasoning text is not split.** The model's channel markup is returned
-  inside the reply.
+- **1.0 reasoning text.** The model's channel markup appears in the reply.
 - **No speculative decoding for the BF16 model.** The drafter belongs to the quantized model.
 - **Image input.** On by default (`MUSE_GLIMMER_IMAGE_INPUT`). V1 and V3 pass;
   V2 fails as written (0.0557 against 5e-2) and passes restated against FP32

@@ -12,6 +12,32 @@ Five synthetic GPU tests passed for tiny Q4, W4A8, packed global KV,
 attention and DFlash-2. The 0.3.111 SDK install listed all four 1.5
 profiles. See the [build recipe](BUILD15.md).
 
+### Serving regressions
+
+On Gufo API 0.3.117 the [1.5 loopback check](../tools/serving_check_15.py)
+ran twice with the UD-Q4_K_XL pair, a 1,024-position cache and low effort.
+[Target only](evidence/device/glimmer15-serve-off.json) and
+[adaptive DFlash-2 at maximum 15](evidence/device/glimmer15-serve-adaptive.json)
+returned identical completion counts, finish reasons and SHA-256 digests of
+both the reasoning and the answer for buffered and streamed requests.
+This included a 417-token image prompt with a 112-token completion.
+In each process the valid requests followed four HTTP 400 responses for
+unsupported tools, a reasoning token budget, malformed image data and an
+image prompt exceeding the context. No model reload was needed.
+
+Repeat with `--draft-max 0` and `--draft-max 15` on different free ports,
+using a fresh output directory for each run.
+
+```sh
+python3 -I tools/serving_check_15.py --gufo-bin "$B/gufo" \
+  --extensions-dir "$EMPTY" --model-dir "$UD" --port 19044 \
+  --draft-max 15 --out "$OUT"
+```
+
+Here `$EMPTY` is an empty directory for an in-tree build and `$UD` is the
+directory containing the [Unsloth components](UNSLOTH.md). The
+[review guide](REVIEW15.md) covers the host settings and error paths.
+
 ### Initial validation
 
 Tested on 2026-12-19 with a Ryzen AI Max+ 395 and Radeon 8060S. The

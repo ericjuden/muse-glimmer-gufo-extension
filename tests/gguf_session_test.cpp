@@ -337,6 +337,18 @@ void TestDiscovery() {
               {{"general.architecture", "dflash", {}, 0}});
     RequireThrows([&] { g::Discover({twin.path.string(), {}, {}, {}}); },
                   "more than one GGUF", "two drafters beside the model");
+    gufo::ext::TextSpeculativeConfig host;
+    g::ComponentRequest request{twin.path.string(), {}, {}, {}};
+    request.discover_dflash = g::RequestedDraftTokens(host, 0) != 0;
+    const auto plain = g::Discover(request);
+    Require(!plain.dflash && plain.dflash_bytes == 0 &&
+                plain.tokenizer_dir == twin.path,
+            "--muse-draft-max 0 ignores ambiguous bundled drafters");
+    host.off = true;
+    request.dflash = (twin.path / "missing.gguf").string();
+    request.discover_dflash = g::RequestedDraftTokens(host, 15) != 0;
+    Require(!g::Discover(request).dflash,
+            "--speculative off ignores a stale explicit drafter");
 
     Dir wrong("wrong");
     WriteGguf(wrong.path / "llama.gguf", MainMeta("llama"));
@@ -475,6 +487,9 @@ void TestDraftOptions() {
   RequireThrows([&] { g::ResolveDraft(disabled_host, 16, false, true); },
                 "0 and 15", "--speculative off still checks the draft limit");
   // The host's dflash2 backend: its max_draft_tokens, clamped to 15.
+  Require(g::RequestedDraftTokens(dflash(0), std::nullopt) == 0 &&
+              g::RequestedDraftTokens(dflash(0), 3) == 3,
+          "host zero skips discovery unless a local limit overrides it");
   Require(g::ResolveDraft(dflash(4), std::nullopt, false, true).max_tokens == 4,
           "host backend with the provider default");
   Require(g::ResolveDraft(dflash(7), std::nullopt, false, true).max_tokens == 7,
@@ -494,6 +509,8 @@ void TestDraftOptions() {
     host.backend = backend;
     RequireThrows([&] { g::ResolveDraft(host, std::nullopt, false, true); },
                   "only a DFlash drafter", "another backend");
+    RequireThrows([&] { g::RequestedDraftTokens(host, 0); },
+                  "only a DFlash drafter", "zero still checks the backend");
   }
 }
 
@@ -725,6 +742,10 @@ public:
   void AppendContext(std::span<const float> rows,
                      std::uint32_t first_position) override {
     Require(first_position == length, "context rows arrive at the end");
+    if (fail_next_append) {
+      fail_next_append = false;
+      throw std::runtime_error("injected draft append failure");
+    }
     Require(!rows.empty() && rows.size() % 20 == 0, "rows of 5 x 4 floats");
     const std::size_t n = rows.size() / 20;
     for (std::size_t r = 0; r < n; ++r)
@@ -754,6 +775,7 @@ public:
 
   std::size_t length = 0, computed = 0, dropped = 0, appends = 0;
   bool device_taps = false;
+  bool fail_next_append = false;
   bool can_trim = false;
   std::size_t device_rows = 0;
 
@@ -1293,6 +1315,38 @@ void TestVerifyRound() {
 }
 // ---- end M4 (verify) ----
 
+void TestDraftAppendFailure() {
+  const auto prompt = PromptOf({1, 2, 3});
+  for (const bool device : {false, true}) {
+    ScriptEngine engine(256);
+    RecordingDrafter recording(Mode::kRight, engine);
+    recording.device_taps = device;
+    NullHost host;
+    gguf::DrafterSource source(recording, host);
+    Session session(engine, {kStopA, kStopB});
+    session.SetObserver(&source);
+    gguf::SpecDecoder decoder(session, &source, gguf::StepConfig{4, kVocab});
+    session.Prefill(prompt, {});
+    auto sampler = s::SamplerState(Config(false));
+    const auto first = decoder.Step(6, sampler, {});
+    for (const auto& pick : first.selections)
+      sampler.Accept(static_cast<s::TokenId>(pick.token));
+    Require(recording.length == prompt.ids.size() && source.HeldRows() > 0,
+            "draft prefix committed and verification rows held");
+    recording.fail_next_append = true;
+    RequireThrows([&] { (void)decoder.Step(6, sampler, {}); },
+                  "injected draft append failure", "held rows fail to commit");
+    Require(!decoder.HasPending() && !session.Length() && !recording.length &&
+                !source.HeldRows(),
+            "a failed draft append invalidates both caches");
+    Require(session.Prefill(prompt, {}).reused == 0,
+            "the repeated prompt starts cold after a draft failure");
+    auto retry = s::SamplerState(Config(false));
+    Require(decoder.Step(6, retry, {}).draft_accepted_tokens == 4,
+            "drafting resumes on the repeated prompt");
+  }
+}
+
 void TestRequestEosPolicy() {
   ScriptEngine engine(256);
   Session session(engine, {kStopA, kStopB});
@@ -1393,6 +1447,7 @@ int main() {
     TestVerificationWidth();
     TestSpeculation();
     TestVerifyRound();  // M4 (verify)
+    TestDraftAppendFailure();
     TestRequestEosPolicy();
     TestVerificationReadout();
     TestSessionBlocks();

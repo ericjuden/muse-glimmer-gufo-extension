@@ -1,0 +1,18 @@
+[
+  {
+    "name": "explain",
+    "prompt": "Explain why bread crust goes soft in a sealed bag. Write three sentences for a curious home baker, including one practical suggestion."
+  },
+  {
+    "name": "python",
+    "prompt": "Write a Python function first_duplicate(items) that returns the first value encountered twice in a list of strings, or None if there is none. Include two assertions. Return only code."
+  },
+  {
+    "name": "extract",
+    "prompt": "Return a JSON array, without commentary, for these orders. Include the fields id (string), units (integer), and shipped (boolean). A31: 6 units sent. B19: 12 units queued. C54: 3 units sent. R08: 4 units queued."
+  },
+  {
+    "name": "translate",
+    "prompt": "Translate into French, keeping the date and time unambiguous. Return only the translation. The night train to Vienna leaves platform seven at 23:40 on 3 March. The dining car closes shortly after departure, but the conductor can bring breakfast to your compartment."
+  }
+]

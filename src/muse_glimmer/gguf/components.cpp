@@ -324,8 +324,9 @@ Components Discover(const ComponentRequest& request) {
     }
     return FindBeside(directory, kind, main);
   };
-  result.dflash =
-      companion(request.dflash, FileKind::kDrafter, "--muse-dflash");
+  if (request.discover_dflash)
+    result.dflash =
+        companion(request.dflash, FileKind::kDrafter, "--muse-dflash");
   result.mmproj =
       companion(request.mmproj, FileKind::kProjector, "--muse-mmproj");
   if (result.mmproj && ReadHeader(*result.mmproj).projector15 !=

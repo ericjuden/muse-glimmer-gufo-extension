@@ -30,9 +30,11 @@ public:
   // the template wrote it. Returns the final prompt: ids with the placeholders
   // expanded to the image token count and one embedding row per image token
   // (FP32, width 6656, ascending index into the returned ids). Throws
-  // std::invalid_argument for an image that cannot be used.
+  // std::invalid_argument for an image that cannot be used. Check the
+  // expanded prompt against the context limit before loading the tower.
   virtual Prompt Prepare(const gufo::ext::ChatRequest& request,
-                         std::span<const std::int32_t> rendered) const = 0;
+                         std::span<const std::int32_t> rendered,
+                         std::size_t context) const = 0;
 };
 
 // Package P6 defines this. Returns null (and sets `*error` when non-null)

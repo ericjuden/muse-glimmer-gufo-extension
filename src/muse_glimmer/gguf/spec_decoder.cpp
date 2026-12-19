@@ -97,7 +97,15 @@ StepOutput SpecDecoder::Step(std::size_t max_tokens, s::SamplerState& sampler,
     const std::int32_t anchor = *pending_;
     std::vector<std::int32_t> block{anchor};
     if (n > 0) {
-      auto drafts = drafter_->Propose(anchor, length, n);
+      std::vector<std::int32_t> drafts;
+      try {
+        drafts = drafter_->Propose(anchor, length, n);
+      } catch (...) {
+        // Propose may have consumed held taps before a draft KV append
+        // failed. The target prefix is then unsafe to reuse on its own.
+        session_.Reset();
+        throw;
+      }
       if (drafts.size() > n)
         drafts.resize(n);
       block.insert(block.end(), drafts.begin(), drafts.end());

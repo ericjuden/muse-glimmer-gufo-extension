@@ -40,8 +40,8 @@ struct DraftSettings {
   bool drafter_required = false;
 };
 
-// `muse_draft_max`: --muse-draft-max. `explicit_drafter`: --muse-dflash given.
-// `drafter_found`: a drafter file exists (given or beside the model).
+// Validate the request before discovering companions. A zero limit skips both
+// the explicit drafter path and the search for one beside the model.
 //
 // Rules (docs/RUNNER.md):
 //  - the host's mtp and dspark backends are refused: this model has only
@@ -53,9 +53,9 @@ struct DraftSettings {
 //  - else 4 when a drafter is present, and 0 when none is;
 //  - a requested drafting (backend dflash2, --muse-dflash, or a draft maximum
 //    above 0 given explicitly) without a drafter is an error.
-inline DraftSettings ResolveDraft(const gufo::ext::TextSpeculativeConfig& host,
-                                  std::optional<std::int64_t> muse_draft_max,
-                                  bool explicit_drafter, bool drafter_found) {
+inline std::uint32_t RequestedDraftTokens(
+    const gufo::ext::TextSpeculativeConfig& host,
+    std::optional<std::int64_t> muse_draft_max) {
   using Backend = gufo::ext::TextSpeculativeBackend;
   if (host.backend == Backend::kMtp || host.backend == Backend::kDSpark)
     throw std::invalid_argument(
@@ -71,20 +71,26 @@ inline DraftSettings ResolveDraft(const gufo::ext::TextSpeculativeConfig& host,
     throw std::invalid_argument("--muse-draft-max must be between 0 and " +
                                 std::to_string(kMaxDraftTokens) + ", not " +
                                 std::to_string(*muse_draft_max));
-  DraftSettings settings;
   // kDisabled alone also means the host left drafting up to the provider.
   if (host.off)
-    return settings;
-  const bool host_wants = host.backend == Backend::kDFlash;
-  std::uint32_t wanted = kDefaultDraftTokens;
+    return 0;
   if (muse_draft_max)
-    wanted = static_cast<std::uint32_t>(*muse_draft_max);
-  else if (host_wants)
-    wanted = std::min<std::uint32_t>(host.max_draft_tokens, kMaxDraftTokens);
+    return static_cast<std::uint32_t>(*muse_draft_max);
+  if (host.backend == Backend::kDFlash)
+    return std::min<std::uint32_t>(host.max_draft_tokens, kMaxDraftTokens);
+  return kDefaultDraftTokens;
+}
+
+inline DraftSettings ResolveDraft(const gufo::ext::TextSpeculativeConfig& host,
+                                  std::optional<std::int64_t> muse_draft_max,
+                                  bool explicit_drafter, bool drafter_found) {
+  const auto wanted = RequestedDraftTokens(host, muse_draft_max);
+  DraftSettings settings;
   if (wanted == 0)
     return settings;  // off: nothing is required, nothing is loaded
   settings.drafter_required =
-      host_wants || explicit_drafter || muse_draft_max.has_value();
+      host.backend == gufo::ext::TextSpeculativeBackend::kDFlash ||
+      explicit_drafter || muse_draft_max.has_value();
   if (!drafter_found) {
     if (settings.drafter_required)
       throw std::invalid_argument(

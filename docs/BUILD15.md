@@ -32,7 +32,11 @@ on Linux. Gufo's [checked derivation](https://github.com/gufo-org/gufo/blob/cf78
 supplies the [source build dependencies](https://github.com/gufo-org/gufo/blob/cf7817596813de7c2e56d99425ed2d23a176a3ed/docs/install/source.md),
 including GCC 16.2, ROCm 10.1 and Rust for the host (1.89+).
 The following uses a fresh checkout in place of the cached development
-environment used for the runs. The first patch includes two commits.
+environment used for the runs. Both CLI patches include two commits.
+The last commit below adds an optional [benchmark setup improvement](https://github.com/gufo-org/gufo/pull/2195).
+It avoids unnecessary tokenization when constructing long synthetic
+prompts for `gufo bench`. It has no effect on generation. Omit the
+last commit if you only need the two CLI fixes.
 
 ```bash
 set -e
@@ -41,12 +45,14 @@ work=$(mktemp -d)
 export B="$work/build"
 git clone --filter=blob:none --no-checkout https://github.com/gufo-org/gufo.git "$work/gufo"
 cd "$work/gufo"
-git fetch origin refs/pull/2190/head refs/pull/2191/head
+git fetch origin refs/pull/2190/head refs/pull/2191/head refs/pull/2195/head
 git checkout --detach cf7817596813de7c2e56d99425ed2d23a176a3ed
 git cherry-pick --no-commit \
   3d0e8afcac6e45aacfcd3dd7963c5b0526cf7f34 \
   48352155c364cbdf79b15717eeb865777cda04b5 \
-  fe67b2e60f89461fca2464b04cb0ae0d55ee5aca
+  fe67b2e60f89461fca2464b04cb0ae0d55ee5aca \
+  54cce91b189524eb00efadb4d8f9a3e2277e15be \
+  00f087caeb7a4871f730c586869954ac418155c9
 nix develop .#checked
 ```
 

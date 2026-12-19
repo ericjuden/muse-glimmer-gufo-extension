@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -19,13 +20,12 @@
 #include "geometry.hpp"
 #include "image.hpp"
 #include "image_prompt.hpp"
-#include "vision.hpp"
 
 namespace muse_glimmer::vision {
 
 class TowerImageHook final : public ImageHook {
 public:
-  using MakeTower = std::function<std::unique_ptr<DeviceVisionEncoder>()>;
+  using MakeTower = std::function<std::unique_ptr<ImageEncoder>()>;
 
   TowerImageHook(ImageProcessorConfig processor, VisionGeometry geometry,
                  MakeTower make_tower)
@@ -42,21 +42,37 @@ public:
   }
 
   Prompt Prepare(const gufo::ext::ChatRequest& request,
-                 std::span<const std::int32_t> rendered) const override {
+                 std::span<const std::int32_t> rendered,
+                 std::size_t context) const override {
+    // Each image replaces one placeholder with N patch tokens and two
+    // framing tokens. Stop as soon as the prompt cannot fit, before
+    // loading the persistent tower or encoding any part of the request.
+    const auto too_long = [context] {
+      return std::invalid_argument(
+          "Muse-Glimmer image prompt exceeds the configured context of " +
+          std::to_string(context) + " tokens");
+    };
+    if (rendered.size() > context)
+      throw too_long();
+    std::size_t remaining = context - rendered.size();
     // Images in the order the template renders them: messages in order, each
     // message's images in order (the tokenizer requires ascending offsets).
     std::vector<PreparedImage> images;
+    std::vector<std::size_t> tokens;
     for (const auto& message : request.messages)
       for (const auto& part : message.images) {
+        if (remaining < 2)
+          throw too_long();
         if (!part.bytes || part.bytes->empty())
           throw std::invalid_argument(
               "Muse-Glimmer: an image part has no bytes");
         images.push_back(PrepareEncodedImage(*part.bytes, processor_));
+        const auto n = images.back().image_tokens(processor_.merge);
+        if (n >= remaining)
+          throw too_long();
+        remaining -= n + 1;
+        tokens.push_back(n);
       }
-    std::vector<std::size_t> tokens;
-    tokens.reserve(images.size());
-    for (const auto& image : images)
-      tokens.push_back(image.image_tokens(processor_.merge));
     auto expanded = ExpandImagePlaceholders(rendered, tokens);
 
     Prompt prompt;
@@ -88,7 +104,7 @@ private:
   // The tower (about 3.8 GB BF16) is created on the first image request, so
   // text-only use never holds it. One image at a time.
   mutable std::mutex mutex_;
-  mutable std::unique_ptr<DeviceVisionEncoder> encoder_;
+  mutable std::unique_ptr<ImageEncoder> encoder_;
 };
 
 }  // namespace muse_glimmer::vision

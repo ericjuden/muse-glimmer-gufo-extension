@@ -16,11 +16,13 @@
 #include <gufo/ext/image.hpp>
 #include <gufo/ext/json.hpp>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "muse_glimmer/vision/image_prompt.hpp"
+#include "muse_glimmer/vision/tower_hook.hpp"
 #include "muse_glimmer/vision/weights.hpp"
 #include "test_support.hpp"
 
@@ -334,6 +336,65 @@ void Prompt(t::Checker& check) {
       "slice outside the prompt");
 }
 
+void ImageRequestRecovery(const fs::path& dir, t::Checker& check) {
+  // Count tower loads and encodes without allocating any device resources.
+  struct Encoder final : v::ImageEncoder {
+    explicit Encoder(int& count) : calls(count) {}
+    v::ImageFeatures Encode(const v::PreparedImage& image) override {
+      ++calls;
+      const auto n = image.image_tokens();
+      return {n, 1, std::vector<float>(n, 1.F)};
+    }
+    std::size_t ResidentBytes() const override { return 0; }
+    int& calls;
+  };
+  v::VisionGeometry geometry;
+  geometry.full_layer.assign(geometry.layers, false);
+  geometry.text_hidden = 1;
+  int loads = 0, calls = 0;
+  v::TowerImageHook hook({}, geometry, [&] {
+    ++loads;
+    return std::make_unique<Encoder>(calls);
+  });
+  using Bytes = std::vector<std::uint8_t>;
+  const auto image =
+      std::make_shared<const Bytes>(t::ReadBytes(dir / "rgba_64x96.png"));
+  const auto n = v::PrepareEncodedImage(*image).image_tokens();
+  gufo::ext::ChatRequest request;
+  auto& images = request.messages.emplace_back().images;
+  images.push_back({0, image});
+  const std::vector<std::int32_t> one{1, v::kPatchId, 2};
+  const std::vector<std::int32_t> two{1, v::kPatchId, v::kPatchId, 2};
+  const auto limit = one.size() + n + 1;
+  auto refused = [&](const auto& rendered, std::size_t context) {
+    try {
+      (void)hook.Prepare(request, rendered, context);
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  check.Expect(refused(one, one.size() - 1), "rendered prompt too long");
+  check.Expect(refused(one, limit - 1), "expanded image one token over");
+  check.Expect(refused(two, 2 * limit), "extra image placeholder");
+  images.push_back({0, image});
+  check.Expect(refused(two, two.size() + 2 * n + 1),
+               "combined images one token over");
+  images.pop_back();
+  check.Expect(loads == 0 && calls == 0, "rejected requests kept tower cold");
+
+  const auto first = hook.Prepare(request, one, limit);
+  check.Expect(first.ids.size() == limit && first.rows.size() == n,
+               "image prompt at context limit");
+  images.front().bytes = std::make_shared<const Bytes>(Bytes{1, 2, 3});
+  check.Expect(refused(one, limit), "invalid image on a warm tower");
+  images.front().bytes = image;
+  const auto again = hook.Prepare(request, one, limit);
+  check.Expect(loads == 1 && calls == 2 && again.ids == first.ids &&
+                   again.rows.size() == n,
+               "valid request after rejection reuses the same tower");
+}
+
 void Refusals(const v::ImageProcessorConfig& config, t::Checker& check) {
   const std::vector<std::uint8_t> junk = {1, 2, 3, 4, 5, 6, 7, 8};
   check.ExpectThrows([&] { (void)v::PrepareEncodedImage(junk, config); },
@@ -366,6 +427,7 @@ int main(int argc, char** argv) {
     Cases(dir, config, check);
     ProcessorConfig(fixtures, check);
     Prompt(check);
+    ImageRequestRecovery(dir, check);
     Refusals(config, check);
     return check.Finish("muse_glimmer.image");
   } catch (const std::exception& e) {

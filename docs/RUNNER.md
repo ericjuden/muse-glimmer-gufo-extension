@@ -109,10 +109,8 @@ arithmetic for the same rows. The diagnostic probe still accepts
 2. **Tool calls are refused.** A request with `tools`, a tool message or an
    assistant tool call is refused with "Muse-Glimmer does not support tool
    calling in this release".
-3. **Reasoning-channel text is returned unsplit.** The model's channel markup
-   (its `<|start|>`/`<|message|>` protocol tokens) is decoded as ordinary
-   text; Gufo's reasoning splitter looks for `<think>` and does not see it, so
-   channel content appears in the reply.
+3. **1.0 replies include channel markup.** The 1.5 provider supplies
+   [separate delimiters](#template-and-reasoning-control) for chat requests.
 
 Also (this provider): no speculative decoding, no YaRN, one session, whole-prompt prefill
 (cancellation is checked between 1024-token chunks and between decode tokens).
@@ -168,8 +166,11 @@ For both 1.0 and 1.5, use `--muse-draft-max 0` to disable drafting across
 all commands. Gufo's server forwards an explicit `--speculative off` through
 `TextSpeculativeConfig::off`. At [Gufo cf78175](https://github.com/gufo-org/gufo/blob/cf78175/src/cli/dispatch/src/draft.rs#L154-L161),
 `prompt`, `chat` and `bench` collapse that flag to an empty backend, leaving
-automatic drafting enabled when a drafter is present. Component paths and
-draft limits are still validated when drafting is off.
+automatic drafting enabled when a drafter is present.
+[Gufo #2191](https://github.com/gufo-org/gufo/pull/2191) forwards the
+explicit choice. With drafting disabled the provider skips locating the
+assistant, including any explicit path. It still validates draft limits,
+the backend and the paths of the other components.
 
 The host's `mtp` and `dspark` backends and `--min-draft-tokens` other than 1
 are refused. The size of one block is 16 rows: the anchor and at most 15
@@ -252,20 +253,48 @@ refusal names the reason.
 
 ### Template and reasoning control
 
-The chat template is the string in the main GGUF (`tokenizer.chat_template`),
-rendered by the same MiniJinja bridge; the tokenizer files come from the
-tokenizer component. The BOS id and the two stop ids (200001, 200008) come
-from the GGUF (`bos_token_id`, `eos_token_id`, `eot_token_id`). It is **not**
-byte-identical to the official `chat_template.jinja` (docs/MODEL-CONTRACTS.md,
-"GGUF chat template"): it is an older revision, minified, without the system-prompt
-"Reasoning effort" normalisation and without the `response_format` sentence; the other
-20 chat goldens render identically through both (`muse_glimmer.chat_template_gguf`). Reasoning effort maps to the template's
-`reasoning_strength`: minimal and low to `low`, medium to `medium`, high,
-xhigh and max to `high`; thinking off to `low`; no request leaves the
-template's default (`high`). The reasoning channel is not split from the
-content in this release (the 0.1.0 disclosure stands): its markup is the
-model's `to=self` channel, not `<think>`, and no recorded markup of the
-quantized model exists yet to test a splitter against.
+MiniJinja renders the chat template embedded in the main GGUF
+(`tokenizer.chat_template`). The tokenizer component supplies the vocabulary.
+The GGUF supplies the BOS and stop IDs (`bos_token_id`, `eos_token_id`,
+`eot_token_id`). Both the BF16 and GGUF providers use this effort mapping.
+
+| Request | 1.5 `reasoning_effort` | 1.0 `reasoning_strength` |
+| --- | --- | --- |
+| Default | xhigh | high |
+| Thinking off, minimal or low | low | low |
+| Medium | medium | medium |
+| High | high | high |
+| Xhigh or max | xhigh | high |
+
+For 1.5, the [template fixtures](../tests/fixtures/chat_goldens_15.json)
+render strengths 8, 32, 256 and 512 respectively for low through xhigh.
+These are prompt values. They do not set a generation token limit.
+The [1.0 GGUF template](MODEL-CONTRACTS.md#gguf-chat-template-release-030-written-by-package-q5)
+is an older revision. It omits system-prompt effort normalization and
+the `response_format` sentence. The other 20 chat fixtures match.
+
+Gufo's unpatched [prompt and chat runner](https://github.com/gufo-org/gufo/blob/cf7817596813de7c2e56d99425ed2d23a176a3ed/src/cli/runner_cli.cpp#L159-L173)
+forwards the thinking switch alone. `--think off` selects low effort,
+which can still produce reasoning. A requested `--reasoning-effort`
+leaves the template at its default. To choose another effort, send
+`reasoning_effort` in a chat completion request or use a
+[host with #2190](BUILD15.md). That patch also forwards
+`--preserve-thinking`. Raw prompts bypass the template.
+
+For 1.5 chat completions, the assistant initially addresses either itself
+or the user. The [recipient parser](../src/muse_glimmer/recipient.hpp)
+waits for that first header, including when it spans several tokens.
+A direct answer starts after the user header. For a self-addressed message,
+Gufo's streaming and buffered parsers split off the reasoning at the
+self-to-user transition. The token sequence and sampling decisions stay
+unchanged. A generation cut short during reasoning can have an empty
+answer. Terminal output and raw prompts can include control text.
+
+The two headers start with the same token, so the host cannot use that
+token to enforce an isolated reasoning budget. A 1.5 request specifying
+a reasoning token budget returns an error. Use `reasoning_effort` plus
+a limit on the whole completion. For 1.0 the channel framing remains in
+the reply.
 
 ### Limits of this provider
 

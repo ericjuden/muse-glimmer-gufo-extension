@@ -71,6 +71,7 @@ struct ComponentRequest {
   std::optional<std::string> dflash;
   std::optional<std::string> mmproj;
   std::optional<std::string> tokenizer;
+  bool discover_dflash = true;  // false skips explicit and bundled drafters
 };
 
 // What a GGUF file is, from its header alone.
