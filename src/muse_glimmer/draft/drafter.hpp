@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,14 @@ public:
   // when the context limit is exceeded.
   virtual void AppendContext(std::span<const float> tap_rows,
                              std::uint32_t first_position) = 0;
+
+  // Optional verification shortcut. The engine can write into idle context
+  // scratch after Propose. AppendDeviceContext consumes a prefix of those
+  // rows before the next AppendContext or Propose can reuse the scratch.
+  virtual DeviceTapBuffer BorrowTaps(Engine&, std::size_t) { return {}; }
+  virtual void AppendDeviceContext(std::size_t, std::uint32_t) {
+    throw std::logic_error("DFlash drafter has no device tap buffer");
+  }
 
   // Drops the context of positions >= n (n <= context length).
   virtual void Truncate(std::uint32_t n) = 0;

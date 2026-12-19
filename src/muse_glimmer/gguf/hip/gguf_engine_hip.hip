@@ -12,6 +12,7 @@
 #include <hip/hip_runtime.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -76,6 +77,7 @@ struct GgufEngine::Impl {
       attention, mlp_gate, mlp_up;
   native::DeviceBuffer kept, head_in, head_norm, head_out, head_ids;
   w4a8::Workspace int8_input;
+  bool uniform_q4 = false;  // All target matrices passed the device scan.
   native::DeviceBuffer q8k_input;  // emulate_q8k_activations only
   // Fast prefill (options.prefill == kFast only): its plan, scratch and
   // hipBLASLt route, and whether the chunk being computed takes it.
@@ -142,13 +144,17 @@ struct GgufEngine::Impl {
     report.claim =
         plan::PlanMemory(t, files.weight_bytes, context, options.kv_fp32,
                          options.keep_all_rows, options.q4_kv);
+    const bool check_uniform = w4a8::IsUniformCandidate(files);
     if (options.w4a8) {
       if (options.prefill == PrefillRoute::kFast ||
           options.emulate_q8k_activations)
         throw std::invalid_argument(
             "Muse-Glimmer W4A8 cannot combine with fast prefill or Q8_K "
             "emulation");
-      w4a8::RequireTarget(files);
+      if (!check_uniform)
+        throw std::invalid_argument(
+            "Muse-Glimmer W4A8 requires a complete 1.5 target with all "
+            "matrices in Q4_K");
       report.claim.activations += w4a8::Workspace::kBytes;
     }
     if (options.prefill == PrefillRoute::kFast) {
@@ -179,12 +185,20 @@ struct GgufEngine::Impl {
     });
     try {
       model = std::make_unique<GgufDeviceModel>(files, options.log);
-      if (options.w4a8) {
+      if (check_uniform) {
         std::vector<GgufDeviceTensor> matrices;
         for (const auto& weight : files.tensors)
           if (!IsVectorRole(weight.role))
             matrices.push_back(model->Get(weight.role, weight.layer));
-        w4a8::ValidateWeights(matrices, stream);
+        uniform_q4 = w4a8::HasUniformGroups(matrices, stream);
+        if (!uniform_q4 && options.w4a8)
+          throw std::invalid_argument(
+              "Muse-Glimmer W4A8 requires finite uniform Q4_K groups with "
+              "unit scale factors");
+        Log(uniform_q4 ? "Muse-Glimmer GGUF: verified uniform 1.5 Q4_K groups"
+                       : "Muse-Glimmer GGUF: using generic Q4_K kernels");
+      }
+      if (options.w4a8) {
         int8_input.Allocate(stream);
         Log("Muse-Glimmer GGUF: W4A8 enabled for target projections and head");
       }
@@ -366,7 +380,8 @@ struct GgufEngine::Impl {
       if (options.narrow_rows)
         gguf_ops::KQuantMatmul(
             w.type, w.data, in, out, w.rows, w.cols, rows,
-            gguf_ops::MatmulRoute{false, true, options.grouped}, stream);
+            gguf_ops::MatmulRoute{false, true, options.grouped, uniform_q4},
+            stream);
       else
         gguf_ops::KQuantMatmul(w.type, w.data, in, out, w.rows, w.cols,
                                padded_rows, options.grouped, stream);
@@ -394,7 +409,8 @@ struct GgufEngine::Impl {
     Project(w, in, out, rows, padded_rows);
   }
 
-  void Layer(std::size_t l, const plan::Chunk& c) {
+  void Layer(std::size_t l, const plan::Chunk& c, float* tap = nullptr,
+             std::size_t tap_stride = 0) {
     const auto L = static_cast<int>(l);
     const auto& m = *model;
     const auto rows = c.rows;
@@ -417,26 +433,37 @@ struct GgufEngine::Impl {
               padded);
     ProjectAs(S::kProductGate, m.Get(GgufRole::kAttnGate, L), F(norm), F(gate),
               rows, padded);
-    {
+    if (t.head_dim == 128 && t.heads == 32 && t.kv_heads == 2 &&
+        !options.kv_fp32 && !Packed(l)) {
       auto timed = profiler.Time(S::kNorms);
-      gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
-                            t.heads, t.head_dim, QW(), eps, stream);
-      gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
-                            t.kv_heads, t.head_dim, KW(), eps, stream);
-    }
-    if (t.UsesRope(l)) {
-      auto timed = profiler.Time(S::kRope);
-      gguf_ops::RopeNorm(F(q), F(k), rows, t.heads, t.kv_heads, t.head_dim,
-                         c.start, F(cos_table), F(sin_table), stream);
-    }
-    {
-      auto timed = profiler.Time(S::kKvWrite);
-      if (Packed(l))
-        gguf_ops::WriteGlobalKv(F(k), F(v), keys[l].data(), values[l].data(),
-                                rows, c.start, stream);
-      else
-        gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
-                          KW(), c.start, options.kv_fp32, stream);
+      gguf_ops::PrepareHeads128(F(q), F(k), F(v),
+                                m.Get(GgufRole::kAttnQNorm, L).f32(),
+                                m.Get(GgufRole::kAttnKNorm, L).f32(),
+                                keys[l].data(), values[l].data(), rows, c.start,
+                                eps, t.UsesRope(l) ? F(cos_table) : nullptr,
+                                t.UsesRope(l) ? F(sin_table) : nullptr, stream);
+    } else {
+      {
+        auto timed = profiler.Time(S::kNorms);
+        gguf_ops::HeadRmsNorm(F(q), m.Get(GgufRole::kAttnQNorm, L).f32(), rows,
+                              t.heads, t.head_dim, QW(), eps, stream);
+        gguf_ops::HeadRmsNorm(F(k), m.Get(GgufRole::kAttnKNorm, L).f32(), rows,
+                              t.kv_heads, t.head_dim, KW(), eps, stream);
+      }
+      if (t.UsesRope(l)) {
+        auto timed = profiler.Time(S::kRope);
+        gguf_ops::RopeNorm(F(q), F(k), rows, t.heads, t.kv_heads, t.head_dim,
+                           c.start, F(cos_table), F(sin_table), stream);
+      }
+      {
+        auto timed = profiler.Time(S::kKvWrite);
+        if (Packed(l))
+          gguf_ops::WriteGlobalKv(F(k), F(v), keys[l].data(), values[l].data(),
+                                  rows, c.start, stream);
+        else
+          gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
+                            KW(), c.start, options.kv_fp32, stream);
+      }
     }
     {
       auto timed = profiler.Time(S::kAttention);
@@ -490,7 +517,7 @@ struct GgufEngine::Impl {
     {
       auto timed = profiler.Time(S::kNorms);
       gguf_ops::PostNormAdd(F(branch), m.Get(GgufRole::kPostFfwNorm, L).f32(),
-                            F(x), rows, H(), post, stream);
+                            F(x), rows, H(), post, stream, tap, tap_stride);
     }
   }
 
@@ -559,6 +586,12 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer tap layer outside the model");
     if (opts.taps.Any() && !taps)
       throw std::invalid_argument("Muse-Glimmer taps requested without output");
+    float* const device = taps ? taps->device.data : nullptr;
+    const auto stride =
+        static_cast<std::size_t>(std::popcount(opts.taps.layer_mask)) * H();
+    if (device && (!stride || opts.taps.rows != TapRows::kAll ||
+                   taps->device.elements != n * stride))
+      throw std::invalid_argument("Muse-Glimmer invalid device tap layout");
     if (!n)
       return;
     const bool profiled = Profiling();  // M4: the verify forward's time
@@ -580,7 +613,7 @@ struct GgufEngine::Impl {
       taps->hidden = H();
       taps->layers.clear();
       for (std::size_t l = 0; l < t.layers; ++l)
-        if (opts.taps.Wants(l))
+        if (!device && opts.taps.Wants(l))
           taps->layers.push_back({l, std::vector<float>(taps->rows * H())});
     }
     rows_valid = false;
@@ -611,6 +644,12 @@ struct GgufEngine::Impl {
       }
       std::size_t tap_index = 0;
       for (std::size_t l = 0; l < t.layers; ++l) {
+        if (device && opts.taps.Wants(l)) {
+          // The post-FFN residual is already in registers. Store directly
+          // into the drafter's [row][tap][hidden] features.
+          Layer(l, c, device + c.begin * stride + tap_index++ * H(), stride);
+          continue;
+        }
         Layer(l, c);
         if (!opts.taps.Wants(l))
           continue;
@@ -889,7 +928,17 @@ void GgufEngine::Reset() {
 }
 void GgufEngine::Append(std::span<const std::int32_t> ids,
                         const AppendOptions& options, TapOutput* taps) {
-  impl_->Append(ids, options, taps);
+  if (!taps || !taps->device.data)
+    return impl_->Append(ids, options, taps);
+  // The drafter reuses this buffer on its own stream. Release it once
+  // per verification block, including when a later layer fails to launch.
+  try {
+    impl_->Append(ids, options, taps);
+  } catch (...) {
+    (void)hipStreamSynchronize(impl_->stream);
+    throw;
+  }
+  Synchronize();
 }
 void GgufEngine::Truncate(std::size_t n) {
   impl_->Truncate(n);

@@ -36,11 +36,21 @@ struct TapLayer {
   std::vector<float> values;
 };
 
-// Filled by Append in ascending layer order, one entry per requested layer.
+// Optional device destination for kAll taps. Only offered by an observer
+// paired with a compatible engine. Append writes [row][layer][hidden] in
+// ascending layer order and releases the loan before returning.
+struct DeviceTapBuffer {
+  float* data = nullptr;
+  std::size_t elements = 0;
+};
+
+// Filled by Append in ascending layer order, one entry per requested layer
+// unless the caller supplied device storage, in which case layers stays empty.
 struct TapOutput {
   std::size_t rows = 0;    // 1 for TapRows::kLast, else the appended count
   std::size_t hidden = 0;  // row width
   std::vector<TapLayer> layers;
+  DeviceTapBuffer device;
 };
 
 // Replaces the input row of one appended token: the FP32 `row` (width hidden)

@@ -40,6 +40,7 @@ public:
   DrafterSource(Drafter& drafter, DraftHost& host);
 
   std::uint64_t WantedLayers() const override;
+  DeviceTapBuffer BorrowTaps(Engine& engine, std::size_t rows) override;
   void OnRows(std::size_t first_position, const TapOutput& taps) override;
   void OnTruncate(std::size_t n) override;
   std::uint32_t MaxProposals() const override;
@@ -58,6 +59,7 @@ private:
   // Packed rows [row][5][hidden] of positions held_first_ ..
   // held_first_ + held_rows_ - 1, not yet given to the drafter.
   std::vector<float> held_;
+  bool held_device_ = false;
   std::size_t held_first_ = 0;
   std::size_t held_rows_ = 0;
   std::size_t hidden_ = 0;

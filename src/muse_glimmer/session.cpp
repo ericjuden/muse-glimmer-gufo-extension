@@ -166,8 +166,10 @@ std::vector<float> Session::AppendBlock(std::span<const std::int32_t> ids,
   try {
     AppendOptions options;
     TapOutput taps;
-    if (observer_)
+    if (observer_) {
       options.taps = {observer_->WantedLayers(), TapRows::kAll};
+      taps.device = observer_->BorrowTaps(engine_, ids.size());
+    }
     engine_.Append(ids, options, observer_ ? &taps : nullptr);
     if (predictions.size() != ids.size() ||
         !engine_.TryArgmaxRows(predictions, valid_vocab))

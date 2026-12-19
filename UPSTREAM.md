@@ -86,7 +86,11 @@ Adapted files, all by the same author:
   declarations of `kernels/ops/gemm.hpp` they need and
   `src/runtime/quant/ggml_dequant.{hpp,cpp}`. The extension keeps F32, Q4_K,
   Q5_K, Q6_K and Q8_0 in the namespace `muse_glimmer::gufo_kernels`.
-  The Q8_0 GEMV follows the batch kernel's reduction order.
+  The Q8_0 GEMV follows the batch kernel's reduction order. The extension
+  adds schedules for verified uniform Muse-Glimmer 1.5 Q4_K matrices.
+  A device scan rejects the shortcut unless every block has unit scale
+  factors and one common minimum factor. The FP32 schedules preserve the
+  donor's accumulation and reduction order.
 - `third_party/gufo-qwen-kernels/small_batch_rows_wave64.{hpp,hip}` uses
   the same Gufo revision's `src/families/qwen/kernels/small_batch_wave64.hip`
   and the Q6_K four-row shape from `verify_gemm_27b.hip`. The Q4_K

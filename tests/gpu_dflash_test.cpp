@@ -48,6 +48,7 @@
 //   --q4-kv          fractional 4-bit KV on global attention layers.
 //   --w4a8           dynamic INT8 activations on the 1.5 Q4_K target.
 //   --dump FILE      save prompt and generated IDs from --bench as safetensors.
+//   --bench-case NAME  select prose or toolcall for focused comparisons.
 //   --bench-max N    benchmark only 0 and N (1..15).
 //   --tokens N       new tokens per D1 run (default 64).
 //   --d2 report      print the D2 figure without gating on it (the ladder
@@ -58,6 +59,7 @@
 //   GUFO_MUSE_GLIMMER_Q4_REFERENCE).
 //
 // Package M4 (verify):
+//   --host-taps      replay served verification with the original host transfer
 //   --narrow on|off|both  the narrow launch widths (GgufEngineOptions and
 //                    HipDrafterOptions narrow_rows: 2 to 8 rows at widths 4
 //                    and 8). The gates run D1 and D2 with each route given
@@ -133,8 +135,10 @@ struct Args {
   bool bench = false;
   bool w4a8 = false;
   bool q4_kv = false;
+  bool host_taps = false;
   std::string dump;
   std::size_t bench_max = 0;
+  std::string bench_case;
   bool d2_gate = true;  // --d2 report: print the D2 figure without gating on it
   DraftEmbedding embedding = DraftEmbedding::kRaw;
   bool kv_fp32 = false;
@@ -162,6 +166,10 @@ Args Parse(int argc, char** argv) {
       a.w4a8 = true;
     } else if (arg == "--dump") {
       a.dump = value();
+    } else if (arg == "--bench-case") {
+      a.bench_case = value();
+      if (a.bench_case != "prose" && a.bench_case != "toolcall")
+        throw std::invalid_argument("--bench-case expects prose or toolcall");
     } else if (arg == "--bench-max") {
       const auto n = value();
       std::size_t used = 0;
@@ -190,6 +198,8 @@ Args Parse(int argc, char** argv) {
       a.d2_gate = v == "gate";
     } else if (arg == "--ref-dir") {
       a.ref_dir = value();
+    } else if (arg == "--host-taps") {
+      a.host_taps = true;
     } else if (arg == "--narrow") {
       const auto v = value();
       if (v == "on")
@@ -213,8 +223,8 @@ Args Parse(int argc, char** argv) {
       throw std::invalid_argument("unknown argument " + arg);
     }
   }
-  if ((!a.dump.empty() || a.bench_max) && !a.bench)
-    throw std::invalid_argument("--dump and --bench-max require --bench");
+  if ((!a.dump.empty() || a.bench_max || !a.bench_case.empty()) && !a.bench)
+    throw std::invalid_argument("--dump, --bench-case and --bench-max require --bench");
   return a;
 }
 
@@ -439,6 +449,7 @@ int Main(int argc, char** argv) {
   HipDrafterOptions draft_options;
   draft_options.context = engine->ContextLimit();
   draft_options.kv_fp32 = args.kv_fp32;
+  draft_options.device_taps = !args.host_taps;
   draft_options.embedding = args.embedding;
   draft_options.log = Log;
   draft_options.profile = profiled;
@@ -484,20 +495,21 @@ int Main(int argc, char** argv) {
 
   if (args.bench) {
     testing::SafetensorsWriter writer;
+    const auto limits = args.bench_max
+                            ? std::vector<std::size_t>{0, args.bench_max}
+                            : std::vector<std::size_t>{0, 3, 4, 8, 15};
     using Named = std::pair<const char*, const std::vector<std::int32_t>*>;
     for (const bool on : routes) {
       use_route(on);
       for (const auto& [name, ids] :
            {Named{"prose", &prose}, Named{"toolcall", &tool}}) {
+        if (!args.bench_case.empty() && args.bench_case != name)
+          continue;
         std::vector<std::int32_t> plain;
         const std::string key = std::string(on ? "narrow." : "wide.") + name;
         if (!args.dump.empty())
           writer.Ints("ids." + key, {ids->size()}, *ids);
-        for (const std::size_t max :
-             {std::size_t{0}, std::size_t{3}, std::size_t{4}, std::size_t{8},
-              std::size_t{15}}) {
-          if (args.bench_max && max && max != args.bench_max)
-            continue;
+        for (const auto max : limits) {
           const auto run = Generate(setup, *ids, max, 256, true);
           if (!args.dump.empty())
             writer.Ints("greedy." + key + "." + std::to_string(max),

@@ -42,10 +42,12 @@ void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
              std::size_t width, float eps, hipStream_t stream);
 
 // residual += RMSNorm(branch) * weight. Retain the intermediate FP32
-// rounding of the separate norm and add launches.
+// rounding of the separate norm and add launches. When supplied, tap also
+// receives the updated residual with tap_stride floats between rows.
 void PostNormAdd(const float* branch, const float* weight, float* residual,
                  std::size_t rows, std::size_t width, float eps,
-                 hipStream_t stream);
+                 hipStream_t stream, float* tap = nullptr,
+                 std::size_t tap_stride = 0);
 
 // The same per head of `dim` values, in place: values[row][head][dim] with
 // `row_stride` floats between rows; weight [dim].
@@ -59,6 +61,14 @@ void HeadRmsNorm(float* values, const float* weight, std::size_t rows,
 void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
               std::size_t k_heads, std::size_t dim, std::size_t start,
               const float* cosines, const float* sines, hipStream_t stream);
+
+// Official target geometry, binary16 cache. Normalize Q and K, rotate
+// both when tables are present and store the new K/V rows directly.
+void PrepareHeads128(float* q, const float* k, const float* v,
+                     const float* q_weight, const float* k_weight,
+                     void* k_cache, void* v_cache, std::size_t rows,
+                     std::size_t start, float eps, const float* cosines,
+                     const float* sines, hipStream_t stream);
 
 // Stores rows of k and v ([rows][width]) at positions start.. of the caches
 // (binary16, round to nearest even, or FP32).
@@ -147,6 +157,7 @@ struct MatmulRoute {
   bool gemv = false;     // one row through the single-row GEMV (not Q8_0)
   bool narrow = false;   // widths 4 and 8, plus 5 and 9 for Q4_K
   bool grouped = false;  // full 64-row spans as one four-group launch
+  bool uniform_q4 = false;  // 1.5 only, verified by the engine's load scan
 };
 
 // y [rows][m] = x [rows][k] x w^T through the launch MatmulRoute picks. x and

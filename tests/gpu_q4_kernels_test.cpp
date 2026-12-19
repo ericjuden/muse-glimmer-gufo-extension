@@ -507,15 +507,6 @@ void PostNormTest(std::size_t rows) {
               baseline, current);
 }
 
-template<typename F>
-void ExpectInvalid(F run, const std::string& what) {
-  try {
-    run();
-    Expect(false, what);
-  } catch (const std::invalid_argument&) {
-  }
-}
-
 void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
   constexpr std::size_t m = 16, n = 64;
   constexpr auto type = QuantType::kQ4_K;
@@ -545,8 +536,10 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
       y(n * m * sizeof(float));
   weights.Put(bytes.data(), bytes.size());
   const GgufDeviceTensor w{weights.data(), type, k, m, stride};
-  auto validate = [&] { w4a8::ValidateWeights(std::span(&w, 1), nullptr); };
-  validate();
+  auto uniform = [&] {
+    return w4a8::HasUniformGroups(std::span(&w, 1), nullptr);
+  };
+  Expect(uniform(), "rejected uniform Q4_K blocks");
 
   auto values = Input(n, k, 9753);
   // One scale exactly 1, with ties on both sides of zero. Also cover
@@ -558,6 +551,18 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     values[3 * k + j] *= 12.25F;
   }
   x.Put(values.data(), values.size() * sizeof(float));
+  for (std::size_t rows : {49, 64}) {
+    auto fp32 = [&](bool specialized) {
+      Hip(hipMemset(y.data(), 0xff, n * m * sizeof(float)),
+          "poison FP32 output");
+      gguf_ops::KQuantMatmul(
+          type, weights.data(), x.f(), y.f(), m, k, rows,
+          gguf_ops::MatmulRoute{false, true, true, specialized}, nullptr);
+      return y.Get<float>(rows * m);
+    };
+    Expect(SameBits(fp32(false), fp32(true)),
+           "uniform FP32 Q4_K differs at width " + std::to_string(rows));
+  }
   for (std::size_t r = 0; r < n; ++r) {
     auto* row = values.data() + r * k;
     float peak = 0;
@@ -616,24 +621,23 @@ void W4A8Shape(w4a8::Workspace& input, std::size_t k) {
     auto& byte = bytes[bytes.size() - 144 + offset];
     byte ^= 1;
     weights.Put(bytes.data(), bytes.size());
-    ExpectInvalid(validate, "accepted nonuniform last Q4_K block");
+    Expect(!uniform(), "accepted nonuniform last Q4_K block");
     byte ^= 1;
   }
 }
 
 int W4A8Test() {
   GgufFiles files;
-  auto require = [&] { w4a8::RequireTarget(files); };
-  ExpectInvalid(require, "accepted 1.0 target");
+  Expect(!w4a8::IsUniformCandidate(files), "accepted 1.0 target");
   files.config.train_context = gguf::kContext15;
   for (std::size_t i = 0; i < files.config.layers; ++i)
     files.config.sliding.push_back(i % 4 != 3);
   files.tensors.resize(418);
   for (auto& t : files.tensors)
     t.type = QuantType::kQ4_K;
-  require();
+  Expect(w4a8::IsUniformCandidate(files), "rejected 1.5 Q4_K target");
   files.tensors.back().type = QuantType::kQ5_K;
-  ExpectInvalid(require, "accepted mixed quantization");
+  Expect(!w4a8::IsUniformCandidate(files), "accepted mixed quantization");
   int devices = 0;
   if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
     std::cout << "SKIP  no HIP device\n";
@@ -723,14 +727,106 @@ int GlobalKvTest() {
   return failures ? 1 : 0;
 }
 
+void FusedHeadsTest(std::size_t rows, bool rotate) {
+  constexpr std::size_t start = 39;
+  constexpr float eps = 1e-5F;
+  const auto queries = Input(rows, 4096, 618);
+  const auto keys = Input(rows, 256, 309);
+  const auto values = Input(rows, 256, 844);
+  const auto qw = Input(1, 128, 387);
+  const auto kw = Input(1, 128, 782);
+  const auto cosines = Input(start + rows, 64, 483);
+  const auto sines = Input(start + rows, 64, 821);
+  Device q(rows * 4096 * 4), k(rows * 256 * 4), v(rows * 256 * 4), qweight(512),
+      kweight(512), kc((start + rows) * 512), vc((start + rows) * 512),
+      c(cosines.size() * 4), s(sines.size() * 4);
+  v.Put(values.data(), values.size() * 4);
+  qweight.Put(qw.data(), 512);
+  kweight.Put(kw.data(), 512);
+  c.Put(cosines.data(), cosines.size() * 4);
+  s.Put(sines.data(), sines.size() * 4);
+  const auto reset = [&] {
+    q.Put(queries.data(), queries.size() * 4);
+    k.Put(keys.data(), keys.size() * 4);
+    Hip(hipMemset(kc.data(), 0xa5, (start + rows) * 512), "clear key cache");
+    Hip(hipMemset(vc.data(), 0xa5, (start + rows) * 512), "clear value cache");
+  };
+  const auto separate = [&] {
+    gguf_ops::HeadRmsNorm(q.f(), qweight.f(), rows, 32, 128, 4096, eps,
+                          nullptr);
+    gguf_ops::HeadRmsNorm(k.f(), kweight.f(), rows, 2, 128, 256, eps, nullptr);
+    if (rotate)
+      gguf_ops::RopeNorm(q.f(), k.f(), rows, 32, 2, 128, start, c.f(), s.f(),
+                         nullptr);
+    gguf_ops::WriteKv(k.f(), v.f(), kc.data(), vc.data(), rows, 256, start,
+                      false, nullptr);
+  };
+  const auto fused = [&] {
+    gguf_ops::PrepareHeads128(q.f(), k.f(), v.f(), qweight.f(), kweight.f(),
+                              kc.data(), vc.data(), rows, start, eps,
+                              rotate ? c.f() : nullptr,
+                              rotate ? s.f() : nullptr, nullptr);
+  };
+  reset();
+  separate();
+  const auto expected = q.Get<float>(queries.size());
+  const auto k0 = kc.Get<std::uint16_t>((start + rows) * 256);
+  const auto v0 = vc.Get<std::uint16_t>((start + rows) * 256);
+  reset();
+  fused();
+  Expect(SameBits(expected, q.Get<float>(queries.size())), "fused query heads");
+  Expect(k0 == kc.Get<std::uint16_t>(k0.size()), "fused keys");
+  Expect(v0 == vc.Get<std::uint16_t>(v0.size()), "fused values");
+  const auto before = Milliseconds(separate);
+  const auto after = Milliseconds(fused);
+  std::printf("heads rows %2zu rotate %d: separate %.4f ms, fused %.4f ms\n",
+              rows, int(rotate), before, after);
+}
+
+// A 16-row verification block, including all five interleaved tap offsets.
+// The reference packs the original host readbacks as DrafterSource does.
+void DeviceTapTest() {
+  constexpr std::size_t rows = 16, width = 6656, count = rows * width;
+  constexpr std::size_t bytes = count * sizeof(float);
+  const auto weights = Input(1, width, 507);
+  Device branch(bytes), weight(width * sizeof(float)), residual(bytes),
+      taps(5 * bytes);
+  weight.Put(weights.data(), width * sizeof(float));
+  std::vector<float> packed(5 * count);
+  for (std::size_t layer = 0; layer < 5; ++layer) {
+    const auto x = Input(rows, width, 143 + layer);
+    const auto b = Input(rows, width, 46 + layer);
+    branch.Put(b.data(), bytes);
+    residual.Put(x.data(), bytes);
+    gguf_ops::PostNormAdd(branch.f(), weight.f(), residual.f(), rows, width,
+                          1e-8F, nullptr);
+    const auto host = residual.Get<float>(count);
+    for (std::size_t r = 0; r < rows; ++r)
+      std::copy_n(host.data() + r * width, width,
+                  packed.data() + (5 * r + layer) * width);
+    residual.Put(x.data(), bytes);
+    gguf_ops::PostNormAdd(branch.f(), weight.f(), residual.f(), rows, width,
+                          1e-8F, nullptr, taps.f() + layer * width, 5 * width);
+    Expect(SameBits(host, residual.Get<float>(count)),
+           "device tap changed the residual");
+  }
+  Expect(SameBits(packed, taps.Get<float>(packed.size())),
+         "device taps differ from the host-packed block");
+}
+
 int AttentionTest() {
   int devices = 0;
   if (hipGetDeviceCount(&devices) != hipSuccess || devices == 0) {
     std::cout << "SKIP  no HIP device\n";
     return 77;
   }
+  for (const std::size_t rows : {1, 4, 9, 16, 64}) {
+    FusedHeadsTest(rows, false);
+    FusedHeadsTest(rows, true);
+  }
   AttentionShape(false);
   AttentionShape(true);
+  DeviceTapTest();
   for (const auto rows : {1, 5, 9, 64})
     PostNormTest(rows);
   if (!failures)

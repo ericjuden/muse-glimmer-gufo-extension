@@ -2,7 +2,7 @@
 // MIT, third_party/gufo-qwen-kernels/LICENSE):
 //   src/families/qwen/kernels/small_batch_quant16_wave64.hip.
 // Changes for the Muse-Glimmer extension: Q6_K and Q8_0 instantiated besides
-// Q4_K and Q5_K (same template, same arguments); one output schedule for
+// Q4_K and Q5_K (same template, same arguments); one generic output schedule for
 // every shape (DistributedOutput false, the donor's choice for every shape
 // but the Qwen27B FFN and Q5_K ssm_out shapes, which Muse-Glimmer does not
 // have); one or four groups per launch (two and three are not instantiated:
@@ -64,6 +64,16 @@ void LaunchKQuantSixteenWave64(core::GgmlType type, const void* w,
       assert(false && "LaunchKQuantSixteenWave64: unsupported type");
       break;
   }
+}
+
+// A verified 1.5 target can decode one scale/minimum pair per block.
+// Use the distributed output schedule for a four-group prefill launch.
+void LaunchUniformQ4Wave64(const void* w, const float* x, float* y,
+                           std::size_t m, std::size_t k, hipStream_t stream) {
+  SmallBatchKQuantExactFp32GEMMKernel<8, 16, 6, core::GgmlType::kQ4_K, 1, 4,
+                                     4, true, 1, 64, 32, true, false, false,
+                                     true>
+      <<<((m + 47) / 48) * 4, 256, 0, stream>>>(w, x, y, m, k);
 }
 
 }  // namespace muse_glimmer::gufo_kernels

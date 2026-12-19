@@ -13,7 +13,8 @@
 //   muse_glimmer.gguf_kquant_cpu runs exactly this decode on the host;
 // - the ENGINE_ENABLE_HIP guard removed; `#pragma unroll` spelled
 //   MUSE_KQ_UNROLL so GCC compiles the header without warnings.
-// The decode arithmetic and every bit operation are unchanged.
+// - UniformQ4 skips redundant scale-field extraction after a complete
+//   scan of the Muse-Glimmer 1.5 target. Generic decoding is unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_QUANT_BLOCKS_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_QUANT_BLOCKS_HPP_
 
@@ -239,7 +240,7 @@ MUSE_KQ_FN void LoadQuantWords16(const std::uint8_t* __restrict__ src,
 
 /// Decodes the `sub16`-th 16-element sub-block of the row starting at `row`.
 /// `row` must point at the first block of the row for `type`.
-template<bool SharedScales = false>
+template<bool SharedScales = false, bool UniformQ4 = false>
 MUSE_KQ_FN void DecodeQuantSub16(core::GgmlType type,
                                  const void* __restrict__ row,
                                  std::size_t sub16, QuantSub16& out) noexcept {
@@ -268,7 +269,13 @@ MUSE_KQ_UNROLL
       }
       std::uint8_t sc = 0;
       std::uint8_t m = 0;
-      GetQKScaleMin<SharedScales>(sb32, blk.scales, sc, m);
+      // Muse-Glimmer 1.5 only, after scanning every block at upload.
+      if constexpr (UniformQ4) {
+        sc = 1;
+        m = blk.scales[4] & 63U;
+      } else {
+        GetQKScaleMin<SharedScales>(sb32, blk.scales, sc, m);
+      }
       out.scale = KqHalfToFloat(blk.d) * static_cast<float>(sc);
       out.offset = KqHalfToFloat(blk.dmin) * static_cast<float>(m);
       return;

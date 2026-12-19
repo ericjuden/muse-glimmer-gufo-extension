@@ -455,14 +455,22 @@ public:
       taps->layers.clear();
       // Every value of a row is its position (the drafter seam checks it).
       const std::size_t first = ids_.size() - ids.size();
-      for (std::size_t l = 0; l < kLayerCount; ++l)
-        if (options.taps.Wants(l)) {
-          std::vector<float> values(ids.size() * 4);
-          for (std::size_t r = 0; r < ids.size(); ++r)
-            std::fill_n(values.begin() + static_cast<long>(r * 4), 4,
-                        static_cast<float>(first + r));
-          taps->layers.push_back({l, std::move(values)});
-        }
+      if (taps->device.data) {
+        Require(taps->device.elements == ids.size() * 20,
+                "one row of five device taps per token");
+        for (std::size_t r = 0; r < ids.size(); ++r)
+          std::fill_n(taps->device.data + r * 20, 20,
+                      static_cast<float>(first + r));
+      } else {
+        for (std::size_t l = 0; l < kLayerCount; ++l)
+          if (options.taps.Wants(l)) {
+            std::vector<float> values(ids.size() * 4);
+            for (std::size_t r = 0; r < ids.size(); ++r)
+              std::fill_n(values.begin() + static_cast<long>(r * 4), 4,
+                          static_cast<float>(first + r));
+            taps->layers.push_back({l, std::move(values)});
+          }
+      }
     }
     ++appends;
     rows_appended += ids.size();
@@ -603,6 +611,17 @@ class RecordingDrafter final : public Drafter {
 public:
   RecordingDrafter(Mode mode, const ScriptEngine& engine)
       : mode_(mode), engine_(engine), rng_(1234) {}
+  DeviceTapBuffer BorrowTaps(Engine&, std::size_t rows) override {
+    if (!device_taps)
+      return {};
+    scratch_.resize(rows * 20);
+    return {scratch_.data(), scratch_.size()};
+  }
+  void AppendDeviceContext(std::size_t rows, std::uint32_t first) override {
+    Require(rows * 20 <= scratch_.size(), "prefix fits the borrowed scratch");
+    AppendContext(std::span(scratch_).first(rows * 20), first);
+    device_rows += rows;
+  }
   void AppendContext(std::span<const float> rows,
                      std::uint32_t first_position) override {
     Require(first_position == length, "context rows arrive at the end");
@@ -632,8 +651,11 @@ public:
   std::size_t BlockSize() const override { return 16; }
 
   std::size_t length = 0, computed = 0, dropped = 0, appends = 0;
+  bool device_taps = false;
+  std::size_t device_rows = 0;
 
 private:
+  std::vector<float> scratch_;
   Mode mode_;
   const ScriptEngine& engine_;
   std::mt19937 rng_;
@@ -1052,9 +1074,10 @@ void TestVerifyRound() {
     Require(refused && profile.rounds == 0 && !profile.active(),
             "profile: a cancelled round is not counted");
   }
-  {  // The seam holds a short append and trims it on truncation.
+  for (const bool device : {false, true}) {
     ScriptEngine engine(256);
     RecordingDrafter recording(Mode::kRight, engine);
+    recording.device_taps = device;
     NullHost host;
     gguf::DrafterSource source(recording, host);
     Session session(engine, {kStopA});
@@ -1073,8 +1096,19 @@ void TestVerifyRound() {
     (void)source.Propose(8, 5, 3);
     Require(recording.length == 5 && source.HeldRows() == 0,
             "seam: Propose computes the held rows");
+    (void)session.AppendBlock(block, {});
+    session.TruncateTo(7);
+    // No Propose yet. The next append must not overwrite those two rows.
+    (void)session.AppendBlock(block, {});
+    Require(
+        recording.length == 7 && recording.device_rows == (device ? 2U : 0U),
+        "seam: commit only the kept prefix before reusing features");
+    (void)source.Propose(8, 11, 3);
+    Require(
+        recording.length == 11 && recording.device_rows == (device ? 2U : 0U),
+        "seam: host fallback preserved the next block");
     session.TruncateTo(2);
-    Require(recording.length == 2 && recording.dropped == 3,
+    Require(recording.length == 2 && recording.dropped == 9,
             "seam: a deeper truncation reaches the drafter");
     std::vector<std::int32_t> prompt_ids(40, 3);
     Prompt longer;

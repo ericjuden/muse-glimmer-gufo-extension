@@ -23,9 +23,26 @@ std::uint64_t DrafterSource::WantedLayers() const {
   return mask;
 }
 
+DeviceTapBuffer DrafterSource::BorrowTaps(Engine& engine, std::size_t rows) {
+  // An append without a preceding Propose (for example Consume) must
+  // preserve any unflushed block until the append succeeds.
+  if (held_rows_ || rows > kHoldRows)
+    return {};
+  return drafter_->BorrowTaps(engine, rows);
+}
+
 void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
   // Rows of all five layers, [row][layer][hidden].
   const std::size_t hidden = taps.hidden, rows = taps.rows;
+  if (taps.device.data) {
+    if (held_rows_ || rows > kHoldRows ||
+        taps.device.elements != rows * 5 * hidden)
+      throw std::logic_error("Muse-Glimmer invalid device taps");
+    held_device_ = true;
+    held_first_ = first_position;
+    held_rows_ = rows;
+    return;
+  }
   if (taps.layers.size() != 5)
     throw std::logic_error("Muse-Glimmer drafter taps: five layers expected");
   Flush();
@@ -39,6 +56,7 @@ void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
     return;
   }
   held_ = std::move(packed);
+  held_device_ = false;
   held_first_ = first_position;
   held_rows_ = rows;
   hidden_ = hidden;
@@ -48,11 +66,13 @@ void DrafterSource::OnTruncate(std::size_t n) {
   if (held_rows_ && n >= held_first_) {
     // Only held positions go: the drafter itself holds n or fewer.
     const auto keep = std::min(held_rows_, n - held_first_);
-    held_.resize(keep * 5 * hidden_);
+    if (!held_device_)
+      held_.resize(keep * 5 * hidden_);
     held_rows_ = keep;
     return;
   }
   held_.clear();
+  held_device_ = false;
   held_rows_ = 0;
   drafter_->Truncate(static_cast<std::uint32_t>(n));
 }
@@ -61,11 +81,15 @@ void DrafterSource::Flush() {
   if (!held_rows_)
     return;
   // Cleared first: a failed append must not be retried with the same rows.
+  const auto first = static_cast<std::uint32_t>(held_first_);
+  const auto count = std::exchange(held_rows_, 0);
+  if (std::exchange(held_device_, false)) {
+    drafter_->AppendDeviceContext(count, first);
+    return;
+  }
   auto rows = std::move(held_);
-  const auto first = held_first_;
   held_.clear();
-  held_rows_ = 0;
-  drafter_->AppendContext(rows, static_cast<std::uint32_t>(first));
+  drafter_->AppendContext(rows, first);
 }
 
 std::uint32_t DrafterSource::MaxProposals() const {

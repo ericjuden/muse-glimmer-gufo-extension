@@ -357,10 +357,41 @@ bool PartTwo(const DflashFiles& draft_files, const fs::path& tiny_dir) {
   return true;
 }
 
+// Small integers make every intermediate dot exactly representable. Cover
+// several wave tiles, a partial last block, and both coefficient schedules.
+void TestProjectionTiles() {
+  constexpr unsigned width = 96, outputs = 72;
+  std::vector<float> x(16 * width);
+  std::vector<numerics::Bf16> w(outputs * width);
+  for (std::size_t i = 0; i < x.size(); ++i)
+    x[i] = static_cast<float>(i % 19) - 9;
+  for (std::size_t i = 0; i < w.size(); ++i)
+    w[i] = numerics::RoundBf16(static_cast<float>(i % 13) - 6);
+  native::DeviceBuffer input, weights, output(16 * outputs * sizeof(float));
+  input.Upload(std::as_bytes(std::span(x)));
+  weights.Upload(std::as_bytes(std::span(w)));
+  for (const unsigned rows : {5, 8, 16}) {
+    draft_ops::Bf16Projection(weights.data(), static_cast<float*>(input.data()),
+                              static_cast<float*>(output.data()), rows, width,
+                              outputs, nullptr);
+    std::vector<float> got(rows * outputs), expected(rows * outputs);
+    native::Check(hipMemcpy(got.data(), output.data(),
+                            got.size() * sizeof(float), hipMemcpyDeviceToHost),
+                  "read DFlash-2 projection");
+    for (unsigned r = 0; r < rows; ++r)
+      for (unsigned col = 0; col < outputs; ++col)
+        for (unsigned j = 0; j < width; ++j)
+          expected[r * outputs + col] +=
+              x[r * width + j] * numerics::ReadBf16(w[col * width + j]);
+    Expect(got == expected, "DFlash-2 projection rows " + std::to_string(rows));
+  }
+}
+
 // DFlash-2's extra operators, independent of the model files. A nontrivial
 // one-hot projection produces the per-group filter coefficients. Check both
 // sides of a branch and the left edge of the proposal block.
 void TestDflash2Ops() {
+  TestProjectionTiles();
   using native::Check;
   using native::DeviceBuffer;
   using numerics::Bf16;
@@ -442,6 +473,17 @@ void TestDflash2Ops() {
   Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
         "read DFlash-2 selection");
   Expect(ids[0] == int(vocab - 1) && ids[1] == 2048, "DFlash-2 selector path");
+  // Invalid even if only a losing candidate has a nonfinite score. The
+  // next step still has to read a valid predecessor, never the sentinel.
+  set(next, 5, 0, NAN);
+  logits[vocab + 5] = -2000.F;  // Keep the second row's candidates finite.
+  scores.Upload(std::as_bytes(std::span(logits)));
+  draft_ops::Select(floats(scores), floats(projected), prev.data(), next.data(),
+                    7, 2, static_cast<int*>(scratch.data()),
+                    static_cast<int*>(result.data()), nullptr);
+  Check(hipMemcpy(ids, result.data(), sizeof(ids), hipMemcpyDeviceToHost),
+        "read DFlash-2 invalid selection");
+  Expect(ids[0] == -1 && ids[1] == 2, "DFlash-2 rejects a nonfinite score");
 }
 
 int Main(int argc, char** argv) {

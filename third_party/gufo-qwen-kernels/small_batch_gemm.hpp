@@ -7,8 +7,9 @@
 // and FitsSmallBatch32BitIndices removed (not used); the IQ4_XS terms of
 // kKQuantDistributedOutput and kCompact removed (IQ4_XS is not compiled
 // here; both are compile-time constants that are false for every format
-// kept); namespace muse_glimmer::gufo_kernels; includes. The kernel body, its
-// accumulation and reduction order are unchanged.
+// kept); namespace muse_glimmer::gufo_kernels; includes. UniformQ4 selects
+// a verified constant-factor decode. Accumulation and reduction order are
+// unchanged.
 #ifndef MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 #define MUSE_GLIMMER_GUFO_KERNELS_SMALL_BATCH_GEMM_HPP_
 
@@ -93,7 +94,7 @@ template<std::uint32_t WavesPerBlock, std::size_t Batch,
          std::uint32_t LogicalLanes = 32,
          bool DistributedOutput =
              kKQuantDistributedOutput<Batch, WType, HardwareWaveSize>,
-         bool FusedSwiGLU = false, bool Ragged = false>
+         bool FusedSwiGLU = false, bool Ragged = false, bool UniformQ4 = false>
 __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                            ? MinWaves * 32 / HardwareWaveSize
                                            : 1)) __global__
@@ -103,6 +104,7 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                                              std::size_t wide_m,
                                              std::size_t wide_k,
                                              std::size_t valid_rows = 0) {
+  static_assert(!UniformQ4 || WType == core::GgmlType::kQ4_K);
   static_assert(TokensPerStep > 0 && Batch % TokensPerStep == 0);
   // Ragged launches stage zeros for, and never store, tokens at or beyond
   // valid_rows. Each token keeps its own partials, so real rows keep the bits
@@ -197,7 +199,7 @@ __launch_bounds__(WavesPerBlock * 32, (MinWaves * 32 / HardwareWaveSize > 0
                     ? (row_base + r) / 2 + ((row_base + r) % 2) * output_rows
                     : row_base + r;
             const Index safe_row = row < m ? row : m - 1;
-            DecodeQuantSub16<NarrowIndex>(
+            DecodeQuantSub16<NarrowIndex, UniformQ4>(
                 WType,
                 static_cast<const std::uint8_t*>(w) + (safe_row * row_bytes),
                 sub, decoded[r]);

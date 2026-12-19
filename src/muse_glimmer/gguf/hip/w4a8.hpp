@@ -9,9 +9,11 @@
 
 namespace muse_glimmer::w4a8 {
 
-void RequireTarget(const GgufFiles& files);
-void ValidateWeights(std::span<const GgufDeviceTensor> weights,
-                     hipStream_t stream);
+// Shared by W4A8 and the exact FP32 target. The FP32 engine falls back
+// to the generic kernels when either check returns false.
+bool IsUniformCandidate(const GgufFiles& files);
+bool HasUniformGroups(std::span<const GgufDeviceTensor> weights,
+                      hipStream_t stream);
 
 // One engine stream owns this workspace. Prepare once at each activation
 // boundary, then reuse the packed rows until the next boundary.

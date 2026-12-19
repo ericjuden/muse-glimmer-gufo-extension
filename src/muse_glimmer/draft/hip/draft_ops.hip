@@ -136,7 +136,8 @@ __global__ void BlockAttentionKernel(const float* q, const void* k_cache,
 }
 
 // Meta's DFlash-2 stores the small projections and codebooks in BF16.
-// One wave projects up to four positions through the same weight row.
+// One wave reuses four input rows across Columns weight rows. Each dot
+// keeps its original sequence of FP32 additions and wave reduction.
 using C = DflashConfig;
 using Bf16 = std::uint16_t;
 using numerics::ReadBf16;
@@ -148,26 +149,41 @@ __device__ float WaveSum(float x) {
   return x;
 }
 
+template<unsigned Columns>
 __global__ void Bf16ProjectionKernel(const Bf16* weights, const float* x,
                                      float* out, unsigned rows, unsigned width,
                                      unsigned outputs) {
   const unsigned lane = threadIdx.x % kWave;
-  const unsigned col = blockIdx.x * 4 + threadIdx.x / kWave;
+  const unsigned col = (blockIdx.x * 4 + threadIdx.x / kWave) * Columns;
   const unsigned first = blockIdx.y * 4;
   if (col >= outputs)
     return;
-  float acc[4] = {};
+  float acc[4][Columns] = {};
   for (unsigned j = lane; j < width; j += kWave) {
-    const float w = ReadBf16(weights[col * width + j]);
+    float w[Columns];
 #pragma unroll
-    for (unsigned r = 0; r < 4; ++r)
-      if (first + r < rows)
-        acc[r] += w * x[(first + r) * width + j];
+    for (unsigned i = 0; i < Columns; ++i)
+      w[i] = ReadBf16(weights[(col + i) * width + j]);
+#pragma unroll
+    for (unsigned r = 0; r < 4; ++r) {
+      if (first + r < rows) {
+        const float h = x[(first + r) * width + j];
+#pragma unroll
+        for (unsigned i = 0; i < Columns; ++i)
+          acc[r][i] += w[i] * h;
+      }
+    }
   }
-  for (unsigned r = 0; r < 4 && first + r < rows; ++r) {
-    const float dot = WaveSum(acc[r]);
-    if (lane == 0)
-      out[(first + r) * outputs + col] = dot;
+#pragma unroll
+  for (unsigned r = 0; r < 4; ++r) {
+    if (first + r < rows) {
+#pragma unroll
+      for (unsigned i = 0; i < Columns; ++i) {
+        const float dot = WaveSum(acc[r][i]);
+        if (lane == 0)
+          out[(first + r) * outputs + col + i] = dot;
+      }
+    }
   }
 }
 
@@ -284,10 +300,15 @@ __global__ void SelectKernel(const float* logits, const int* candidates,
     __syncthreads();
     if (t == 0) {
       Candidate best = scores[0];
-      for (unsigned j = 1; j < C::kTopK; ++j)
+      bool valid = isfinite(best.score);
+      for (unsigned j = 1; j < C::kTopK; ++j) {
+        valid &= isfinite(scores[j].score);
         best = Better(best, scores[j]);
-      predecessor = best.id;
-      result[r] = best.id;
+      }
+      // Never use the error sentinel to index the codebook on the next
+      // step. The host checks these IDs on the existing result transfer.
+      predecessor = valid ? best.id : anchor;
+      result[r] = valid ? best.id : -1;
     }
     __syncthreads();
   }
@@ -298,9 +319,20 @@ __global__ void SelectKernel(const float* logits, const int* candidates,
 void Bf16Projection(const void* weights, const float* x, float* out,
                     unsigned rows, unsigned width, unsigned outputs,
                     hipStream_t stream) {
-  const dim3 grid((outputs + 3) / 4, (rows + 3) / 4);
-  Bf16ProjectionKernel<<<grid, 4 * kWave, 0, stream>>>(
-      static_cast<const Bf16*>(weights), x, out, rows, width, outputs);
+  const auto launch = [&]<unsigned Columns>() {
+    const unsigned cols = 4 * Columns;
+    const dim3 grid((outputs + cols - 1) / cols, (rows + 3) / 4);
+    Bf16ProjectionKernel<Columns><<<grid, 4 * kWave, 0, stream>>>(
+        static_cast<const Bf16*>(weights), x, out, rows, width, outputs);
+  };
+  // The small selector projection needs enough waves to fill the device.
+  // At eight rows four columns per wave was faster on gfx1151.
+  if (outputs % 8 || outputs == C::kRank)
+    launch.template operator()<1>();
+  else if (rows == 8)
+    launch.template operator()<4>();
+  else
+    launch.template operator()<8>();
   CheckLaunch("DFlash-2 projection");
 }
 

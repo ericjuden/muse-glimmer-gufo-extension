@@ -136,9 +136,10 @@ __global__ void DequantizeRowsKernel(QuantType type, const char* matrix,
   }
 }
 
-template<bool AddResidual>
+template<bool AddResidual, bool StoreTap = false>
 __global__ void RmsNormKernel(const float* in, const float* weight, float* out,
-                              std::size_t width, float eps) {
+                              std::size_t width, float eps, float* tap,
+                              std::size_t tap_stride) {
   __shared__ double scratch[kRowThreads];
   const std::size_t r = blockIdx.x;
   const float* x = in + r * width;
@@ -155,6 +156,8 @@ __global__ void RmsNormKernel(const float* in, const float* weight, float* out,
       // Round where the unfused kernel stored the weighted branch. An FMA
       // with the residual would change the target's verification logits.
       y[i] += __fmul_rn(normed, weight[i]);
+      if constexpr (StoreTap)
+        tap[r * tap_stride + i] = y[i];
     } else {
       y[i] = weight ? normed * weight[i] : normed;
     }
@@ -196,6 +199,57 @@ __global__ void RopeNormKernel(float* values, std::size_t heads,
     const float x1 = x[2 * i + 1];
     x[2 * i] = x0 * c - x1 * s;
     x[2 * i + 1] = x0 * s + x1 * c;
+  }
+}
+
+// One wave per 128-channel head. The four values per lane are 32
+// channels apart. Reduce 64 and 32 apart first, then 16 through 1,
+// in exactly the same tree as HeadRmsNormKernel's double reduction.
+template<bool Rotate>
+__global__ void PrepareHeads128Kernel(float* q, const float* k, const float* v,
+                                      const float* q_weight,
+                                      const float* k_weight, __half* k_cache,
+                                      __half* v_cache, std::size_t start,
+                                      float eps, const float* cosines,
+                                      const float* sines) {
+  const unsigned lane = threadIdx.x;
+  const bool key = blockIdx.y >= 32;
+  const unsigned head = key ? blockIdx.y - 32 : blockIdx.y;
+  const auto pos = start + blockIdx.x;
+  const unsigned base = (blockIdx.x * (key ? 2 : 32) + head) * 128;
+  const float* input = key ? k : q;
+  const float* weight = key ? k_weight : q_weight;
+  float x[4];
+  double squares[4];
+#pragma unroll
+  for (int i = 0; i < 4; ++i) {
+    x[i] = input[base + lane + 32 * i];
+    squares[i] = static_cast<double>(x[i] * x[i]);
+  }
+  double total = (squares[0] + squares[2]) + (squares[1] + squares[3]);
+#pragma unroll
+  for (int step = 16; step; step /= 2)
+    total += __shfl_xor(total, step, 32);
+  const float scale = 1.F / sqrtf(static_cast<float>(total / 128.0) + eps);
+#pragma unroll
+  for (int i = 0; i < 4; ++i) {
+    const unsigned col = lane + 32 * i;
+    float normalized = (x[i] * scale) * weight[col];
+    if constexpr (Rotate) {
+      const auto pair = pos * 64 + col / 2;
+      const float c = cosines[pair], s = sines[pair];
+      const float neighbor = __shfl_xor(normalized, 1, 32);
+      const float x0 = lane % 2 ? neighbor : normalized;
+      const float x1 = lane % 2 ? normalized : neighbor;
+      normalized = lane % 2 ? x0 * s + x1 * c : x0 * c - x1 * s;
+    }
+    if (key) {
+      const auto index = (pos * 2 + head) * 128 + col;
+      k_cache[index] = __float2half_rn(normalized);
+      v_cache[index] = __float2half_rn(v[base + col]);
+    } else {
+      q[base + col] = normalized;
+    }
   }
 }
 
@@ -682,18 +736,22 @@ void RmsNorm(const float* in, const float* weight, float* out, std::size_t rows,
              std::size_t width, float eps, hipStream_t stream) {
   if (!rows)
     return;
-  RmsNormKernel<false>
-      <<<rows, kRowThreads, 0, stream>>>(in, weight, out, width, eps);
+  RmsNormKernel<false><<<rows, kRowThreads, 0, stream>>>(in, weight, out, width,
+                                                         eps, nullptr, 0);
   CheckLaunch("rms norm");
 }
 
 void PostNormAdd(const float* branch, const float* weight, float* residual,
                  std::size_t rows, std::size_t width, float eps,
-                 hipStream_t stream) {
+                 hipStream_t stream, float* tap, std::size_t tap_stride) {
   if (!rows)
     return;
-  RmsNormKernel<true>
-      <<<rows, kRowThreads, 0, stream>>>(branch, weight, residual, width, eps);
+  if (tap)
+    RmsNormKernel<true, true><<<rows, kRowThreads, 0, stream>>>(
+        branch, weight, residual, width, eps, tap, tap_stride);
+  else
+    RmsNormKernel<true><<<rows, kRowThreads, 0, stream>>>(
+        branch, weight, residual, width, eps, nullptr, 0);
   CheckLaunch("post norm and residual");
 }
 
@@ -717,6 +775,25 @@ void RopeNorm(float* q, float* k, std::size_t rows, std::size_t q_heads,
   RopeNormKernel<<<dim3(rows, k_heads), 64, 0, stream>>>(k, k_heads, dim, start,
                                                          cosines, sines);
   CheckLaunch("rope");
+}
+
+void PrepareHeads128(float* q, const float* k, const float* v,
+                     const float* q_weight, const float* k_weight,
+                     void* k_cache, void* v_cache, std::size_t rows,
+                     std::size_t start, float eps, const float* cosines,
+                     const float* sines, hipStream_t stream) {
+  if (!rows)
+    return;
+  const dim3 grid(rows, 34);
+  auto* kc = static_cast<__half*>(k_cache);
+  auto* vc = static_cast<__half*>(v_cache);
+  if (cosines)
+    PrepareHeads128Kernel<true><<<grid, 32, 0, stream>>>(
+        q, k, v, q_weight, k_weight, kc, vc, start, eps, cosines, sines);
+  else
+    PrepareHeads128Kernel<false><<<grid, 32, 0, stream>>>(
+        q, k, v, q_weight, k_weight, kc, vc, start, eps, nullptr, nullptr);
+  CheckLaunch("target head norms, rotation and cache write");
 }
 
 void WriteKv(const float* k, const float* v, void* k_cache, void* v_cache,
@@ -940,6 +1017,13 @@ void KQuantMatmul(QuantType type, const void* w, const float* x, float* y,
   const auto width = gguf_plan::LaunchWidth(rows, gemv, route.narrow, type);
   if (width == 1)
     return Gemv(type, w, x, y, m, k, stream);
+  if (route.uniform_q4 && type == QuantType::kQ4_K && route.grouped &&
+      gguf_plan::PaddedRows(rows) == 64) {
+    CheckKQuantShape(type, m, k);
+    kq::LaunchUniformQ4Wave64(w, x, y, m, k, stream);
+    CheckLaunch("uniform Q4_K product");
+    return;
+  }
   if (width < gguf_plan::kGroupRows)
     return KQuantRows(type, w, x, y, m, k, width, stream);
   KQuantMatmul(type, w, x, y, m, k, gguf_plan::PaddedRows(rows), route.grouped,

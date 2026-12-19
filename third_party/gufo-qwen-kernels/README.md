@@ -57,6 +57,20 @@ engine's own device code (`src/muse_glimmer/gguf/hip/`) is compiled with
 `-ffp-contract=off -fhip-fp32-correctly-rounded-divide-sqrt` as the BF16
 engine is.
 
+## Uniform 1.5 target matrices
+
+A Muse-Glimmer 1.5 target with all 418 matrices in Q4_K gets a one-time
+device scan. The loader checks finite FP16 parameters, eight unit scale
+factors per block and a common minimum factor within each block. This
+permits a shorter scale decode for selected FP32 schedules. The generic
+decoder remains available for nonuniform layouts and mixed or older models.
+
+The extension instantiates the additional FP32 schedules in
+`small_batch_quant16_wave64.hip` with the same wave64 compiler options
+as the sixteen-row launch. They preserve sequential 16-term dots and the
+descending butterfly reduction. The `muse_glimmer.gpu.w4a8` test also
+compares their FP32 outputs bit for bit to the generic launch.
+
 ## The narrow widths (package M4)
 
 A DFlash round with four or eight proposals also verifies the anchor.

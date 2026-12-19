@@ -68,6 +68,8 @@ struct HipDrafterOptions {
   // switch as GgufEngineOptions::narrow_rows (gguf_plan::kNarrowRowsDefault);
   // with it off the drafter launches exactly what 0.3.0 launched.
   bool narrow_rows = gguf_plan::kNarrowRowsDefault;
+  // Disable for replay against the original host tap path (tests).
+  bool device_taps = true;
   // Stage times of drafted rounds (tests; the provider never sets it): the
   // block pass and the context appends, while profile->active().
   RoundProfile* profile = nullptr;
@@ -98,6 +100,8 @@ public:
 
   void AppendContext(std::span<const float> tap_rows,
                      std::uint32_t first_position) override;
+  DeviceTapBuffer BorrowTaps(Engine& engine, std::size_t rows) override;
+  void AppendDeviceContext(std::size_t rows, std::uint32_t first) override;
   void Truncate(std::uint32_t n) override;
   std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
                                std::uint32_t n, DraftHost& host) override;

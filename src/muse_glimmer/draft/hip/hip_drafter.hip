@@ -326,28 +326,30 @@ struct HipDrafter::Impl {
 
   // [2], [3]: fc, enc.output_norm, then per layer K = wk g (k norm, RoPE at
   // the target position), V = wv g (no norm), into the cache.
-  void AppendContext(std::span<const float> rows_in, std::uint32_t first) {
+  // A null host pointer means the target wrote one block straight into
+  // features. The kept rows are a prefix, in the same layout as the upload.
+  void AppendContext(const float* host, std::size_t rows, std::uint32_t first) {
     if (first != length)
       throw std::invalid_argument(
           "DFlash AppendContext: first_position " + std::to_string(first) +
           " is not the context length " + std::to_string(length));
-    if (rows_in.size() % FW() != 0)
-      throw std::invalid_argument("DFlash AppendContext: row size mismatch");
-    const std::size_t rows = rows_in.size() / FW();
-    if (length + rows > context)
+    if (!host && rows > plan::kChunkRows)
+      throw std::invalid_argument("DFlash device taps exceed feature scratch");
+    if (rows > context - length)
       throw std::length_error("DFlash AppendContext: context limit");
-    Stage(ProfileStage::kContextAppend, rows, [&] { AppendChunks(rows_in); });
+    Stage(ProfileStage::kContextAppend, rows,
+          [&] { AppendChunks(host, rows); });
     length += rows;
   }
 
-  void AppendChunks(std::span<const float> rows_in) {
-    const std::size_t rows = rows_in.size() / FW();
+  void AppendChunks(const float* host, std::size_t rows) {
     for (std::size_t at = 0; at < rows; at += plan::kChunkRows) {
       const auto n = std::min(plan::kChunkRows, rows - at);
-      Check(hipMemcpyAsync(features.data(), rows_in.data() + at * FW(),
-                           n * FW() * sizeof(float), hipMemcpyHostToDevice,
-                           stream),
-            "upload Muse-Glimmer DFlash features");
+      if (host)
+        Check(hipMemcpyAsync(features.data(), host + at * FW(),
+                             n * FW() * sizeof(float), hipMemcpyHostToDevice,
+                             stream),
+              "upload Muse-Glimmer DFlash features");
       Project(fc, F(features), F(fused), n);
       gguf_ops::RmsNorm(F(fused), enc_norm.f32(), F(normed), n, H(), c.rms_eps,
                         stream);
@@ -445,6 +447,9 @@ struct HipDrafter::Impl {
                          hipMemcpyDeviceToHost, stream),
           "read DFlash-2 tokens");
     Check(hipStreamSynchronize(stream), "wait for DFlash-2 selector");
+    for (const auto id : result)
+      if (id < 0)
+        throw std::runtime_error("DFlash-2 selector: nonfinite candidate score");
   }
 
   // Side 0 acts on the normalized sublayer input. Side 1 acts on its
@@ -541,7 +546,24 @@ std::unique_ptr<HipDrafter> HipDrafter::Open(const DflashFiles& files,
 
 void HipDrafter::AppendContext(std::span<const float> tap_rows,
                                std::uint32_t first_position) {
-  impl_->AppendContext(tap_rows, first_position);
+  if (tap_rows.size() % impl_->FW() != 0)
+    throw std::invalid_argument("DFlash AppendContext: row size mismatch");
+  impl_->AppendContext(tap_rows.data(), tap_rows.size() / impl_->FW(),
+                       first_position);
+}
+DeviceTapBuffer HipDrafter::BorrowTaps(Engine& engine, std::size_t rows) {
+  // DFlash-2's selector synchronizes the draft stream before returning IDs,
+  // so its temporary coefficients in features are dead at verification.
+  const auto* target = dynamic_cast<GgufEngine*>(&engine);
+  if (!impl_->options.device_taps || !impl_->c.dflash2 || !target ||
+      rows > BlockSize() || rows > plan::kChunkRows ||
+      target->config().hidden != impl_->H() ||
+      impl_->c.target_layers.size() != 5)
+    return {};
+  return {F(impl_->features), rows * impl_->FW()};
+}
+void HipDrafter::AppendDeviceContext(std::size_t rows, std::uint32_t first) {
+  impl_->AppendContext(nullptr, rows, first);
 }
 void HipDrafter::Truncate(std::uint32_t n) {
   impl_->Truncate(n);

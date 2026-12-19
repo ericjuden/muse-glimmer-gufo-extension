@@ -21,6 +21,7 @@ void DynamicConv(const float* x, const float* base, const float* coeff,
                  float* out, unsigned rows, unsigned width, unsigned side,
                  hipStream_t stream);
 
+// Writes -1 for a row with a nonfinite candidate transition score.
 void Select(const float* logits, const float* gate, const void* prev,
             const void* next, int anchor, unsigned rows, int* scratch,
             int* result, hipStream_t stream);
