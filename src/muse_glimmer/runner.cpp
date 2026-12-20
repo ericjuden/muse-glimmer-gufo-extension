@@ -30,6 +30,7 @@
 #include "runner_options.hpp"
 #include "session.hpp"
 #include "tokenizer.hpp"
+#include "tool_dialect.hpp"
 #include "vision/gguf_hook.hpp"
 
 namespace muse_glimmer {
@@ -73,6 +74,8 @@ std::vector<Token> CheckedTokens(const std::vector<std::int32_t>& ids,
 // no context and always emit the unmodified token pieces.
 struct ChatContext final : e::TextPromptContext {
   std::vector<PromptRow> rows;
+  // The request declared tools the model may call (tool_choice not none).
+  bool tools = false;
   bool TokenizationIndependent() const override { return rows.empty(); }
 };
 
@@ -370,6 +373,14 @@ public:
     return markers;
   }
 
+  // 1.5 calls are <atem:function_calls> blocks (tool_dialect.hpp); 1.0
+  // refuses tools, so it keeps the host's default.
+  std::string ToolDialectId() const override {
+    if (setup_.muse15)
+      return std::string(kToolDialectId);
+    return e::HipTextModelRunner::ToolDialectId();
+  }
+
   std::uint32_t VocabularySize() const override {
     return tokenizer_->VocabularySize();
   }
@@ -398,9 +409,12 @@ public:
                     [](const auto& m) { return !m.images.empty(); });
     if (!has_images) {
       auto tokens = RenderAndTokenize(request);
-      return e::TextPreparedPrompt{
-          std::move(*tokens),
-          setup_.muse15 ? std::make_shared<ChatContext>() : nullptr};
+      std::shared_ptr<ChatContext> context;
+      if (setup_.muse15) {
+        context = std::make_shared<ChatContext>();
+        context->tools = OffersTools(request);
+      }
+      return e::TextPreparedPrompt{std::move(*tokens), std::move(context)};
     }
     if (!image_hook_)
       throw std::invalid_argument(
@@ -412,6 +426,7 @@ public:
     auto tokens = Fit(CheckedTokens(prompt.ids, vocabulary_));
     auto context = std::make_shared<ChatContext>();
     context->rows = std::move(prompt.rows);
+    context->tools = OffersTools(request);
     const auto digest = Digest(context->rows);
     for (unsigned i = 0; i < 8; ++i)
       context->cache_identity.push_back((digest >> (i * 8)) & 255U);
@@ -508,7 +523,8 @@ public:
     };
     if (state.slot.spec)
       state.slot.spec->Reset();  // a new prompt: no pending token survives
-    state.recipient = RecipientPrefix(setup_.muse15 && state.chat);
+    state.recipient = RecipientPrefix(setup_.muse15 && state.chat,
+                                      state.chat && state.chat->tools);
     const auto stats = state.slot.session.Prefill(request, cancelled);
     state.slot.prompt_tokens = prompt.size();
     // The public runner interface (TextPrefillStep, the usage block) has no
@@ -548,13 +564,14 @@ public:
     state.slot.session.Advance(static_cast<std::int32_t>(token), [&state] {
       return state.cancelled && state.cancelled();
     });
-    if (state.recipient.pending())
+    // The filter follows every header of the turn, not only the first.
+    if (state.recipient.enabled())
       (void)state.recipient.Push(tokenizer_->Pieces().at(token));
   }
   std::string HeldText(const e::TextRunnerState& value,
                        std::optional<Token> unadvanced) const override {
     auto prefix = State(value).recipient;
-    if (prefix.pending() && unadvanced)
+    if (prefix.enabled() && unadvanced)
       (void)prefix.Push(tokenizer_->Pieces().at(*unadvanced));
     return prefix.held();
   }
@@ -596,14 +613,23 @@ private:
       throw std::invalid_argument(
           "Muse-Glimmer 1.5 does not support a reasoning token budget. "
           "Use reasoning_effort to set the reasoning level.");
+    if (setup_.muse15) {
+      // Native calls (tool_dialect.hpp): the parser types each argument by
+      // the schema the request declared.
+      RememberToolSchemas(request.tools);
+      return;
+    }
     if (!request.tools.empty())
       throw std::invalid_argument(
-          "Muse-Glimmer does not support tool calling in this release");
+          "Muse-Glimmer 1.0 does not support tool calling");
     for (const auto& message : request.messages)
       if (!message.tool_calls.empty() || message.role == e::ChatRole::kTool)
         throw std::invalid_argument(
-            "Muse-Glimmer does not support tool calls or tool messages in "
-            "this release");
+            "Muse-Glimmer 1.0 does not support tool calls or tool messages");
+  }
+  static bool OffersTools(const e::ChatRequest& request) {
+    return !request.tools.empty() &&
+           request.tool_choice != e::ChatRequest::ToolChoice::kNone;
   }
   std::vector<Token> Fit(std::vector<Token> tokens) const {
     if (tokens.empty() || tokens.size() > context_)

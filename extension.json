@@ -688,6 +688,13 @@
       ],
       "role": "test"
     },
+    "muse_glimmer_tool_calls_test": {
+      "requires": [
+        "linux",
+        "testing"
+      ],
+      "role": "test"
+    },
     "muse_glimmer_image_test": {
       "requires": [
         "linux",
@@ -940,6 +947,10 @@
     {
       "target": "muse_glimmer_session_test",
       "ctest": "muse_glimmer\\.session"
+    },
+    {
+      "target": "muse_glimmer_tool_calls_test",
+      "ctest": "muse_glimmer\\.tool_calls"
     },
     {
       "target": "muse_glimmer_image_test",

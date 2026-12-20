@@ -3,7 +3,8 @@
 // (src/hymemory/tokenizer.cpp, Apache-2.0). Changes: namespace renamed to
 // muse_glimmer; the chat context follows Muse's template (reasoning_strength,
 // image parts, assistant reasoning_content, current_date) instead of
-// Hy-Memory's reasoning_effort and text-only context; tool calling is refused.
+// Hy-Memory's reasoning_effort and text-only context; tools, tool calls and
+// tool results follow the 1.5 template (tool_dialect.hpp parses the calls).
 #include "tokenizer.hpp"
 
 #include <algorithm>
@@ -108,15 +109,79 @@ Json Content(const gufo::ext::ChatMessage& message) {
     parts.push_back(TextPart(std::string_view(content).substr(at)));
   return parts;
 }
+// OpenAI function tools as the template reads them (tool.function.name,
+// .description, .parameters). The client's own definition is kept when it
+// has one, so namespace tools and defer_loading reach the template.
+Json Tools(const std::vector<gufo::ext::ChatTool>& tools) {
+  Json list = Json::array();
+  for (const auto& tool : tools) {
+    if (!tool.definition_json.empty()) {
+      try {
+        auto definition = gufo::json::parse(tool.definition_json);
+        if (definition.is_object() && (definition.contains("function") ||
+                                       definition.contains("type"))) {
+          list.push_back(std::move(definition));
+          continue;
+        }
+      } catch (const std::exception&) {
+        // Fall back to the parsed parts below.
+      }
+    }
+    Json function = Json::object();
+    function["name"] = tool.name;
+    function["description"] = tool.description;
+    try {
+      function["parameters"] = gufo::json::parse(tool.parameters_json);
+    } catch (const std::exception&) {
+      throw std::invalid_argument("Muse-Glimmer: tool '" + tool.name +
+                                  "' has invalid parameters JSON");
+    }
+    Json item = Json::object();
+    item["type"] = "function";
+    item["function"] = std::move(function);
+    list.push_back(std::move(item));
+  }
+  return list;
+}
+// An earlier assistant call. The template needs the arguments as a mapping:
+// string values stay strings and the others are read as JSON.
+Json ToolCall(const gufo::ext::ChatMessage::ToolCall& call) {
+  Json arguments = Json::object();
+  if (call.arguments.empty() && call.partial_arguments) {
+    try {
+      auto parsed = gufo::json::parse(*call.partial_arguments);
+      if (parsed.is_object())
+        arguments = std::move(parsed);
+    } catch (const std::exception&) {
+    }
+  }
+  for (const auto& argument : call.arguments) {
+    Json value = argument.value;
+    if (!argument.is_string) {
+      try {
+        value = gufo::json::parse(argument.value);
+      } catch (const std::exception&) {
+      }
+    }
+    arguments[argument.name] = std::move(value);
+  }
+  Json function = Json::object();
+  function["name"] = call.name;
+  function["arguments"] = std::move(arguments);
+  Json item = Json::object();
+  if (!call.id.empty())
+    item["id"] = call.id;
+  item["type"] = "function";
+  item["function"] = std::move(function);
+  return item;
+}
 Json Context(const gufo::ext::ChatRequest& request, bool generation,
              std::string_view date) {
   if (request.messages.empty())
     throw std::invalid_argument("Muse-Glimmer chat has no messages");
-  if (!request.tools.empty() || !request.forced_tool_name.empty() ||
-      request.tool_choice == gufo::ext::ChatRequest::ToolChoice::kRequired)
-    throw std::invalid_argument(
-        "Muse-Glimmer 0.1.0 does not provide tool calling");
   Json context = Json::object();
+  if (!request.tools.empty())
+    context["tools"] = Tools(request.tools);
   context["add_generation_prompt"] = generation;
   context["current_date"] = date.empty() ? LocalDate() : std::string(date);
   // The releases read different variables. Leave both unset for each
@@ -131,10 +196,6 @@ Json Context(const gufo::ext::ChatRequest& request, bool generation,
   }
   Json messages = Json::array();
   for (const auto& message : request.messages) {
-    if (message.role == gufo::ext::ChatRole::kTool ||
-        !message.tool_calls.empty() || !message.tool_call_id.empty())
-      throw std::invalid_argument(
-          "Muse-Glimmer 0.1.0 does not provide tool calling");
     if (message.role == gufo::ext::ChatRole::kDeveloper)
       throw std::invalid_argument(
           "Muse-Glimmer's template has no developer role");
@@ -148,6 +209,25 @@ Json Context(const gufo::ext::ChatRequest& request, bool generation,
         message.role == gufo::ext::ChatRole::kAssistant &&
         !message.thought.empty())
       item["reasoning_content"] = message.thought;
+    if (message.role == gufo::ext::ChatRole::kTool) {
+      // The template names the result's tool from either.
+      if (message.name.empty() && message.tool_call_id.empty())
+        throw std::invalid_argument(
+            "Muse-Glimmer: a tool message needs a name or a tool_call_id");
+      if (!message.name.empty())
+        item["name"] = message.name;
+      if (!message.tool_call_id.empty())
+        item["tool_call_id"] = message.tool_call_id;
+    }
+    if (!message.tool_calls.empty()) {
+      if (message.role != gufo::ext::ChatRole::kAssistant)
+        throw std::invalid_argument(
+            "Muse-Glimmer: only assistant messages carry tool calls");
+      Json calls = Json::array();
+      for (const auto& call : message.tool_calls)
+        calls.push_back(ToolCall(call));
+      item["tool_calls"] = std::move(calls);
+    }
     messages.push_back(std::move(item));
   }
   context["messages"] = std::move(messages);

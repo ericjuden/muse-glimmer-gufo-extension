@@ -251,7 +251,24 @@ if(TARGET gufo_muse_glimmer_hip)
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/generation.cpp"
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/engine_factory.cpp"
     "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/image_hook_none.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/atem.cpp"
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/tool_dialect.cpp"
   )
+endif()
+
+# Native 1.5 tool calls: the atem block scanner and the recipient filter
+# (no weights, no device).
+gufo_extension_target(
+  NAME muse_glimmer_tool_calls_test
+  SOURCES
+    tests/tool_calls_test.cpp
+    "${GUFO_EXTENSION_BUILD_ROOT}/src/muse_glimmer/atem.cpp"
+  LINK_LIBRARIES gufo_ext_runtime
+)
+if(TARGET muse_glimmer_tool_calls_test)
+  target_include_directories(muse_glimmer_tool_calls_test PRIVATE "${GUFO_EXTENSION_BUILD_ROOT}/src")
+  add_test(NAME muse_glimmer.tool_calls COMMAND muse_glimmer_tool_calls_test)
+  set_tests_properties(muse_glimmer.tool_calls PROPERTIES LABELS "muse_glimmer;cpu;tools")
 endif()
 
 gufo_extension_target(

@@ -212,9 +212,41 @@ int RunChat(const muse_glimmer::Tokenizer& tokenizer, const Json& root,
   invalid = base;
   invalid.messages[0].role = ChatRole::kTool;
   rejects(invalid, "tool role");
-  invalid = base;
-  invalid.tools.push_back({"lookup", "Find a fact", "{}", ""});
-  rejects(invalid, "tools");
+  if (v15) {
+    // Native tools: definitions in the system message, an earlier call as
+    // its own assistant message addressed to the function, and its result.
+    auto request = TextRequest({ChatMessage(ChatRole::kUser, "Weather?")});
+    request.tools.push_back(
+        {"get_weather", "Current weather",
+         R"({"type":"object","properties":{"city":{"type":"string"},)"
+         R"("days":{"type":"integer"}},"required":["city"]})",
+         ""});
+    ChatMessage call(ChatRole::kAssistant, "");
+    call.tool_calls.push_back(
+        {"call_1", "get_weather", {{"city", "Paris", true}, {"days", "3", false}},
+         std::nullopt});
+    request.messages.push_back(call);
+    ChatMessage result(ChatRole::kTool, "Sunny");
+    result.tool_call_id = "call_1";
+    request.messages.push_back(result);
+    const auto rendered = tokenizer.RenderChat(request, true, kDate);
+    for (const std::string_view want :
+         {R"({"name": "get_weather", "description": "Current weather", )"
+          R"("parameters": {)",
+          "<|start|>assistant to=get_weather<|message|><atem:function_calls>\n"
+          "<atem:invoke name=\"get_weather\">\n"
+          "<atem:parameter name=\"city\">Paris</atem:parameter>\n"
+          "<atem:parameter name=\"days\">3</atem:parameter>\n"
+          "</atem:invoke>\n</atem:function_calls><|eot|>",
+          "<|start|>tool get_weather<|message|><tool_output "
+          "name=\"get_weather\">\nSunny\n</tool_output><|eot|>",
+          "<|start|>assistant"})
+      Require(rendered.find(want) != std::string::npos,
+              "tool request renders " + std::string(want));
+    Require(rendered.ends_with("<|start|>assistant"),
+            "tool request ends with the generation prompt");
+    ++cases;
+  }
   invalid = base;
   invalid.messages[0].role = ChatRole::kAssistant;
   invalid.messages[0].images.push_back(

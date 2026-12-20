@@ -52,8 +52,10 @@ Use reasoning effort to guide the model. A separate reasoning token
 budget is unsupported on 1.5.
 
 The model's training context is 1,048,576 positions. The extension
-allocates 8,192 by default and supports up to 32,768. Video and native API
-tool calls remain unsupported. The Jacobian lens is specific to 1.0.
+allocates 8,192 by default and supports up to 32,768. 1.5 serves native
+tool calls (OpenAI `tools`, `tool_calls` and tool results; see
+[docs/RUNNER.md](docs/RUNNER.md#tool-calls)). Video remains unsupported.
+The Jacobian lens is specific to 1.0.
 
 For extension authors, see the [Gufo extension survey](docs/EXTENSIONS.md)
 and [validation criteria](docs/QUALITY.md).
@@ -473,7 +475,8 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 - **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`) for either
   release. The cache costs 52 KiB per token.
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
-- **No tools.** Requests with tools, tool messages or tool calls are refused.
+- **Tools.** 1.5 serves native tool calls ([docs/RUNNER.md](docs/RUNNER.md#tool-calls));
+  1.0 refuses requests with tools, tool messages or tool calls.
 - **1.0 reasoning text.** The model's channel markup appears in the reply.
 - **No speculative decoding for the BF16 model.** The drafter belongs to the quantized model.
 - **Image input.** On by default (`MUSE_GLIMMER_IMAGE_INPUT`). V1 and V3 pass;

@@ -106,9 +106,9 @@ arithmetic for the same rows. The diagnostic probe still accepts
    image hook; without it a request with an image is refused with
    "Muse-Glimmer image input is not available in this build" and the model is
    not advertised as vision-capable.
-2. **Tool calls are refused.** A request with `tools`, a tool message or an
-   assistant tool call is refused with "Muse-Glimmer does not support tool
-   calling in this release".
+2. **Tool calls need 1.5.** 1.5 serves them natively ([Tool calls](#tool-calls)).
+   For 1.0 a request with `tools`, a tool message or an assistant tool call
+   is refused.
 3. **1.0 replies include channel markup.** The 1.5 provider supplies
    [separate delimiters](#template-and-reasoning-control) for chat requests.
 
@@ -302,8 +302,48 @@ the reply.
 Still images require the matching projector and an image-enabled build.
 See the [serving tests](STATUS.md#serving-regressions) for 1.5. The runner
 serves one session. It keeps matching prompt rows and drops any pending
-speculative token at the start of a new request. Native tools and tool
-messages are refused. The speed tests put schemas in ordinary prompt text.
+speculative token at the start of a new request. Native tool calls are
+served ([Tool calls](#tool-calls)); the earlier speed tests put schemas in
+ordinary prompt text.
+
+### Tool calls
+
+The 1.5 template declares OpenAI function tools in the system message and
+writes each call as its own assistant message, addressed to the function:
+
+    <|start|>assistant to=NAME<|message|><atem:function_calls>
+    <atem:invoke name="NAME">
+    <atem:parameter name="KEY">VALUE</atem:parameter>
+    </atem:invoke>
+    </atem:function_calls><|eot|>
+
+A tool result is `<|start|>tool NAME<|message|><tool_output name="NAME">`.
+The runner passes `tools`, assistant `tool_calls` (arguments as a mapping:
+strings as text, other values as JSON) and tool messages (`tool_call_id` or
+`name`) to the template unchanged.
+
+The provider registers the tool dialect `muse-glimmer-atem`
+([tool_dialect.cpp](../src/muse_glimmer/tool_dialect.cpp)). Its grammar is
+the block above, from `<atem:function_calls>` on; parameters are tagged
+without a type, so a declared string is raw text and other types are JSON.
+The block's call header ends constrained reasoning. Its scanner
+([atem.cpp](../src/muse_glimmer/atem.cpp)) reads the blocks back. Gufo
+0.43's scanner contract has no schema, so the runner records which
+declared parameters admit a string when it renders the request. An
+undeclared parameter is JSON when its text is a JSON value other than a
+string.
+
+The recipient filter ([recipient.hpp](../src/muse_glimmer/recipient.hpp))
+rewrites every message header of the turn for the host's parsers. A header
+to a function is dropped, so reasoning ends at the call block and the
+block starts the content. Commentary joins the reasoning. `to=user` still
+closes it. The token sequence and sampling are unchanged.
+
+Limits: a constrained turn makes one call. The grammar cannot spell the
+recipient header between parallel calls, so after a call only the end of
+the turn (or another invoke in the same block) is admitted. Clients that
+loop over tool results are unaffected. Commentary before a call is returned
+as reasoning, not content.
 
 The [loopback benchmark](../tools/bench_decode.py) uses the completion
 count and Gufo’s decode interval, and records the first streamed output

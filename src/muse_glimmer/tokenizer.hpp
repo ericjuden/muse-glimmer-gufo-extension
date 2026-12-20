@@ -67,7 +67,9 @@ public:
   [[nodiscard]] std::string RenderChatJson(std::string_view context_json) const;
   // Builds the template context from a Gufo request (text, image parts as
   // `<|patch|>`, assistant thoughts as reasoning_content) and renders it.
-  // Tool requests and tool messages are refused in 0.1.0. `current_date`
+  // Tools, assistant tool calls and tool results are passed through (only
+  // the 1.5 template renders them; the runner refuses them for 1.0).
+  // `current_date`
   // empty means the local date, as HF's strftime_now would give.
   [[nodiscard]] std::string RenderChat(
       const gufo::ext::ChatRequest& request, bool add_generation_prompt = true,

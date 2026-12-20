@@ -11,6 +11,7 @@
 #include "gguf/components.hpp"
 #include "gguf/draft_options.hpp"
 #include "runner.hpp"
+#include "tool_dialect.hpp"
 
 namespace {
 bool ProbeGgufFile(const gufo::core::GgufReader& reader) {
@@ -20,6 +21,8 @@ bool ProbeGgufFile(const gufo::core::GgufReader& reader) {
 }  // namespace
 
 void muse_glimmer_provider_register(gufo::ext::Registry& registry) {
+  // 1.5 runners name this dialect; it must exist before any runner loads.
+  muse_glimmer::RegisterAtemToolDialect();
   registry.AddProvider(
       gufo::ext::generated::extension_muse_glimmer::kProvider_muse_glimmer);
   registry.AddTextProvider({
@@ -32,6 +35,7 @@ void muse_glimmer_provider_register(gufo::ext::Registry& registry) {
 // The quantized model (release 0.3.0): its own entry, as every provider has
 // one; HIP only, like the other providers.
 void muse_glimmer_gguf_provider_register(gufo::ext::Registry& registry) {
+  muse_glimmer::RegisterAtemToolDialect();
   registry.AddProvider(gufo::ext::generated::extension_muse_glimmer::
                            kProvider_muse_glimmer_gguf);
   registry.AddTextProvider({
