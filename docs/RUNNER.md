@@ -23,11 +23,49 @@ about 11 MB of host pages for it. Measured: `gufo serve llm` with the flag and
 `gufo prompt` with Gufo's defaults; `gufo serve llm` without the flag and
 `gufo chat` were not run.
 
-`--muse-ctx` sets the context in tokens: default 8192, maximum 32768. The key
-and value cache takes 52 KiB per token (0.43 GB at 8192). Without it the
-context the host requests is used (`--context`), and a request above 32768 is
-refused with a message naming `--muse-ctx`. One session is served at a time
-(`--sessions 1`); more is refused.
+`--muse-ctx` sets the context in tokens: default 8192, maximum 1,048,576 for
+the GGUF provider (32768 for BF16). Up to 32768 the key and value cache takes
+52 KiB per token (0.43 GB at 8192). Without it the context the host requests
+is used (`--context`), and a request above the maximum is refused with a
+message naming `--muse-ctx`. One session is served at a time (`--sessions
+1`); more is refused.
+
+### Long context
+
+Of the 52 layers, 39 use sliding-window attention (2048 keys) and 13 attend
+to every position. Above 32768 positions only the 13 full layers keep a row
+per position (13 KiB per token, 4 KiB with `--muse-q4-kv`); the sliding
+layers and the drafter keep 32768 rows (`gguf/sliding_rows.hpp`). When an
+append would run past the last row, the newest half moves to the front.
+Rows stay in position order, so the attention kernels read the same keys in
+the same order and give the same bits. A truncation over more than about
+14,000 discarded positions cannot keep its prefix (the moved rows are gone);
+that prompt is then read again from the start.
+
+| Context | Target K/V | Drafter K/V | Device claim with the drafter (UD-Q4_K_XL) |
+| ---: | ---: | ---: | ---: |
+| 32,768 | 1.745 GB | 0.671 GB | 20.1 GB |
+| 131,072 | 3.053 GB | 0.671 GB | 21.5 GB |
+| 1,048,576 | 15.267 GB | 0.671 GB | 34.6 GB |
+
+(Computed; the claim also holds RoPE tables of 512 bytes per position for
+the target and the drafter.)
+
+Measured on gfx1151 with UD-Q4_K_XL and DFlash-2 (greedy, low effort):
+
+- Bits: the same 12,389-token prompt at context 16384 gave the same reply,
+  reasoning, 158 tokens and draft acceptance (108 of 200) with the sliding
+  rows capped at 4096 (`GUFO_MUSE_GLIMMER_SLIDING_ROWS=4096`, a diagnostic;
+  the rows moved twice) as without; the next turn reused 12,390 of 12,419
+  positions after the moves.
+- A 52,941-token prompt at context 65536 found a code placed near its start;
+  prompt reading averaged 75 tokens/s (702 s), decode 19 tokens/s. The next
+  turn reused 52,942 positions and took 3.0 s, decoding at 22.6 tokens/s
+  (about 29 at 12,000 positions).
+
+Prompt reading costs grow with the position (the full layers' attention), so
+a cold prompt of several hundred thousand tokens takes hours on this route;
+a conversation that grows turn by turn reads only its new tokens.
 
 Sampling defaults come from the model's `generation_config.json`: temperature
 1.0, top_p 0.95, top_k 64, in every thinking mode. Generation stops on token

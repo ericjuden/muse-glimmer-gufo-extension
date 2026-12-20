@@ -214,8 +214,8 @@ private:
 };
 
 struct RunnerState final : e::TextRunnerState {
-  RunnerState(MuseSlot& value, std::size_t state_bytes)
-      : slot(value), bytes_per_token(state_bytes) {}
+  RunnerState(MuseSlot& value, std::size_t bytes)
+      : slot(value), state_bytes(bytes) {}
   void Invalidate() noexcept override {
     // Nothing to discard: the next prefill reuses what still matches. A
     // pending speculative token belongs to the request that is over.
@@ -226,12 +226,11 @@ struct RunnerState final : e::TextRunnerState {
     cancelled = check;
   }
   e::TextRunnerMeasuredResources MeasuredResources() const noexcept override {
-    return {.per_request_state_bytes =
-                slot.engine_->ContextLimit() * bytes_per_token,
+    return {.per_request_state_bytes = state_bytes,
             .temporary_scratch_bytes = std::nullopt};
   }
   MuseSlot& slot;
-  std::size_t bytes_per_token = 0;
+  std::size_t state_bytes = 0;
   CancellationCheck cancelled;
   std::shared_ptr<const ChatContext> chat;
   RecipientPrefix recipient;
@@ -275,6 +274,12 @@ struct RunnerSetup {
   std::size_t drafter_state_bytes_per_token = 0;
   std::size_t StateBytesPerToken() const {
     return target_state_bytes_per_token + drafter_state_bytes_per_token;
+  }
+  // The cache of one request when it is not context x StateBytesPerToken():
+  // above 32768 the sliding layers and the drafter keep fewer rows.
+  std::size_t state_bytes = 0;
+  std::size_t StateBytes(std::size_t context) const {
+    return state_bytes ? state_bytes : context * StateBytesPerToken();
   }
   std::shared_ptr<const ImageHook> image_hook;
   std::string image_error;
@@ -322,7 +327,7 @@ public:
   }
   e::TextRunnerResourceClaim ResourceClaim() const override {
     const auto weights = setup_.weight_bytes;
-    const auto state = context_ * setup_.StateBytesPerToken();
+    const auto state = setup_.StateBytes(context_);
     // Nothing is ever captured (prefix_reuse is false, every transfer is
     // refused), so the RAM prompt cache holds nothing. With a zero claim,
     // Gufo 0.41.0 refuses the load whenever its RAM cache is on: `gufo serve
@@ -476,7 +481,7 @@ public:
   std::unique_ptr<e::TextRunnerState> BindComponentState(
       c::Adapter&, c::Slot& slot) const override {
     return std::make_unique<RunnerState>(dynamic_cast<MuseSlot&>(slot),
-                                         setup_.StateBytesPerToken());
+                                         setup_.StateBytes(context_));
   }
   // The host calls this after every restore and after every cold start, with
   // the position it restored. Nothing is ever restored here (every transfer is
@@ -635,8 +640,7 @@ private:
     if (tokens.empty() || tokens.size() > context_)
       throw std::invalid_argument(
           "Muse-Glimmer prompt does not fit the configured context of " +
-          std::to_string(context_) + " tokens (raise --muse-ctx, at most " +
-          std::to_string(kMaxContext) + ")");
+          std::to_string(context_) + " tokens (raise --muse-ctx)");
     return tokens;
   }
   std::unique_ptr<e::ComponentCacheResources> Resources(
@@ -782,7 +786,8 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
         e::FindOption<bool>(options.provider_options, "--muse-w4a8");
     const auto* adaptive =
         e::FindOption<bool>(options.provider_options, "--muse-draft-adaptive");
-    const auto context = ResolveContext(muse_ctx, options.max_context);
+    const auto context =
+        ResolveContext(muse_ctx, options.max_context, gguf_plan::kMaxContext);
 
     gguf::ComponentRequest request;
     request.model_path = options.model_path;
@@ -856,6 +861,7 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
       setup.identity_extra = "\nrelease=1.5";
     if (w4a8 && *w4a8)
       setup.identity_extra += "\nactivations=int8";
+    std::size_t drafter_rows = 0;
     if (components.dflash) {
       std::uint64_t drafter_state = 0;
       std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(
@@ -871,8 +877,12 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
       setup.weight_bytes += static_cast<std::size_t>(components.dflash_bytes);
       setup.drafter_state_bytes_per_token =
           static_cast<std::size_t>(drafter_state);
+      drafter_rows = gguf_plan::SlidingCacheRows(context) + 16;
       setup.identity_extra += "\ndraft=" + std::to_string(draft.max_tokens);
     }
+    if (const auto target = engine->StateBytes())
+      setup.state_bytes = static_cast<std::size_t>(target) +
+                          drafter_rows * setup.drafter_state_bytes_per_token;
     return std::make_shared<Runner>(nullptr, std::move(tokenizer),
                                     std::move(engine), context,
                                     std::move(setup));

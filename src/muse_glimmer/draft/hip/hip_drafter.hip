@@ -26,6 +26,7 @@
 #include "muse_glimmer/draft/verification.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/sliding_rows.hpp"
 #include "muse_glimmer/gguf/hip/gguf_device_model.hpp"
 #include "muse_glimmer/gguf/hip/gguf_engine_hip.hpp"
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
@@ -83,7 +84,9 @@ struct HipDrafter::Impl {
   DflashConfig c;
   HipDrafterReport report;
   std::size_t context = 0;
-  std::size_t capacity = 0;  // cache rows: context + block size
+  std::size_t capacity = 0;  // cache rows: context + block size, at most
+                             // kSlidingCacheRows + block size
+  gguf_plan::SlidingRows slide{0, 0, 1};
   float scale = 0.F;
   hipStream_t stream = nullptr;
 
@@ -134,7 +137,14 @@ struct HipDrafter::Impl {
     if (c.sliding_window && c.sliding_window < c.block_size)
       throw std::invalid_argument(
           "Muse-Glimmer DFlash drafter: window shorter than the block");
-    capacity = context + c.block_size;
+    if (gguf_plan::SlidingCacheRows(context) < context && !c.sliding_window)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: contexts above " +
+          std::to_string(gguf_plan::kLinearContext) +
+          " need a sliding-window drafter");
+    capacity = gguf_plan::SlidingCacheRows(context) + c.block_size;
+    slide = gguf_plan::SlidingRows(capacity, c.sliding_window,
+                                   gguf_plan::kKeyTileRows);
     scale = 1.0F / std::sqrt(static_cast<float>(c.head_dim));  // [5]
     report.claim =
         plan::PlanMemory(c, files.tensor_bytes(), context, options.kv_fp32);
@@ -157,7 +167,8 @@ struct HipDrafter::Impl {
         Zero(values[l]);
       }
       std::vector<float> cosines, sines;
-      gguf_plan::RopeTables(c.rope_base, c.head_dim, capacity, cosines, sines);
+      gguf_plan::RopeTables(c.rope_base, c.head_dim, context + c.block_size,
+                            cosines, sines);
       cos_table.Upload(std::as_bytes(std::span(cosines)));
       sin_table.Upload(std::as_bytes(std::span(sines)));
       Reserve();
@@ -339,7 +350,27 @@ struct HipDrafter::Impl {
     draft_ops::RopeNeox(F(k), rows, c.kv_heads, c.head_dim, KW(), start,
                         F(cos_table), F(sin_table), stream);
     gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows, KW(),
-                      start, options.kv_fp32, stream, TiledKeys());
+                      slide.Row(start), options.kv_fp32, stream, TiledKeys());
+  }
+
+  // As GgufEngine's: the newest rows to the front when `rows` at `start`
+  // would run past the cache.
+  void MakeRoom(std::size_t start, std::size_t rows) {
+    const auto move = slide.Reserve(start, rows);
+    if (!move)
+      return;
+    const std::size_t bytes = KW() * (options.kv_fp32 ? 4 : 2);
+    for (std::size_t l = 0; l < c.blocks; ++l)
+      for (auto* cache : {&keys[l], &values[l]}) {
+        auto* base = static_cast<std::byte*>(cache->data());
+        gguf_plan::CopyMove(*move, [&](std::size_t from, std::size_t to,
+                                       std::size_t count) {
+          Check(hipMemcpyAsync(base + to * bytes, base + from * bytes,
+                               count * bytes, hipMemcpyDeviceToDevice, stream),
+                "move Muse-Glimmer DFlash cache rows");
+        });
+      }
+    slide.Apply(*move);
   }
 
   // [2], [3]: fc, enc.output_norm, then per layer K = wk g (k norm, RoPE at
@@ -368,6 +399,7 @@ struct HipDrafter::Impl {
                              n * FW() * sizeof(float), hipMemcpyHostToDevice,
                              stream),
               "upload Muse-Glimmer DFlash features");
+      MakeRoom(length + at, n);
       Project(fc, F(features), F(fused), n);
       gguf_ops::RmsNorm(F(fused), enc_norm.f32(), F(normed), n, H(), c.rms_eps,
                         stream);
@@ -385,6 +417,12 @@ struct HipDrafter::Impl {
   void Truncate(std::uint32_t n) {
     if (n > length)
       throw std::invalid_argument("DFlash Truncate beyond the context length");
+    if (n == 0)
+      slide.Reset();
+    else if (n < length && !slide.Keeps(n))
+      throw std::logic_error(
+          "DFlash Truncate: the cache no longer holds the keys position " +
+          std::to_string(n) + " reads");
     length = n;
   }
 
@@ -532,7 +570,9 @@ struct HipDrafter::Impl {
           hipMemcpyAsync(fused.data(), input.data(), rows * H() * sizeof(float),
                          hipMemcpyHostToDevice, stream),
           "upload Muse-Glimmer DFlash block rows");
-    const std::size_t last_key = position + n;
+    MakeRoom(position, rows);
+    const std::size_t last_key = slide.Row(position + n);
+    const std::size_t first_row = slide.Row(position);
     for (std::size_t l = 0; l < c.blocks; ++l) {
       const auto& b = blocks[l];
       // [6] h = rms(x) * attn_norm; q, k, v; q/k head norms; NEOX RoPE.
@@ -552,12 +592,12 @@ struct HipDrafter::Impl {
       // [5] context keys in the window plus the whole block.
       if (TiledKeys())
         gguf_ops::TiledAttention128(F(q), keys[l].data(), values[l].data(),
-                                    F(attention), rows, position,
+                                    F(attention), rows, first_row,
                                     c.sliding_window, scale, stream, last_key);
       else
         draft_ops::BlockAttention(
             F(q), keys[l].data(), values[l].data(), F(attention), rows,
-            position, last_key, c.heads, c.kv_heads, c.head_dim,
+            first_row, last_key, c.heads, c.kv_heads, c.head_dim,
             c.sliding_window, scale, options.kv_fp32, stream);
       // x += wo . attention (no post norm, no gate).
       Project(b.attn_output, F(attention), F(branch), rows);
@@ -623,6 +663,9 @@ DeviceTapBuffer HipDrafter::BorrowTaps(Engine& engine, std::size_t rows) {
 }
 void HipDrafter::AppendDeviceContext(std::size_t rows, std::uint32_t first) {
   impl_->AppendContext(nullptr, rows, first);
+}
+std::size_t HipDrafter::ReusablePrefix(std::uint32_t n) const {
+  return impl_->slide.Keeps(n) ? n : 0;
 }
 void HipDrafter::Truncate(std::uint32_t n) {
   impl_->Truncate(n);

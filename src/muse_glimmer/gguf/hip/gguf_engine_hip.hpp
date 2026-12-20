@@ -53,7 +53,8 @@ namespace muse_glimmer {
 struct GgufDeviceTensor;
 
 struct GgufEngineOptions {
-  // Positions the K/V cache holds: 1..32768, default 8192.
+  // Positions the K/V cache holds: 1..1048576, default 8192. Above 32768
+  // the sliding layers keep 32768 rows (gguf/sliding_rows.hpp).
   std::size_t context = gguf_plan::kDefaultContext;
   // FP32 keys and values instead of binary16 (the tiny-model gate K1 runs
   // both; production uses binary16 as llama.cpp does).
@@ -151,6 +152,8 @@ public:
   // draft suffix); otherwise it throws std::logic_error until the next
   // Append. AllLogits throws until the next Append.
   void Truncate(std::size_t n) override;
+  std::size_t ReusablePrefix(std::size_t n) const override;
+  std::uint64_t StateBytes() const override;
   std::vector<float> LastLogits() override;
   std::vector<float> AllLogits() override;
   bool TryArgmaxRows(std::span<std::int32_t> predictions,

@@ -91,6 +91,15 @@ public:
   // Logits and taps of the dropped positions are no longer available.
   virtual void Truncate(std::size_t n) = 0;
 
+  // The longest prefix of n positions Truncate can keep: n, or 0 when the
+  // engine no longer holds what position n needs (a sliding layer's keys
+  // that a long context moved out). Truncate to anything else throws.
+  virtual std::size_t ReusablePrefix(std::size_t n) const { return n; }
+
+  // Bytes of the key and value cache, if the engine knows them (0: the
+  // caller assumes ContextLimit() rows of every layer).
+  virtual std::uint64_t StateBytes() const { return 0; }
+
   // FP32 logits of the last appended position, vocab (202048) values, after
   // final norm, head, output multiplier and softcap. Requires length() > 0.
   virtual std::vector<float> LastLogits() = 0;

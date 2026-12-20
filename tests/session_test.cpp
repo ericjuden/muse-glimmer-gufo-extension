@@ -17,6 +17,8 @@
 #include "muse_glimmer/config.hpp"
 #include "muse_glimmer/engine.hpp"
 #include "muse_glimmer/generation.hpp"
+#include "muse_glimmer/gguf/gguf_plan.hpp"
+#include "muse_glimmer/gguf/sliding_rows.hpp"
 #include "muse_glimmer/recipient.hpp"
 #include "muse_glimmer/runner_options.hpp"
 
@@ -39,6 +41,9 @@ void Require(bool condition, const std::string& message) {
 class FakeEngine final : public Engine {
 public:
   explicit FakeEngine(std::size_t limit) : limit_(limit) {}
+  // Truncating to less than this (but more than 0) is refused, as a long
+  // context's sliding layers refuse it once their rows have moved.
+  std::size_t reusable_from = 0;
 
   void Reset() override {
     ids_.clear();
@@ -56,9 +61,14 @@ public:
     appends.push_back({ids_.size(), ids.size()});
     ids_.insert(ids_.end(), ids.begin(), ids.end());
   }
+  std::size_t ReusablePrefix(std::size_t n) const override {
+    return n >= reusable_from ? n : 0;
+  }
   void Truncate(std::size_t n) override {
     if (n > ids_.size())
       throw std::invalid_argument("fake engine truncate");
+    if (n && n < reusable_from)
+      throw std::logic_error("fake engine lost the keys of that prefix");
     ids_.resize(n);
     truncates.push_back(n);
   }
@@ -178,6 +188,89 @@ void TestReuse() {
   stats = session.Prefill(next, {});
   Require(stats.reused == 4 && stats.appended == 1,
           "next turn reuses generated tokens");
+}
+
+void TestReuseCap() {
+  FakeEngine engine(256);
+  Session session(engine, {kStopA, kStopB}, 4);
+  session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 8}), {});
+  engine.reusable_from = 6;
+  const auto resets = engine.resets;
+  // Shares 7 positions, which the engine can still keep.
+  auto stats = session.Prefill(Text({1, 2, 3, 4, 5, 6, 7, 9}), {});
+  Require(stats.reused == 7 && engine.resets == resets,
+          "a prefix the engine keeps is reused");
+  // Shares 4 positions, whose keys are gone: recompute from the start.
+  stats = session.Prefill(Text({1, 2, 3, 4, 10, 11}), {});
+  Require(stats.reused == 0 && stats.appended == 6 &&
+              engine.resets == resets + 1 && engine.Length() == 6,
+          "a prefix the engine no longer keeps is recomputed");
+}
+
+void TestSlidingRows() {
+  using muse_glimmer::gguf_plan::CopyMove;
+  using muse_glimmer::gguf_plan::SlidingRows;
+  namespace plan = muse_glimmer::gguf_plan;
+  Require(plan::SlidingCacheRows(32768) == 32768 &&
+              plan::SlidingCacheRows(8192) == 8192 &&
+              plan::SlidingCacheRows(1048576) == 32768,
+          "sliding rows: linear up to 32768, then capped");
+  Require(plan::FullCacheRows(32768) == 32768 &&
+              plan::FullCacheRows(40001) == 40064,
+          "full rows: the context, whole key tiles above 32768");
+
+  // A cache at least as long as the context never moves.
+  {
+    SlidingRows rows(8192, 2048, 64);
+    for (std::size_t at = 0; at < 8192; at += 64)
+      Require(!rows.Reserve(at, 64), "a linear cache never moves");
+  }
+
+  // Simulate a 1024-row cache over 20000 positions with a window of 128,
+  // appends of 1 to 100 rows, and check every row a query reads.
+  SlidingRows rows(1024, 128, 64);
+  std::vector<long> cache(1024, -1);  // the position each row holds
+  std::size_t length = 0, moves = 0, step = 0;
+  while (length < 20000) {
+    const std::size_t count = 1 + (step++ * 37) % 100;
+    if (const auto move = rows.Reserve(length, count)) {
+      Require(move->base % 64 == 0 && move->from % 64 == 0 &&
+                  move->base + 128 <= length && move->base > rows.base(),
+              "a move keeps whole tiles and at least the window");
+      CopyMove(*move, [&](std::size_t from, std::size_t to, std::size_t n) {
+        Require(to + n <= from, "a piece never overlaps its source");
+        std::copy_n(cache.begin() + static_cast<long>(from), n,
+                    cache.begin() + static_cast<long>(to));
+      });
+      rows.Apply(*move);
+      ++moves;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto position = length + i;
+      const auto row = rows.Row(position);
+      Require(row < 1024, "a new row fits the cache");
+      cache[row] = static_cast<long>(position);
+      // The query at `position` reads keys max(0, position - 127)..position.
+      const auto first = position >= 127 ? position - 127 : 0;
+      for (auto key = first; key <= position; ++key)
+        Require(cache[rows.Row(key)] == static_cast<long>(key),
+                "a query finds every key of its window");
+    }
+    length += count;
+  }
+  Require(moves > 20, "the cache moved as it filled");
+
+  // Truncation keeps a prefix only while the window behind it is there.
+  Require(rows.Keeps(length) && rows.Keeps(rows.base() + 127) &&
+              !rows.Keeps(rows.base() + 126) && rows.Keeps(0),
+          "keeps exactly the prefixes whose window is held");
+  bool refused = false;
+  try {
+    (void)rows.Reserve(length, 1024);
+  } catch (const std::length_error&) {
+    refused = true;
+  }
+  Require(refused, "an append larger than half the cache is refused");
 }
 
 void TestStopIds() {
@@ -471,6 +564,9 @@ void TestOptions() {
   Require(ResolveContext(std::nullopt, 4096) == 4096, "host context request");
   Require(ResolveContext(16384, 4096) == 16384, "--muse-ctx wins");
   Require(ResolveContext(32768, 0) == 32768, "maximum context is accepted");
+  Require(ResolveContext(1048576, 0, muse_glimmer::gguf_plan::kMaxContext) ==
+              1048576,
+          "the GGUF engine takes the 1.5 training context");
   for (const std::int64_t bad : {std::int64_t{0}, std::int64_t{-1},
                                  std::int64_t{32769}, std::int64_t{131072}}) {
     bool refused = false;
@@ -496,6 +592,8 @@ void TestOptions() {
 int main() {
   try {
     TestReuse();
+    TestReuseCap();
+    TestSlidingRows();
     TestStopIds();
     TestCancellation();
     TestLimits();

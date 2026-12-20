@@ -82,6 +82,13 @@ void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
   hidden_ = hidden;
 }
 
+std::size_t DrafterSource::ReusablePrefix(std::size_t n) const {
+  // Held rows are not in the drafter yet; it truncates to their start.
+  if (held_rows_ && n >= held_first_)
+    return n;
+  return drafter_->ReusablePrefix(static_cast<std::uint32_t>(n)) == n ? n : 0;
+}
+
 void DrafterSource::OnTruncate(std::size_t n) {
   if (held_rows_ && n >= held_first_) {
     // Only held positions go: the drafter itself holds n or fewer.

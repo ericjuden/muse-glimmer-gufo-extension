@@ -79,7 +79,7 @@ StepOutput SpecDecoder::Step(std::size_t max_tokens, s::SamplerState& sampler,
       }
       throw ContextLimitError(
           "Muse-Glimmer context of " + std::to_string(limit) +
-          " tokens is full (raise --muse-ctx, at most 32768)");
+          " tokens is full (raise --muse-ctx)");
     }
     std::size_t n = 0;
     if (drafter_ && config_.draft_max > 0)

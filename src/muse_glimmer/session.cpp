@@ -49,7 +49,7 @@ PrefillStats Session::Prefill(const Prompt& prompt,
     throw ContextLimitError("Muse-Glimmer prompt of " + std::to_string(count) +
                             " tokens does not fit the context of " +
                             std::to_string(engine_.ContextLimit()) +
-                            " tokens (raise --muse-ctx, at most 32768)");
+                            " tokens (raise --muse-ctx)");
   std::vector<std::uint64_t> tags(count, 0);
   std::size_t previous = 0;
   bool first = true;
@@ -67,7 +67,11 @@ PrefillStats Session::Prefill(const Prompt& prompt,
   while (common < limit && history_[common].id == prompt.ids[common] &&
          history_[common].tag == tags[common])
     ++common;
-
+  // A long context's sliding layers (and the drafter's) keep only recent
+  // rows: a prefix whose keys moved out is recomputed from the start.
+  if (common && (engine_.ReusablePrefix(common) != common ||
+                 (observer_ && observer_->ReusablePrefix(common) != common)))
+    common = 0;
   if (common == 0) {
     Session::Reset();
   } else if (common < history_.size()) {
@@ -133,7 +137,7 @@ void Session::Advance(std::int32_t token, const CancelCheck& cancelled) {
   if (history_.size() >= engine_.ContextLimit())
     throw ContextLimitError(
         "Muse-Glimmer context of " + std::to_string(engine_.ContextLimit()) +
-        " tokens is full (raise --muse-ctx, at most 32768)");
+        " tokens is full (raise --muse-ctx)");
   if (cancelled && cancelled())
     throw CancelledError();
   const std::int32_t ids[1] = {token};
@@ -165,7 +169,7 @@ std::vector<float> Session::AppendBlock(std::span<const std::int32_t> ids,
   if (history_.size() + ids.size() > engine_.ContextLimit())
     throw ContextLimitError(
         "Muse-Glimmer context of " + std::to_string(engine_.ContextLimit()) +
-        " tokens is full (raise --muse-ctx, at most 32768)");
+        " tokens is full (raise --muse-ctx)");
   if (cancelled && cancelled())
     throw CancelledError();
   frontier_ = false;

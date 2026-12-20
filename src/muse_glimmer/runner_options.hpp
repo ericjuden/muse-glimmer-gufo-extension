@@ -13,13 +13,16 @@
 namespace muse_glimmer {
 
 inline constexpr std::size_t kDefaultContext = 8192;
+// The BF16 engine's limit. The GGUF engine takes up to
+// gguf_plan::kMaxContext (1048576).
 inline constexpr std::size_t kMaxContext = 32768;
 
 // The context the engine is built for. `--muse-ctx` wins, then the host's
-// context request (`--context`), else 8192. Zero or more than 32768 is an
-// error: the layer sizes of 0.1.0 are measured only up to that.
+// context request (`--context`), else 8192. Zero or more than `max` is an
+// error.
 inline std::size_t ResolveContext(std::optional<std::int64_t> muse_ctx,
-                                  std::uint32_t host_context) {
+                                  std::uint32_t host_context,
+                                  std::size_t max = kMaxContext) {
   std::int64_t value = static_cast<std::int64_t>(kDefaultContext);
   const char* source = "the default";
   if (muse_ctx) {
@@ -29,11 +32,11 @@ inline std::size_t ResolveContext(std::optional<std::int64_t> muse_ctx,
     value = static_cast<std::int64_t>(host_context);
     source = "the requested context";
   }
-  if (value < 1 || value > static_cast<std::int64_t>(kMaxContext))
+  if (value < 1 || value > static_cast<std::int64_t>(max))
     throw std::invalid_argument(
         std::string("Muse-Glimmer context from ") + source + " is " +
         std::to_string(value) + "; it must be between 1 and " +
-        std::to_string(kMaxContext) + " (set --muse-ctx)");
+        std::to_string(max) + " (set --muse-ctx)");
   return static_cast<std::size_t>(value);
 }
 

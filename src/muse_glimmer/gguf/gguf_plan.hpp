@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -34,7 +36,49 @@ inline constexpr std::size_t kMixedKvBytesPerToken =
     2 * (13 * kGlobalKvRowBytes + 39 * 2 * 128 * sizeof(std::uint16_t));
 
 inline constexpr std::size_t kDefaultContext = 8192;
-inline constexpr std::size_t kMaxContext = 32768;
+// Muse Glimmer 1.5's training context. Only the 13 full-attention layers
+// grow with it; the 39 sliding layers and the drafter keep at most
+// kSlidingCacheRows positions (sliding_rows.hpp).
+inline constexpr std::size_t kMaxContext = 1048576;
+// Up to this context every layer's cache holds the whole context, as before
+// 0.6.0, and nothing ever moves.
+inline constexpr std::size_t kLinearContext = 32768;
+inline constexpr std::size_t kSlidingCacheRows = 32768;
+// Rows a key tile groups (gguf_ops kTargetKeyTile); a cache whose rows are a
+// multiple of it stores its keys tiled.
+inline constexpr std::size_t kKeyTileRows = 64;
+
+// Diagnostic only: GUFO_MUSE_GLIMMER_SLIDING_ROWS=<rows> (a multiple of 64,
+// at least 4096) caps the sliding caches at every context, so that a test
+// can compare a moved cache with an unmoved one at the same context. 0 when
+// unset. Throws std::invalid_argument for any other value.
+inline std::size_t SlidingRowsOverride() {
+  static const std::size_t rows = [] {
+    const char* text = std::getenv("GUFO_MUSE_GLIMMER_SLIDING_ROWS");
+    if (!text || !*text)
+      return std::size_t{0};
+    char* end = nullptr;
+    const auto value = std::strtoull(text, &end, 10);
+    if (*end || value < 4096 || value % kKeyTileRows)
+      throw std::invalid_argument(
+          "GUFO_MUSE_GLIMMER_SLIDING_ROWS must be a multiple of 64, at least "
+          "4096");
+    return static_cast<std::size_t>(value);
+  }();
+  return rows;
+}
+
+// Rows of a sliding layer's cache, and of a full layer's.
+inline std::size_t SlidingCacheRows(std::size_t context) {
+  const auto rows = context <= kLinearContext ? context : kSlidingCacheRows;
+  const auto cap = SlidingRowsOverride();
+  return cap && cap < rows ? cap : rows;
+}
+constexpr std::size_t FullCacheRows(std::size_t context) {
+  return context <= kLinearContext
+             ? context
+             : (context + kKeyTileRows - 1) / kKeyTileRows * kKeyTileRows;
+}
 
 // Fast prefill (PrefillRoute::kFast, docs/MODEL-CONTRACTS.md "Fast
 // prefill"): appends of at least kFastMinRows rows are cut into chunks of up

@@ -27,6 +27,7 @@
 #include "muse_glimmer/gguf/hip/gguf_ops.hpp"
 #include "muse_glimmer/gguf/hip/prefill_fast.hpp"
 #include "muse_glimmer/gguf/hip/w4a8.hpp"
+#include "muse_glimmer/gguf/sliding_rows.hpp"
 #include "muse_glimmer/hip/native_ops.hpp"
 
 namespace muse_glimmer {
@@ -69,6 +70,8 @@ struct GgufEngine::Impl {
   GgufTextConfig t;
   GgufLoadReport report;
   std::size_t context = 0;
+  // The sliding layers' rows (sliding_rows.hpp); set in the constructor.
+  plan::SlidingRows slide{0, 0, 1};
   float scale = 0.F;
   hipStream_t stream = nullptr;
   std::unique_ptr<GgufDeviceModel> model;
@@ -103,6 +106,42 @@ struct GgufEngine::Impl {
   bool Packed(std::size_t layer) const {
     return options.q4_kv && !t.Sliding(layer);
   }
+  std::size_t CacheRows(std::size_t layer) const {
+    return t.Sliding(layer) ? slide.rows() : plan::FullCacheRows(context);
+  }
+  // The cache row of `position` in `layer`, and the RoPE tables as seen from
+  // that row (row 0 is position slide.base() on a sliding layer).
+  std::size_t CacheStart(std::size_t layer, std::size_t position) const {
+    return t.Sliding(layer) ? slide.Row(position) : position;
+  }
+  const float* RopeTable(const native::DeviceBuffer& table,
+                         std::size_t layer) {
+    const auto offset = t.Sliding(layer) ? slide.base() * (t.head_dim / 2) : 0;
+    return static_cast<const float*>(table.data()) + offset;
+  }
+  // Moves the sliding layers' newest rows to the front when an append of
+  // `rows` at `start` would run past their last row.
+  void MakeRoom(std::size_t start, std::size_t rows) {
+    const auto move = slide.Reserve(start, rows);
+    if (!move)
+      return;
+    auto timed = profiler.Time(S::kKvWrite);
+    for (std::size_t l = 0; l < t.layers; ++l) {
+      if (!t.Sliding(l))
+        continue;
+      const auto bytes = CacheRowBytes(l);
+      for (auto* cache : {&keys[l], &values[l]}) {
+        auto* base = static_cast<std::byte*>(cache->data());
+        plan::CopyMove(*move, [&](std::size_t from, std::size_t to,
+                                  std::size_t count) {
+          Check(hipMemcpyAsync(base + to * bytes, base + from * bytes,
+                               count * bytes, hipMemcpyDeviceToDevice, stream),
+                "move Muse-Glimmer sliding cache rows");
+        });
+      }
+    }
+    slide.Apply(*move);
+  }
   std::size_t CacheRowBytes(std::size_t layer) const {
     return Packed(layer) ? plan::kGlobalKvRowBytes
                          : KW() * (options.kv_fp32 ? 4 : 2);
@@ -123,6 +162,12 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer GGUF context must be 1.." +
                                   std::to_string(plan::kMaxContext));
     context = options.context;
+    slide = plan::SlidingRows(plan::SlidingCacheRows(context), t.window,
+                              plan::kKeyTileRows);
+    if (slide.rows() < context && options.keep_all_rows)
+      throw std::invalid_argument(
+          "Muse-Glimmer GGUF: keeping every row needs a context of at most " +
+          std::to_string(plan::kLinearContext));
     if (options.emulate_llama_cpu_attention &&
         (options.kv_fp32 || options.q4_kv))
       throw std::invalid_argument(
@@ -224,7 +269,7 @@ struct GgufEngine::Impl {
       keys.resize(t.layers);
       values.resize(t.layers);
       for (std::size_t l = 0; l < t.layers; ++l) {
-        const auto cache_bytes = context * CacheRowBytes(l);
+        const auto cache_bytes = CacheRows(l) * CacheRowBytes(l);
         keys[l].Resize(cache_bytes);
         values[l].Resize(cache_bytes);
       }
@@ -497,15 +542,17 @@ struct GgufEngine::Impl {
     const bool paired = t.head_dim == 128 && t.heads == 32 && t.kv_heads == 2 &&
                         !options.kv_fp32 && !Packed(l);
     const bool tiled_keys = paired && !options.emulate_llama_cpu_attention &&
-                            context % gguf_ops::kTargetKeyTile == 0;
+                            CacheRows(l) % gguf_ops::kTargetKeyTile == 0;
+    const auto at = CacheStart(l, c.start);
     if (paired) {
       auto timed = profiler.Time(S::kNorms);
       gguf_ops::PrepareHeads128(
           F(q), F(k), F(v), m.Get(GgufRole::kAttnQNorm, L).f32(),
           m.Get(GgufRole::kAttnKNorm, L).f32(), keys[l].data(),
-          values[l].data(), rows, c.start, eps,
-          t.UsesRope(l) ? F(cos_table) : nullptr,
-          t.UsesRope(l) ? F(sin_table) : nullptr, stream, tiled_keys);
+          values[l].data(), rows, at, eps,
+          t.UsesRope(l) ? RopeTable(cos_table, l) : nullptr,
+          t.UsesRope(l) ? RopeTable(sin_table, l) : nullptr, stream,
+          tiled_keys);
     } else {
       {
         auto timed = profiler.Time(S::kNorms);
@@ -526,7 +573,7 @@ struct GgufEngine::Impl {
                                   rows, c.start, stream);
         else
           gguf_ops::WriteKv(F(k), F(v), keys[l].data(), values[l].data(), rows,
-                            KW(), c.start, options.kv_fp32, stream);
+                            KW(), at, options.kv_fp32, stream);
       }
     }
     {
@@ -540,18 +587,18 @@ struct GgufEngine::Impl {
       else if (tiled_keys)
         Timed(true, [&] {
           gguf_ops::TiledAttention128(
-              F(q), keys[l].data(), values[l].data(), F(attention), rows,
-              c.start, t.Sliding(l) ? t.window : 0, scale, stream);
+              F(q), keys[l].data(), values[l].data(), F(attention), rows, at,
+              t.Sliding(l) ? t.window : 0, scale, stream);
         });
       else if (options.emulate_llama_cpu_attention)
         gguf_ops::AttentionLlamaCpuF16(
-            F(q), keys[l].data(), values[l].data(), F(attention), rows, c.start,
+            F(q), keys[l].data(), values[l].data(), F(attention), rows, at,
             t.heads, t.kv_heads, t.head_dim, t.Sliding(l) ? t.window : 0, scale,
             stream);
       else
         Timed(true, [&] {
           gguf_ops::Attention(F(q), keys[l].data(), values[l].data(),
-                              F(attention), rows, c.start, t.heads, t.kv_heads,
+                              F(attention), rows, at, t.heads, t.kv_heads,
                               t.head_dim, t.Sliding(l) ? t.window : 0, scale,
                               options.kv_fp32, stream);
         });
@@ -716,6 +763,7 @@ struct GgufEngine::Impl {
       const auto& c = chunks[ci];
       const bool last_chunk = ci + 1 == chunks.size();
       fast_chunk = c.fast;
+      MakeRoom(c.start, c.rows);
       {
         auto timed = profiler.Time(S::kEmbed);
         Embed(c.begin, c.rows, F(x));
@@ -796,6 +844,13 @@ struct GgufEngine::Impl {
       throw std::invalid_argument("Muse-Glimmer truncate past the length");
     if (n == length)
       return;
+    if (n == 0)
+      slide.Reset();
+    else if (!slide.Keeps(n))
+      throw std::logic_error(
+          "Muse-Glimmer truncate to " + std::to_string(n) +
+          " needs sliding keys the cache no longer holds (base " +
+          std::to_string(slide.base()) + ")");
     length = n;
     append_rows = 0;
     logits_cached = false;
@@ -1015,6 +1070,7 @@ std::unique_ptr<GgufEngine> GgufEngine::Open(const GgufFiles& files,
 }
 
 void GgufEngine::Reset() {
+  impl_->slide.Reset();
   impl_->length = 0;
   impl_->append_rows = 0;
   impl_->rows_valid = false;
@@ -1055,6 +1111,12 @@ bool GgufEngine::TryArgmaxRows(std::span<std::int32_t> predictions,
 std::vector<std::vector<TopEntry>> GgufEngine::HeadReadout(
     std::span<const float> rows, std::size_t count, std::size_t k) {
   return impl_->HeadReadout(rows, count, k);
+}
+std::size_t GgufEngine::ReusablePrefix(std::size_t n) const {
+  return impl_->slide.Keeps(n) ? n : 0;
+}
+std::uint64_t GgufEngine::StateBytes() const {
+  return impl_->report.claim.kv_cache;
 }
 std::size_t GgufEngine::ContextLimit() const {
   return impl_->context;

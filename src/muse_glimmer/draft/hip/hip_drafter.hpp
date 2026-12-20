@@ -56,7 +56,7 @@ enum class DraftEmbedding : std::uint8_t {
 
 struct HipDrafterOptions {
   // Context positions the drafter's K/V holds: the target's context
-  // (1..32768). 0 means 8192.
+  // (1..1048576; above 32768 the cache keeps 32768 + block rows). 0 means 8192.
   std::size_t context = 8192;
   // FP32 keys and values instead of binary16 (the tiny-model test against the
   // FP32 CPU reference runs both).
@@ -104,6 +104,7 @@ public:
   DeviceTapBuffer BorrowTaps(Engine& engine, std::size_t rows) override;
   void AppendDeviceContext(std::size_t rows, std::uint32_t first) override;
   void Truncate(std::uint32_t n) override;
+  std::size_t ReusablePrefix(std::uint32_t n) const override;
   bool SetConfidenceVerification(bool on, DraftHost& host) override;
   std::vector<TokenId> Propose(TokenId anchor, std::uint32_t position,
                                std::uint32_t n, DraftHost& host) override;

@@ -459,7 +459,7 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   slow: about 105 tokens/s at 512 tokens, 31 to 35 s for a 1,925-token prompt,
   157 s for a cold 5,877-token prompt. Attention dominates long prompts; reuse
   of a kept prefix avoids most of it in a conversation. Context default 8192,
-  maximum 32768 (only 8192 measured); one session; greedy decoding is what was
+  maximum 1,048,576 (measured to 52,941 tokens, section "Long context"); one session; greedy decoding is what was
   measured; no native `tools` field (tool definitions go in the system text);
   the reasoning channel is not split; the GGUF's embedded chat template lacks
   two later changes of the official one (docs/RUNNER.md). Image input for the
@@ -472,8 +472,11 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
 - **BF16 model (0.1.0).** 55.7 GB of weights, served as published.
 - **Slow dense decode (BF16).** All 30 billion parameters are read for every
   token: 3.4 to 3.5 tokens/s measured.
-- **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`) for either
-  release. The cache costs 52 KiB per token.
+- **Context.** Default 8192 tokens (`--muse-ctx`). The GGUF provider takes up
+  to 1,048,576, Muse Glimmer 1.5's training context; BF16 stays at 32768.
+  Prompt reading slows as the context grows (75 tokens/s averaged over a
+  52,941-token prompt), so a long context pays off through prefix reuse
+  (docs/RUNNER.md, "Long context").
 - **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
 - **Tools.** 1.5 serves native tool calls ([docs/RUNNER.md](docs/RUNNER.md#tool-calls));
   1.0 refuses requests with tools, tool messages or tool calls.

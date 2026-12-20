@@ -61,6 +61,8 @@ public:
   virtual void OnRows(std::size_t first_position, const TapOutput& taps) = 0;
   // Positions >= n are gone (truncation, reuse, reset).
   virtual void OnTruncate(std::size_t n) = 0;
+  // As Engine::ReusablePrefix, for what the observer keeps per position.
+  virtual std::size_t ReusablePrefix(std::size_t n) const { return n; }
 };
 
 struct PrefillStats {

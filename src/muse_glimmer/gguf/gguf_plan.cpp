@@ -65,8 +65,16 @@ MemoryPlan PlanMemory(const GgufTextConfig& c, std::uint64_t weight_bytes,
     if (kv_fp32)
       throw std::invalid_argument("Q4 global KV requires binary16 local KV");
   }
-  plan.kv_cache = q4_kv ? kMixedKvBytesPerToken * context
-                        : 2ULL * c.layers * context * c.kv_width() * kv_element;
+  plan.kv_cache = 0;
+  for (std::size_t l = 0; l < c.layers; ++l) {
+    const bool sliding = c.Sliding(l);
+    const std::uint64_t rows =
+        sliding ? SlidingCacheRows(context) : FullCacheRows(context);
+    const std::uint64_t row_bytes = q4_kv && !sliding
+                                        ? kGlobalKvRowBytes
+                                        : c.kv_width() * kv_element;
+    plan.kv_cache += 2 * rows * row_bytes;
+  }
   plan.rope_tables = 2ULL * context * (c.head_dim / 2) * f;
   const std::uint64_t r = kChunkRows;
   // x, norm, branch (hidden); q, gate, attention (q width); k, v (kv

@@ -56,6 +56,9 @@ public:
 
   // Drops the context of positions >= n (n <= context length).
   virtual void Truncate(std::uint32_t n) = 0;
+  // As Engine::ReusablePrefix: n, or 0 when the cache no longer holds the
+  // keys a draft at position n reads.
+  virtual std::size_t ReusablePrefix(std::uint32_t n) const { return n; }
 
   // When enabled the drafter chooses a prefix after scoring all n tokens.
   // A false return leaves width control with the caller.
