@@ -29,12 +29,13 @@ std::unique_ptr<Engine> MakeEngine(const Components& components,
                                    std::size_t context, std::string* error,
                                    GgufPrecision precision = {});
 // The drafter for `components.dflash`, bound to `engine` (which implements the
-// seam's DraftHost). `*device_bytes` receives the bytes the drafter claims
-// (weights plus its K/V for `context` positions). Null and `*error` set when
-// there is none.
-std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
-                                         Engine& engine, std::size_t context,
-                                         std::uint64_t* state_bytes_per_token,
-                                         std::string* error);
+// seam's DraftHost): one source per sequence, each over its own share of one
+// device drafter (sequences.hpp). `*state_bytes_per_token` receives the K/V
+// bytes one sequence's drafter keeps per position. Empty and `*error` set
+// when there is none.
+std::vector<std::shared_ptr<DraftSource>> MakeDrafters(
+    const Components& components, Engine& engine, std::size_t context,
+    std::size_t sequences, std::uint64_t* state_bytes_per_token,
+    std::string* error);
 
 }  // namespace muse_glimmer::gguf

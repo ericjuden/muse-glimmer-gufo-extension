@@ -19,6 +19,7 @@
 #include "muse_glimmer/generation.hpp"
 #include "muse_glimmer/recipient.hpp"
 #include "muse_glimmer/runner_options.hpp"
+#include "muse_glimmer/sequences.hpp"
 
 namespace {
 using namespace muse_glimmer;
@@ -178,6 +179,111 @@ void TestReuse() {
   stats = session.Prefill(next, {});
   Require(stats.reused == 4 && stats.appended == 1,
           "next turn reuses generated tokens");
+}
+
+// Several sequences, one bound at a time, as GgufEngine holds them.
+class FakeMultiEngine final : public Engine, public SequenceHost {
+public:
+  explicit FakeMultiEngine(std::size_t sequences) : ids_(sequences) {}
+  std::size_t Sequences() const override { return ids_.size(); }
+  void BindSequence(std::size_t i) override {
+    if (i >= ids_.size())
+      throw std::out_of_range("fake sequence");
+    if (i != bound_)
+      ++binds;
+    bound_ = i;
+  }
+  void CopySequence(std::size_t from, std::size_t to,
+                    std::size_t n) override {
+    if (n > ids_.at(from).size())
+      throw std::invalid_argument("fake copy past the length");
+    ids_.at(to).assign(ids_[from].begin(),
+                       ids_[from].begin() + static_cast<long>(n));
+    ++copies;
+  }
+  std::size_t copies = 0;
+  void Reset() override { ids_[bound_].clear(); }
+  void Append(std::span<const std::int32_t> ids, const AppendOptions&,
+              TapOutput*) override {
+    ids_[bound_].insert(ids_[bound_].end(), ids.begin(), ids.end());
+  }
+  void Truncate(std::size_t n) override { ids_[bound_].resize(n); }
+  std::vector<float> LastLogits() override {
+    // The next id is the last id + 1 in this sequence, so each conversation
+    // continues its own count.
+    std::vector<float> logits(kVocab, 0.F);
+    logits[(ids_[bound_].back() + 1) % kVocab] = 10.F;
+    return logits;
+  }
+  std::vector<float> AllLogits() override { return LastLogits(); }
+  std::vector<std::vector<TopEntry>> HeadReadout(std::span<const float>,
+                                                 std::size_t,
+                                                 std::size_t) override {
+    return {};
+  }
+  std::size_t ContextLimit() const override { return 256; }
+  std::size_t Length() const override { return ids_[bound_].size(); }
+  const std::vector<std::int32_t>& Ids(std::size_t i) const { return ids_[i]; }
+  std::size_t binds = 0;
+
+private:
+  static constexpr std::size_t kVocab = 64;
+  std::vector<std::vector<std::int32_t>> ids_;
+  std::size_t bound_ = 0;
+};
+
+void TestSequences() {
+  auto engine = std::make_shared<FakeMultiEngine>(3);
+  const auto views = EngineViews(engine, 3);
+  Require(views.size() == 3 && &views[1]->Target() == engine.get(),
+          "one view per sequence over the shared engine");
+  Require(EngineViews(engine, 1).front() == engine,
+          "a single sequence needs no view");
+  Session a(*views[0], {kStopA, kStopB}, 4);
+  Session b(*views[1], {kStopA, kStopB}, 4);
+  a.Prefill(Text({1, 2, 3}), {});
+  b.Prefill(Text({20, 21}), {});
+  // Interleave the two conversations token by token.
+  for (int step = 0; step < 3; ++step) {
+    a.Advance(static_cast<std::int32_t>(4 + step), {});
+    b.Advance(static_cast<std::int32_t>(22 + step), {});
+    Require(a.Logits()[5 + step] == 10.F && b.Logits()[23 + step] == 10.F,
+            "each session reads the logits of its own sequence");
+  }
+  Require(engine->Ids(0) == std::vector<std::int32_t>({1, 2, 3, 4, 5, 6}) &&
+              engine->Ids(1) ==
+                  std::vector<std::int32_t>({20, 21, 22, 23, 24}) &&
+              engine->Ids(2).empty(),
+          "interleaved sessions keep separate caches");
+  Require(views[0]->Length() == 6 && views[1]->Length() == 5 &&
+              views[2]->Length() == 0,
+          "each view reports its own length");
+  // Reuse stays per session: b's next turn keeps its own prefix.
+  const auto stats = b.Prefill(Text({20, 21, 22, 23, 24, 30}), {});
+  Require(stats.reused == 5 && engine->Ids(0).size() == 6,
+          "a session's prefix reuse leaves the others alone");
+  // A third session takes a's conversation by copying rows, not computing.
+  Session c(*views[2], {kStopA, kStopB}, 4);
+  const auto turn = Text({1, 2, 3, 4, 5, 6, 40});
+  Require(c.SharedPrefix(turn) == 0 && a.SharedPrefix(turn) == 6,
+          "shared prefixes are per session");
+  Require(c.AdoptPrefix(a, 6, 7) == 0 && engine->copies == 0,
+          "an adoption under the minimum changes nothing");
+  Require(c.AdoptPrefix(a, 6) == 6 && engine->copies == 1 &&
+              engine->Ids(2) == engine->Ids(0) && views[2]->Length() == 6,
+          "an adoption copies the rows and the history");
+  const auto adopted = c.Prefill(turn, {});
+  Require(adopted.reused == 6 && adopted.appended == 1 &&
+              engine->Ids(0).size() == 6,
+          "the adopted prefix is reused and its source is untouched");
+  Require(c.AdoptPrefix(c, 3) == 0, "a session cannot adopt from itself");
+  bool refused = false;
+  try {
+    EngineView bad(engine, 3, std::make_shared<std::mutex>());
+  } catch (const std::out_of_range&) {
+    refused = true;
+  }
+  Require(refused, "a view past the last sequence is refused");
 }
 
 void TestStopIds() {
@@ -496,6 +602,7 @@ void TestOptions() {
 int main() {
   try {
     TestReuse();
+    TestSequences();
     TestStopIds();
     TestCancellation();
     TestLimits();

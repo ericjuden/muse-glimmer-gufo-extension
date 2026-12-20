@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "muse_glimmer/engine.hpp"
+#include "muse_glimmer/sequences.hpp"
 #include "muse_glimmer/gguf/draft_host.hpp"
 #include "muse_glimmer/gguf/gguf_config.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
@@ -53,6 +54,9 @@ namespace muse_glimmer {
 struct GgufDeviceTensor;
 
 struct GgufEngineOptions {
+  // Sessions served: each has its own K/V cache and kept rows
+  // (sequences.hpp); one is bound at a time.
+  std::size_t sequences = 1;
   // Positions the K/V cache holds: 1..32768, default 8192.
   std::size_t context = gguf_plan::kDefaultContext;
   // FP32 keys and values instead of binary16 (the tiny-model gate K1 runs
@@ -135,7 +139,7 @@ struct GgufLoadReport {
   std::uint64_t fast_allocated_bytes = 0;
 };
 
-class GgufEngine final : public Engine, public DraftHost {
+class GgufEngine final : public Engine, public DraftHost, public SequenceHost {
 public:
   static std::unique_ptr<GgufEngine> Open(const GgufFiles& files,
                                           const GgufEngineOptions& options);
@@ -161,6 +165,9 @@ public:
                                                  std::size_t count,
                                                  std::size_t k) override;
   std::size_t ContextLimit() const override;
+  std::size_t Sequences() const override;
+  void BindSequence(std::size_t i) override;
+  void CopySequence(std::size_t from, std::size_t to, std::size_t n) override;
   std::size_t Length() const override;
 
   // Diagnostic for the bisect of the distance to llama.cpp (tools/

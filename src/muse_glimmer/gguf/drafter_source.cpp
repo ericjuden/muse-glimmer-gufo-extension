@@ -82,6 +82,23 @@ void DrafterSource::OnRows(std::size_t first_position, const TapOutput& taps) {
   hidden_ = hidden;
 }
 
+std::size_t DrafterSource::PrefixRows() const {
+  // Held rows are not in the drafter yet.
+  return drafter_->ContextLength();
+}
+
+bool DrafterSource::CopyPrefix(RowObserver& from, std::size_t n) {
+  auto* other = dynamic_cast<DrafterSource*>(&from);
+  if (!other || other == this)
+    return false;
+  if (!drafter_->CopyContext(*other->drafter_, static_cast<std::uint32_t>(n)))
+    return false;
+  held_.clear();
+  held_device_ = false;
+  held_rows_ = 0;
+  return true;
+}
+
 void DrafterSource::OnTruncate(std::size_t n) {
   if (held_rows_ && n >= held_first_) {
     // Only held positions go: the drafter itself holds n or fewer.

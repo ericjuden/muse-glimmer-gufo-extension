@@ -40,16 +40,10 @@ void Session::Reset() {
     observer_->OnTruncate(0);
 }
 
-PrefillStats Session::Prefill(const Prompt& prompt,
-                              const CancelCheck& cancelled) {
+namespace {
+// The row tag of every prompt position (0 for a plain token).
+std::vector<std::uint64_t> PromptTags(const Prompt& prompt) {
   const auto count = prompt.ids.size();
-  if (count == 0)
-    throw std::invalid_argument("Muse-Glimmer prompt is empty");
-  if (count > engine_.ContextLimit())
-    throw ContextLimitError("Muse-Glimmer prompt of " + std::to_string(count) +
-                            " tokens does not fit the context of " +
-                            std::to_string(engine_.ContextLimit()) +
-                            " tokens (raise --muse-ctx, at most 32768)");
   std::vector<std::uint64_t> tags(count, 0);
   std::size_t previous = 0;
   bool first = true;
@@ -60,6 +54,53 @@ PrefillStats Session::Prefill(const Prompt& prompt,
     previous = row.index;
     tags[row.index] = RowTag(row.row);
   }
+  return tags;
+}
+}  // namespace
+
+std::size_t Session::SharedPrefix(const Prompt& prompt) const {
+  if (prompt.ids.empty())
+    return 0;
+  const auto tags = PromptTags(prompt);
+  std::size_t common = 0;
+  const auto limit = std::min(history_.size(), prompt.ids.size() - 1);
+  while (common < limit && history_[common].id == prompt.ids[common] &&
+         history_[common].tag == tags[common])
+    ++common;
+  return common;
+}
+
+std::size_t Session::AdoptPrefix(Session& from, std::size_t n,
+                                 std::size_t minimum) {
+  n = std::min(n, from.history_.size());
+  if (observer_) {
+    if (!from.observer_)
+      return 0;
+    n = std::min(n, from.observer_->PrefixRows());
+  }
+  if (n == 0 || n < minimum || !engine_.CopyPrefix(from.engine_, n))
+    return 0;
+  if (observer_ && !observer_->CopyPrefix(*from.observer_, n)) {
+    Session::Reset();  // the engine took rows the observer did not
+    return 0;
+  }
+  history_.assign(from.history_.begin(),
+                  from.history_.begin() + static_cast<long>(n));
+  frontier_ = false;
+  return n;
+}
+
+PrefillStats Session::Prefill(const Prompt& prompt,
+                              const CancelCheck& cancelled) {
+  const auto count = prompt.ids.size();
+  if (count == 0)
+    throw std::invalid_argument("Muse-Glimmer prompt is empty");
+  if (count > engine_.ContextLimit())
+    throw ContextLimitError("Muse-Glimmer prompt of " + std::to_string(count) +
+                            " tokens does not fit the context of " +
+                            std::to_string(engine_.ContextLimit()) +
+                            " tokens (raise --muse-ctx, at most 32768)");
+  const auto tags = PromptTags(prompt);
 
   // Longest shared prefix, capped so the last token is recomputed.
   std::size_t common = 0;

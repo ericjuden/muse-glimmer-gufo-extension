@@ -72,6 +72,15 @@ public:
 
   // The trained block size (dflash.block_size, 16).
   virtual std::size_t BlockSize() const = 0;
+
+  // Context positions held (0 when the drafter does not say).
+  virtual std::size_t ContextLength() const { return 0; }
+  // As Engine::CopyPrefix: the first n context positions of `from`, a view
+  // of another sequence of the same drafter. False, changing nothing, when
+  // the drafters cannot share rows.
+  virtual bool CopyContext(Drafter& /*from*/, std::uint32_t /*n*/) {
+    return false;
+  }
 };
 
 class DflashFiles;
@@ -81,6 +90,7 @@ class DflashFiles;
 // and the speculation loop compile without HIP.
 std::unique_ptr<Drafter> CreateHipDrafter(const DflashFiles& files,
                                           std::uint32_t context,
-                                          std::string* error);
+                                          std::string* error,
+                                          std::size_t sequences = 1);
 
 }  // namespace muse_glimmer

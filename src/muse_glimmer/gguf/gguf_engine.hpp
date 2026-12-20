@@ -17,6 +17,9 @@ namespace muse_glimmer {
 struct GgufPrecision {
   bool w4a8 = false;
   bool q4_kv = false;  // 1.5 global layers only
+  // Not a precision: the sessions the engine serves, each with its own K/V
+  // cache (sequences.hpp).
+  std::size_t sequences = 1;
 };
 
 struct GgufFiles;  // gguf_files.hpp

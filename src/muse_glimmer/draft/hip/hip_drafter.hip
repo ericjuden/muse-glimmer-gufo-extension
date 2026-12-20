@@ -102,6 +102,78 @@ struct HipDrafter::Impl {
   std::vector<float> last_hidden;
   std::size_t hidden_rows = 0;
 
+  // The other sequences' caches, context lengths and held device taps
+  // (features), swapped in by BindSequence as in GgufEngine. The block
+  // pass's hidden rows are scratch: binding forgets them.
+  struct Sequence {
+    std::vector<native::DeviceBuffer> keys, values;
+    native::DeviceBuffer features;
+    std::size_t length = 0;
+  };
+  std::vector<Sequence> stash;
+  std::size_t bound = 0;
+
+  void Swap(Sequence& s) {
+    using std::swap;
+    swap(keys, s.keys);
+    swap(values, s.values);
+    swap(features, s.features);
+    swap(length, s.length);
+  }
+  void BindSequence(std::size_t i) {
+    if (i >= stash.size())
+      throw std::out_of_range("Muse-Glimmer DFlash drafter: no sequence " +
+                              std::to_string(i));
+    if (i == bound)
+      return;
+    Swap(stash[bound]);
+    Swap(stash[i]);
+    bound = i;
+    last_hidden.clear();
+    hidden_rows = 0;
+  }
+  // As GgufEngine's: tiles of 16 keys and row-major values, so the rows up
+  // to whole tiles covering n.
+  void CopySequence(std::size_t from, std::size_t to, std::size_t n) {
+    if (from >= stash.size() || to >= stash.size() || from == to)
+      throw std::out_of_range("Muse-Glimmer DFlash drafter: bad sequence copy");
+    auto& source = from == bound ? keys : stash[from].keys;
+    auto& source_v = from == bound ? values : stash[from].values;
+    auto& target = to == bound ? keys : stash[to].keys;
+    auto& target_v = to == bound ? values : stash[to].values;
+    if (n > (from == bound ? length : stash[from].length))
+      throw std::invalid_argument("DFlash: copy past the context length");
+    const std::size_t tile = gguf_ops::kDraftKeyTile;
+    const auto rows = (n + tile - 1) / tile * tile;
+    const std::size_t bytes = KW() * (options.kv_fp32 ? 4 : 2);
+    for (std::size_t l = 0; l < keys.size(); ++l) {
+      const auto count = std::min(rows * bytes, source[l].size());
+      Check(hipMemcpyAsync(target[l].data(), source[l].data(), count,
+                           hipMemcpyDeviceToDevice, stream),
+            "copy Muse-Glimmer DFlash sequence keys");
+      Check(hipMemcpyAsync(target_v[l].data(), source_v[l].data(), count,
+                           hipMemcpyDeviceToDevice, stream),
+            "copy Muse-Glimmer DFlash sequence values");
+    }
+    (to == bound ? length : stash[to].length) = n;
+  }
+  void AllocateSequences() {
+    stash.resize(options.sequences);
+    for (std::size_t i = 1; i < stash.size(); ++i) {
+      auto& s = stash[i];
+      s.keys.resize(keys.size());
+      s.values.resize(values.size());
+      for (std::size_t l = 0; l < keys.size(); ++l) {
+        s.keys[l].Resize(keys[l].size());
+        s.values[l].Resize(values[l].size());
+        Zero(s.keys[l]);
+        Zero(s.values[l]);
+      }
+      s.features.Resize(features.size());
+      Zero(s.features);
+    }
+  }
+
   std::size_t H() const { return c.hidden; }
   std::size_t QW() const { return c.q_width(); }
   std::size_t KW() const { return c.kv_width(); }
@@ -136,8 +208,15 @@ struct HipDrafter::Impl {
           "Muse-Glimmer DFlash drafter: window shorter than the block");
     capacity = context + c.block_size;
     scale = 1.0F / std::sqrt(static_cast<float>(c.head_dim));  // [5]
+    if (options.sequences < 1)
+      throw std::invalid_argument(
+          "Muse-Glimmer DFlash drafter: at least one sequence");
     report.claim =
         plan::PlanMemory(c, files.tensor_bytes(), context, options.kv_fp32);
+    // Every sequence has its own K/V and feature rows.
+    report.claim.kv_cache *= options.sequences;
+    report.claim.activations +=
+        (options.sequences - 1) * plan::kChunkRows * c.feature_width() * 4;
     Log(plan::DescribeMemory(report.claim, context, options.kv_fp32));
     Check(hipMemGetInfo(&report.device_free_before, &report.device_total),
           "query Muse-Glimmer device memory");
@@ -161,6 +240,7 @@ struct HipDrafter::Impl {
       cos_table.Upload(std::as_bytes(std::span(cosines)));
       sin_table.Upload(std::as_bytes(std::span(sines)));
       Reserve();
+      AllocateSequences();
       Check(hipMemGetInfo(&report.device_free_after, &report.device_total),
             "query Muse-Glimmer device memory");
       Log("Muse-Glimmer DFlash drafter: device reports " +
@@ -613,7 +693,8 @@ void HipDrafter::AppendContext(std::span<const float> tap_rows,
 DeviceTapBuffer HipDrafter::BorrowTaps(Engine& engine, std::size_t rows) {
   // DFlash-2's selector synchronizes the draft stream before returning IDs,
   // so its temporary coefficients in features are dead at verification.
-  const auto* target = dynamic_cast<GgufEngine*>(&engine);
+  // A session's EngineView computes on the shared GgufEngine.
+  const auto* target = dynamic_cast<GgufEngine*>(&engine.Target());
   if (!impl_->options.device_taps || !impl_->c.dflash2 || !target ||
       target->options().prefill != PrefillRoute::kExact ||
       rows > plan::kChunkRows || target->config().hidden != impl_->H() ||
@@ -623,6 +704,16 @@ DeviceTapBuffer HipDrafter::BorrowTaps(Engine& engine, std::size_t rows) {
 }
 void HipDrafter::AppendDeviceContext(std::size_t rows, std::uint32_t first) {
   impl_->AppendContext(nullptr, rows, first);
+}
+std::size_t HipDrafter::Sequences() const {
+  return impl_->stash.size();
+}
+void HipDrafter::BindSequence(std::size_t i) {
+  impl_->BindSequence(i);
+}
+void HipDrafter::CopySequence(std::size_t from, std::size_t to,
+                              std::size_t n) {
+  impl_->CopySequence(from, to, n);
 }
 void HipDrafter::Truncate(std::uint32_t n) {
   impl_->Truncate(n);
@@ -675,10 +766,12 @@ void HipDrafter::SetNarrowRows(bool on) {
 
 std::unique_ptr<Drafter> CreateHipDrafter(const DflashFiles& files,
                                           std::uint32_t context,
-                                          std::string* error) {
+                                          std::string* error,
+                                          std::size_t sequences) {
   try {
     HipDrafterOptions options;
     options.context = context ? context : gguf_plan::kDefaultContext;
+    options.sequences = sequences;
     // The device memory claim goes to the server log before any allocation.
     options.log = [](std::string_view line) {
       std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),

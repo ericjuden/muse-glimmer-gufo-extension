@@ -44,6 +44,8 @@ public:
   DeviceTapBuffer BorrowPrefillTaps(Engine& engine, std::size_t& rows) override;
   void OnRows(std::size_t first_position, const TapOutput& taps) override;
   void OnTruncate(std::size_t n) override;
+  std::size_t PrefixRows() const override;
+  bool CopyPrefix(RowObserver& from, std::size_t n) override;
   bool SetConfidenceVerification(bool on) override {
     return drafter_->SetConfidenceVerification(on, *host_);
   }

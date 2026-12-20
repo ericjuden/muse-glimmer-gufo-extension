@@ -97,6 +97,99 @@ struct GgufEngine::Impl {
   bool logits_cached = false;
   std::vector<float> last_logits;
 
+  // The other sequences' share of the fields above (GgufEngineOptions::
+  // sequences): BindSequence swaps the bound one out and the next one in.
+  // stash[bound] is an empty placeholder while `bound` is bound.
+  struct Sequence {
+    std::vector<native::DeviceBuffer> keys, values;
+    native::DeviceBuffer kept;
+    std::size_t length = 0, kept_first = 0, kept_count = 0, append_rows = 0,
+                last_row = 0;
+    bool rows_valid = false, logits_cached = false;
+    std::vector<float> last_logits;
+  };
+  std::vector<Sequence> stash;
+  std::size_t bound = 0;
+
+  void Swap(Sequence& s) {
+    using std::swap;
+    swap(keys, s.keys);
+    swap(values, s.values);
+    swap(kept, s.kept);
+    swap(length, s.length);
+    swap(kept_first, s.kept_first);
+    swap(kept_count, s.kept_count);
+    swap(append_rows, s.append_rows);
+    swap(last_row, s.last_row);
+    swap(rows_valid, s.rows_valid);
+    swap(logits_cached, s.logits_cached);
+    swap(last_logits, s.last_logits);
+  }
+  void BindSequence(std::size_t i) {
+    if (i >= stash.size())
+      throw std::out_of_range("Muse-Glimmer GGUF: no sequence " +
+                              std::to_string(i));
+    if (i == bound)
+      return;
+    Swap(stash[bound]);
+    Swap(stash[i]);
+    bound = i;
+  }
+  // Sequence `to` takes the first n positions of `from`. Binary16 rows are
+  // stored by position (tiles of 64 keys, values row by row), so whole
+  // tiles covering n suffice; the packed global layers are copied whole.
+  void CopySequence(std::size_t from, std::size_t to, std::size_t n) {
+    if (from >= stash.size() || to >= stash.size() || from == to)
+      throw std::out_of_range("Muse-Glimmer GGUF: bad sequence copy");
+    auto& source = from == bound ? keys : stash[from].keys;
+    auto& source_v = from == bound ? values : stash[from].values;
+    auto& target = to == bound ? keys : stash[to].keys;
+    auto& target_v = to == bound ? values : stash[to].values;
+    auto& source_length = from == bound ? length : stash[from].length;
+    if (n > source_length)
+      throw std::invalid_argument("Muse-Glimmer GGUF: copy past the length");
+    const auto tiles = (n + plan::kAttentionTile - 1) / plan::kAttentionTile *
+                       plan::kAttentionTile;
+    for (std::size_t l = 0; l < t.layers; ++l) {
+      const auto bytes = Packed(l) ? source[l].size()
+                                   : std::min(tiles * CacheRowBytes(l),
+                                              source[l].size());
+      Check(hipMemcpyAsync(target[l].data(), source[l].data(), bytes,
+                           hipMemcpyDeviceToDevice, stream),
+            "copy Muse-Glimmer sequence keys");
+      Check(hipMemcpyAsync(target_v[l].data(), source_v[l].data(), bytes,
+                           hipMemcpyDeviceToDevice, stream),
+            "copy Muse-Glimmer sequence values");
+    }
+    if (to == bound) {
+      length = n;
+      append_rows = 0;
+      rows_valid = false;
+      logits_cached = false;
+    } else {
+      auto& s = stash[to];
+      s.length = n;
+      s.append_rows = 0;
+      s.rows_valid = false;
+      s.logits_cached = false;
+    }
+  }
+  // Sequences 1.. get caches and kept rows of the sizes sequence 0 has.
+  void AllocateSequences() {
+    stash.resize(options.sequences);
+    for (std::size_t i = 1; i < stash.size(); ++i) {
+      auto& s = stash[i];
+      s.keys.resize(keys.size());
+      s.values.resize(values.size());
+      for (std::size_t l = 0; l < keys.size(); ++l) {
+        s.keys[l].Resize(keys[l].size());
+        s.values[l].Resize(values[l].size());
+      }
+      s.kept.Resize(kept.size());
+      Zero(s.kept);
+    }
+  }
+
   std::size_t H() const { return t.hidden; }
   std::size_t QW() const { return t.q_width(); }
   std::size_t KW() const { return t.kv_width(); }
@@ -142,9 +235,13 @@ struct GgufEngine::Impl {
       theta = t.RopeTheta(l);
     }
     scale = 1.0F / std::sqrt(static_cast<float>(t.head_dim));
+    if (options.sequences < 1)
+      throw std::invalid_argument("Muse-Glimmer GGUF: at least one sequence");
     report.claim =
         plan::PlanMemory(t, files.weight_bytes, context, options.kv_fp32,
                          options.keep_all_rows, options.q4_kv);
+    report.claim.kv_cache *= options.sequences;
+    report.claim.kept_rows *= options.sequences;
     const bool check_uniform = w4a8::IsUniformCandidate(files);
     if (options.w4a8) {
       if (options.prefill == PrefillRoute::kFast ||
@@ -234,6 +331,7 @@ struct GgufEngine::Impl {
       cos_table.Upload(std::as_bytes(std::span(cosines)));
       sin_table.Upload(std::as_bytes(std::span(sines)));
       Reserve();
+      AllocateSequences();
       Check(hipMemGetInfo(&report.device_free_after, &report.device_total),
             "query Muse-Glimmer device memory");
       Log("Muse-Glimmer GGUF: device reports " +
@@ -1056,6 +1154,16 @@ std::vector<std::vector<TopEntry>> GgufEngine::HeadReadout(
     std::span<const float> rows, std::size_t count, std::size_t k) {
   return impl_->HeadReadout(rows, count, k);
 }
+std::size_t GgufEngine::Sequences() const {
+  return impl_->stash.size();
+}
+void GgufEngine::BindSequence(std::size_t i) {
+  impl_->BindSequence(i);
+}
+void GgufEngine::CopySequence(std::size_t from, std::size_t to,
+                              std::size_t n) {
+  impl_->CopySequence(from, to, n);
+}
 std::size_t GgufEngine::ContextLimit() const {
   return impl_->context;
 }
@@ -1120,6 +1228,7 @@ std::unique_ptr<Engine> CreateGgufEngine(
     options.prefill = prefill;
     options.w4a8 = precision.w4a8;
     options.q4_kv = precision.q4_kv;
+    options.sequences = precision.sequences;
     // The device memory claim goes to the server log before any allocation.
     options.log = [](std::string_view line) {
       std::fprintf(stderr, "%.*s\n", static_cast<int>(line.size()),

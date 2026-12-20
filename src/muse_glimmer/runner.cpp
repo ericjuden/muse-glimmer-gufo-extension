@@ -28,6 +28,7 @@
 #include "model_files.hpp"
 #include "recipient.hpp"
 #include "runner_options.hpp"
+#include "sequences.hpp"
 #include "session.hpp"
 #include "tokenizer.hpp"
 #include "tool_dialect.hpp"
@@ -45,6 +46,9 @@ constexpr std::size_t kStateBytesPerToken =
     kLayerCount * 2 * 2 * 128 * sizeof(std::uint16_t);  // K and V, 2 heads
 // The RAM prompt-cache claim: never filled (see ResourceClaim).
 constexpr std::size_t kRamCacheFloor = std::size_t{16} << 20U;
+// Sessions of the GGUF provider: each has its own K/V cache (and drafter
+// cache), 2.4 GB at a context of 32768.
+constexpr std::size_t kMaxSessions = 16;
 
 std::vector<std::int32_t> CheckedIds(std::span<const Token> tokens,
                                      std::size_t vocabulary) {
@@ -84,22 +88,69 @@ struct ChatContext final : e::TextPromptContext {
 // Speculative decoding of the GGUF provider: the drafter and the block size.
 // Empty for the BF16 provider, whose decoding is unchanged.
 struct Speculation {
-  std::shared_ptr<gguf::DraftSource> drafter;
+  // One per sequence (session), each over its share of one device drafter.
+  std::vector<std::shared_ptr<gguf::DraftSource>> drafters;
   std::size_t draft_max = 0;
   std::size_t valid_vocab = 0;
   bool adaptive = false;  // --muse-draft-adaptive (package M4)
-  bool Enabled() const { return drafter && draft_max > 0; }
+  bool Enabled() const { return !drafters.empty() && draft_max > 0; }
+};
+
+class MuseSlot;
+
+// Which sequences (the engine's per-session caches) slots hold, and the
+// slots, so that a prompt can take a prefix another session computed.
+class SequencePool {
+public:
+  explicit SequencePool(std::size_t sequences)
+      : used_(sequences, false), slots_(sequences, nullptr) {}
+  std::size_t Acquire() {
+    const std::lock_guard<std::mutex> held(lock_);
+    for (std::size_t i = 0; i < used_.size(); ++i)
+      if (!used_[i]) {
+        used_[i] = true;
+        return i;
+      }
+    throw std::logic_error("Muse-Glimmer serves " +
+                           std::to_string(used_.size()) +
+                           " sessions (raise --sessions)");
+  }
+  void Release(std::size_t i) noexcept {
+    const std::lock_guard<std::mutex> held(lock_);
+    used_[i] = false;
+    slots_[i] = nullptr;
+  }
+  void Register(std::size_t i, MuseSlot* slot) {
+    const std::lock_guard<std::mutex> held(lock_);
+    slots_[i] = slot;
+  }
+  std::vector<MuseSlot*> Slots() {
+    const std::lock_guard<std::mutex> held(lock_);
+    return slots_;
+  }
+  std::size_t size() const { return used_.size(); }
+
+private:
+  std::mutex lock_;
+  std::vector<bool> used_;
+  std::vector<MuseSlot*> slots_;
 };
 
 class MuseSlot final : public c::Slot {
 public:
   MuseSlot(std::shared_ptr<Engine> engine, std::vector<std::int32_t> stop_ids,
-           std::atomic<int>& live, const Speculation& speculation)
+           std::shared_ptr<SequencePool> pool, std::size_t sequence,
+           const Speculation& speculation)
       : engine_(std::move(engine)),
         session(*engine_, std::move(stop_ids)),
-        live_(live) {
+        pool_(std::move(pool)),
+        sequence_(sequence) {
+    // A sequence a closed slot used may still hold its conversation; the
+    // new session starts from an empty history, so the engine does too.
+    engine_->Reset();
     if (speculation.Enabled()) {
-      drafter = speculation.drafter;
+      drafter = speculation.drafters.at(sequence_);
+      drafter->OnTruncate(0);
       session.SetObserver(drafter.get());
       spec = std::make_unique<gguf::SpecDecoder>(
           session, drafter.get(),
@@ -107,10 +158,12 @@ public:
                            true});
       spec->SetAdaptive(speculation.adaptive);
     }
+    pool_->Register(sequence_, this);
   }
+  SequencePool& pool() { return *pool_; }
   ~MuseSlot() override {
     session.SetObserver(nullptr);
-    --live_;
+    pool_->Release(sequence_);
   }
   bool IsValid() const noexcept override { return true; }
 
@@ -121,7 +174,8 @@ public:
   std::size_t prompt_tokens = 0;
 
 private:
-  std::atomic<int>& live_;
+  std::shared_ptr<SequencePool> pool_;
+  std::size_t sequence_;
 };
 
 constexpr std::size_t kMetadataBytes = 16;
@@ -131,10 +185,11 @@ constexpr std::size_t kMetadataBytes = 16;
 // reuse in the host's sense), so every transfer is refused.
 class MuseAdapter final : public c::Adapter {
 public:
-  MuseAdapter(std::shared_ptr<Engine> engine,
+  MuseAdapter(std::vector<std::shared_ptr<Engine>> engines,
               std::vector<std::int32_t> stop_ids, c::Identity identity,
               Speculation speculation)
-      : engine_(std::move(engine)),
+      : engines_(std::move(engines)),
+        pool_(std::make_shared<SequencePool>(engines_.size())),
         stop_ids_(std::move(stop_ids)),
         identity_(std::move(identity)),
         speculation_(std::move(speculation)),
@@ -161,12 +216,14 @@ public:
   }
   c::Identity CompatibilityIdentity() const override { return identity_; }
   std::unique_ptr<c::Slot> CreateSlot(c::MutationGuard&) override {
-    if (live_.fetch_add(1) != 0) {
-      --live_;
-      throw std::logic_error(
-          "Muse-Glimmer serves one session (use --sessions 1)");
+    const auto sequence = pool_->Acquire();
+    try {
+      return std::make_unique<MuseSlot>(engines_[sequence], stop_ids_, pool_,
+                                        sequence, speculation_);
+    } catch (...) {
+      pool_->Release(sequence);
+      throw;
     }
-    return std::make_unique<MuseSlot>(engine_, stop_ids_, live_, speculation_);
   }
   // The host always sees an empty slot: reuse is the session's own business.
   std::vector<c::ComponentPosition> Positions(const c::Slot&) const override {
@@ -205,12 +262,12 @@ public:
   bool Invalidate(c::Slot&) noexcept override { return true; }
 
 private:
-  std::shared_ptr<Engine> engine_;
+  std::vector<std::shared_ptr<Engine>> engines_;  // one per sequence
+  std::shared_ptr<SequencePool> pool_;
   std::vector<std::int32_t> stop_ids_;
   c::Identity identity_;
   Speculation speculation_;
   std::vector<c::ComponentDescriptor> components_;
-  std::atomic<int> live_{0};
 };
 
 struct RunnerState final : e::TextRunnerState {
@@ -279,6 +336,8 @@ struct RunnerSetup {
   std::shared_ptr<const ImageHook> image_hook;
   std::string image_error;
   Speculation speculation;
+  // Per-session views of the engine when it serves several (sequences.hpp).
+  std::vector<std::shared_ptr<Engine>> engines;
 };
 
 class Runner final : public e::HipTextModelRunner {
@@ -468,9 +527,10 @@ public:
   CreateComponentCacheResourcesForSessions(
       c::ResourceLedger& ledger, std::size_t,
       std::size_t sessions) const override {
-    if (sessions != 1)
+    if (sessions < 1 || sessions > Engines().size())
       throw std::invalid_argument(
-          "Muse-Glimmer serves one session (use --sessions 1)");
+          "Muse-Glimmer was loaded for " + std::to_string(Engines().size()) +
+          " sessions, not " + std::to_string(sessions));
     return Resources(ledger, sessions);
   }
   std::unique_ptr<e::TextRunnerState> BindComponentState(
@@ -525,8 +585,14 @@ public:
       state.slot.spec->Reset();  // a new prompt: no pending token survives
     state.recipient = RecipientPrefix(setup_.muse15 && state.chat,
                                       state.chat && state.chat->tools);
+    const auto adopted = AdoptPrefix(state.slot, request);
     const auto stats = state.slot.session.Prefill(request, cancelled);
     state.slot.prompt_tokens = prompt.size();
+    if (adopted)
+      std::fprintf(stderr,
+                   "muse_glimmer: prefill took %zu positions from another "
+                   "session\n",
+                   adopted);
     // The public runner interface (TextPrefillStep, the usage block) has no
     // field for rows kept from an earlier request, so the host reports none
     // as cached: one log line per request says what the session did.
@@ -536,6 +602,33 @@ public:
                  prompt.size(), stats.reused, stats.appended);
     return {prompt.size(), true};
   }
+  // With several sessions the host gives a request any free slot, not the
+  // one that holds its conversation. When another session shares a longer
+  // prefix with the prompt than this one does, its cache rows are copied in
+  // (a device copy, milliseconds) instead of recomputed. Runs under
+  // execution_mutex_, so no other session moves meanwhile; a session that is
+  // mid-request keeps its rows, only reads of positions it already holds
+  // happen.
+  static std::size_t AdoptPrefix(MuseSlot& slot, const Prompt& prompt) {
+    constexpr std::size_t kMinGain = 64;  // not worth a copy below this
+    const auto own = slot.session.SharedPrefix(prompt);
+    MuseSlot* best = nullptr;
+    std::size_t best_rows = own + kMinGain;
+    for (auto* other : slot.pool().Slots()) {
+      if (!other || other == &slot)
+        continue;
+      const auto rows = other->session.SharedPrefix(prompt);
+      if (rows >= best_rows) {
+        best = other;
+        best_rows = rows;
+      }
+    }
+    if (!best)
+      return 0;
+    return slot.session.AdoptPrefix(best->session, best_rows,
+                                    own + kMinGain);
+  }
+
   e::TextDecodeSelection SelectNext(e::TextRunnerState& value,
                                     s::SamplerState& sampler) const override {
     auto& state = State(value);
@@ -652,9 +745,15 @@ private:
     };
     hooks.info = hooks.warn;
     return gufo::hip::CreateHipComponentCacheResources(
-        std::make_unique<MuseAdapter>(engine_, stop_ids_, identity_,
+        std::make_unique<MuseAdapter>(Engines(), stop_ids_, identity_,
                                       setup_.speculation),
         ledger, std::move(hooks));
+  }
+
+  // One engine per session: the sequence views of a multi-session engine,
+  // else the engine itself.
+  std::vector<std::shared_ptr<Engine>> Engines() const {
+    return setup_.engines.empty() ? std::vector{engine_} : setup_.engines;
   }
 
   std::unique_ptr<ModelFiles> files_;  // null for the GGUF provider
@@ -760,9 +859,11 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
   try {
     if (options.enable_yarn)
       throw std::invalid_argument("Muse-Glimmer does not implement YaRN");
-    if (options.session_count != 1)
-      throw std::invalid_argument(
-          "Muse-Glimmer serves one session (use --sessions 1)");
+    if (options.session_count < 1 || options.session_count > kMaxSessions)
+      throw std::invalid_argument("Muse-Glimmer serves 1 to " +
+                                  std::to_string(kMaxSessions) +
+                                  " sessions (--sessions)");
+    const std::size_t sessions = options.session_count;
     const auto text = [&](const char* name) -> std::optional<std::string> {
       if (const auto* value =
               e::FindOption<std::string>(options.provider_options, name))
@@ -818,12 +919,16 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
     // Fast prefill failed F-1 and remains available only to the probe and tests.
     std::shared_ptr<Engine> engine(
         gguf::MakeEngine(components, context, &seam_error,
-                         {.w4a8 = w4a8 && *w4a8, .q4_kv = packed && *packed}));
+                         {.w4a8 = w4a8 && *w4a8,
+                          .q4_kv = packed && *packed,
+                          .sequences = sessions}));
     if (!engine)
       throw std::runtime_error(seam_error.empty()
                                    ? "Muse-Glimmer engine could not be created"
                                    : seam_error);
     RunnerSetup setup;
+    if (sessions > 1)
+      setup.engines = EngineViews(engine, sessions);
     setup.model_id = components.model.model_id;
     setup.state_abi = "muse-glimmer-gguf-f16kv-v1";
     if (packed && *packed) {
@@ -858,13 +963,13 @@ std::shared_ptr<e::TextModelRunner> CreateGgufRunner(
       setup.identity_extra += "\nactivations=int8";
     if (components.dflash) {
       std::uint64_t drafter_state = 0;
-      std::shared_ptr<gguf::DraftSource> drafter(gguf::MakeDrafter(
-          components, *engine, context, &drafter_state, &seam_error));
-      if (!drafter)
+      auto drafters = gguf::MakeDrafters(components, *engine, context,
+                                         sessions, &drafter_state, &seam_error);
+      if (drafters.size() != sessions)
         throw std::runtime_error(
             seam_error.empty() ? "Muse-Glimmer drafter could not be created"
                                : seam_error);
-      setup.speculation.drafter = std::move(drafter);
+      setup.speculation.drafters = std::move(drafters);
       setup.speculation.draft_max = draft.max_tokens;
       setup.speculation.adaptive = adaptive && *adaptive;
       setup.speculation.valid_vocab = tokenizer->VocabularySize();

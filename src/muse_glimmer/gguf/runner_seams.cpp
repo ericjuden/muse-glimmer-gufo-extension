@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -15,6 +17,7 @@
 #include "muse_glimmer/gguf/drafter_source.hpp"
 #include "muse_glimmer/gguf/gguf_engine.hpp"
 #include "muse_glimmer/gguf/gguf_files.hpp"
+#include "muse_glimmer/sequences.hpp"
 
 namespace muse_glimmer::gguf {
 
@@ -32,10 +35,10 @@ std::unique_ptr<Engine> MakeEngine(const Components& components,
   }
 }
 
-std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
-                                         Engine& engine, std::size_t context,
-                                         std::uint64_t* state_bytes_per_token,
-                                         std::string* error) {
+std::vector<std::shared_ptr<DraftSource>> MakeDrafters(
+    const Components& components, Engine& engine, std::size_t context,
+    std::size_t sequences, std::uint64_t* state_bytes_per_token,
+    std::string* error) {
   try {
     auto* host = dynamic_cast<DraftHost*>(&engine);
     if (!host)
@@ -45,7 +48,7 @@ std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
       throw std::runtime_error("no drafter file");
     const auto files = DflashFiles::Open(*components.dflash, error);
     if (!files)
-      return nullptr;
+      return {};
     if (files->config().dflash2 !=
         (components.model.context_length == kContext15))
       throw std::invalid_argument(
@@ -57,20 +60,30 @@ std::unique_ptr<DraftSource> MakeDrafter(const Components& components,
           "the drafter's target layers are not the taps 1, 13, 25, 37, 49");
     // The device drafter copies every tensor to the device: `files` (and its
     // mapping) may close when this returns.
-    auto drafter =
-        CreateHipDrafter(*files, static_cast<std::uint32_t>(context), error);
-    if (!drafter)
-      return nullptr;
+    auto made = CreateHipDrafter(*files, static_cast<std::uint32_t>(context),
+                                 error, sequences);
+    if (!made)
+      return {};
     // blocks x (K and V) x KV heads x head size x binary16, per position
     // (5 x 2 x 8 x 128 x 2 = 20 KiB for the released drafter).
     if (state_bytes_per_token)
       *state_bytes_per_token = std::uint64_t{files->config().blocks} * 2 *
                                files->config().kv_width() * 2;
-    return std::make_unique<DrafterSource>(std::move(drafter), host);
+    std::vector<std::shared_ptr<DraftSource>> sources;
+    if (sequences <= 1) {
+      sources.push_back(std::make_shared<DrafterSource>(std::move(made), host));
+      return sources;
+    }
+    std::shared_ptr<Drafter> drafter(std::move(made));
+    auto lock = std::make_shared<std::mutex>();
+    for (std::size_t i = 0; i < sequences; ++i)
+      sources.push_back(std::make_shared<DrafterSource>(
+          std::make_unique<DrafterView>(drafter, i, lock), host));
+    return sources;
   } catch (const std::exception& failure) {
     if (error)
       *error = failure.what();
-    return nullptr;
+    return {};
   }
 }
 

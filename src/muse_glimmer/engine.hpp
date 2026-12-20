@@ -125,6 +125,17 @@ public:
     return HeadReadout(rows, count, k);
   }
 
+  // Makes this engine hold the first n positions of `from`, a view of another
+  // sequence of the same engine (sequences.hpp), by copying their cache rows.
+  // False, changing nothing, when the engines cannot share rows.
+  virtual bool CopyPrefix(Engine& /*from*/, std::size_t /*n*/) {
+    return false;
+  }
+
+  // The engine that computes (a sequence view's shared engine; the engine
+  // itself otherwise), for callers that need its concrete type.
+  virtual Engine& Target() { return *this; }
+
   virtual std::size_t ContextLimit() const = 0;
   virtual std::size_t Length() const = 0;
 };

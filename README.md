@@ -459,7 +459,7 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   slow: about 105 tokens/s at 512 tokens, 31 to 35 s for a 1,925-token prompt,
   157 s for a cold 5,877-token prompt. Attention dominates long prompts; reuse
   of a kept prefix avoids most of it in a conversation. Context default 8192,
-  maximum 32768 (only 8192 measured); one session; greedy decoding is what was
+  maximum 32768 (only 8192 measured); up to 16 sessions; greedy decoding is what was
   measured; no native `tools` field (tool definitions go in the system text);
   the reasoning channel is not split; the GGUF's embedded chat template lacks
   two later changes of the official one (docs/RUNNER.md). Image input for the
@@ -474,7 +474,10 @@ are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
   token: 3.4 to 3.5 tokens/s measured.
 - **Context.** Default 8192 tokens, maximum 32768 (`--muse-ctx`) for either
   release. The cache costs 52 KiB per token.
-- **One session** at a time (`--sessions 1`); prefix reuse is the session's own.
+- **Sessions.** The GGUF provider serves up to 16 (`--sessions N`), each with
+  its own cache; requests run side by side but decode no faster in total. A
+  prompt takes its prefix from whichever session holds it (docs/RUNNER.md,
+  "Sessions"). BF16 serves one.
 - **Tools.** 1.5 serves native tool calls ([docs/RUNNER.md](docs/RUNNER.md#tool-calls));
   1.0 refuses requests with tools, tool messages or tool calls.
 - **1.0 reasoning text.** The model's channel markup appears in the reply.

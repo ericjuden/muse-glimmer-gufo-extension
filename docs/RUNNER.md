@@ -26,8 +26,8 @@ about 11 MB of host pages for it. Measured: `gufo serve llm` with the flag and
 `--muse-ctx` sets the context in tokens: default 8192, maximum 32768. The key
 and value cache takes 52 KiB per token (0.43 GB at 8192). Without it the
 context the host requests is used (`--context`), and a request above 32768 is
-refused with a message naming `--muse-ctx`. One session is served at a time
-(`--sessions 1`); more is refused.
+refused with a message naming `--muse-ctx`. The GGUF provider serves up to 16
+sessions (`--sessions N`, below); BF16 serves one (`--sessions 1`).
 
 Sampling defaults come from the model's `generation_config.json`: temperature
 1.0, top_p 0.95, top_k 64, in every thinking mode. Generation stops on token
@@ -55,15 +55,28 @@ differs. A turn 2 that replaces the model's answer by other text keeps the
 prompt only. The key and value cache and, with the drafter, the drafter's
 context rows stay on the device; nothing is copied.
 
-**One session.** The cache is the engine's single history: one conversation
-keeps its prefix, and a request from another conversation (a different prefix)
-truncates it, so the first conversation pays a full prefill when it returns.
-`--sessions 1` is therefore also what makes reuse work. The host does not know:
-the runner declares `prefix_reuse = false`, reports every slot as empty
-(position 0), accepts no snapshot and refuses all transfers, so the host's own
-prompt cache never holds a Muse-Glimmer prefix. Several conversations sharing
-prefixes would need the host to hold snapshots (see the issue text in the
-muse-quant-2 reuse result).
+**Sessions.** With `--sessions N` (GGUF, 1 to 16) the engine and the
+drafter keep N key and value caches; the weights and a forward's scratch are
+shared. Each host slot binds one cache (`sequences.hpp`) and calls are
+serialized, so N requests run side by side, token by token, instead of
+waiting in line; together they decode no faster than one. Each session
+costs its own cache: 2.4 GB at context 32768 with the drafter.
+
+The host gives a request any free slot, not the one that last held its
+conversation: the runner declares `prefix_reuse = false`, reports every slot
+as empty (position 0), accepts no snapshot and refuses all transfers. So at
+the start of a prompt the runner looks at every session's history; when
+another one shares a longer prefix (by at least 64 positions) than the
+slot's own, its cache rows (and the drafter's) are copied in on the device, a
+few milliseconds, and only the rest is computed. Positions a running request
+already holds are only read, never changed.
+
+Measured (gfx1151, UD-Q4_K_XL, DFlash-2, greedy, context 16384, 4
+sessions): four requests at once returned the same text, reasoning, tool
+call and token counts as the same four one after another; wall time 23.7 s
+and 27.7 s (two runs) against 24.3 s. Three interleaved two-turn conversations of 2,884 tokens: every
+second turn took 2,865 positions from the session that held it and computed
+19, and all six replies matched a one-session server's.
 
 **What the host sees.** The public runner interface has no field for rows
 kept by the runner (`TextPrefillStep` holds `consumed_tokens`,
@@ -301,7 +314,7 @@ the reply.
 
 Still images require the matching projector and an image-enabled build.
 See the [serving tests](STATUS.md#serving-regressions) for 1.5. The runner
-serves one session. It keeps matching prompt rows and drops any pending
+serves up to 16 sessions (Sessions, above). It keeps matching prompt rows and drops any pending
 speculative token at the start of a new request. Native tool calls are
 served ([Tool calls](#tool-calls)); the earlier speed tests put schemas in
 ordinary prompt text.

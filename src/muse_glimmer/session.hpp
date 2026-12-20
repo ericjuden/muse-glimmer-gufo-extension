@@ -61,6 +61,13 @@ public:
   virtual void OnRows(std::size_t first_position, const TapOutput& taps) = 0;
   // Positions >= n are gone (truncation, reuse, reset).
   virtual void OnTruncate(std::size_t n) = 0;
+  // Several sessions (sequences.hpp): the positions this observer could give
+  // another session, and taking the first n of `from` (another session's
+  // observer of the same kind). False, changing nothing, when it cannot.
+  virtual std::size_t PrefixRows() const { return 0; }
+  virtual bool CopyPrefix(RowObserver& /*from*/, std::size_t /*n*/) {
+    return false;
+  }
 };
 
 struct PrefillStats {
@@ -86,6 +93,17 @@ public:
   // CancelledError when `cancelled` fires (the history then holds the
   // positions computed so far, never more).
   PrefillStats Prefill(const Prompt& prompt, const CancelCheck& cancelled);
+
+  // The positions Prefill would keep from the history for `prompt` (at most
+  // its length - 1).
+  std::size_t SharedPrefix(const Prompt& prompt) const;
+  // Takes the first n positions of `from`, another session over a view of
+  // the same engine: their cache rows (Engine::CopyPrefix, and the
+  // observer's) and their history. Fewer when the observer holds fewer.
+  // Returns the positions taken: 0, changing nothing, when fewer than
+  // `minimum` can be copied.
+  std::size_t AdoptPrefix(Session& from, std::size_t n,
+                          std::size_t minimum = 1);
 
   // Appends one generated token. Throws ContextLimitError when the context is
   // full, CancelledError when cancelled.
